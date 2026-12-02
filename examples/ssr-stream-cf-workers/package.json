@@ -17,6 +17,6 @@
     "@cloudflare/workers-types": "^5.20261115.1",
     "@purityjs/vite-plugin": "*",
     "vite": "npm:@voidzero-dev/vite-plus-core@1.5.1",
-    "wrangler": "^4.162.0"
+    "wrangler": "^4.169.1"
   }
 }

@@ -14,7 +14,7 @@
     "@purityjs/ssr": "*"
   },
   "devDependencies": {
-    "@cloudflare/workers-types": "^5.20261115.1",
+    "@cloudflare/workers-types": "^5.20261129.1",
     "@purityjs/vite-plugin": "*",
     "vite": "npm:@voidzero-dev/vite-plus-core@1.5.1",
     "wrangler": "^4.162.0"

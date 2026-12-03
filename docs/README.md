@@ -43,6 +43,7 @@ Every Markdown file under `docs/` is reachable from this page; `npm run check:do
 | [`releases/0.5.0.md`](./releases/0.5.0.md)                               | 0.5.0 release notes                                                                  |
 | [`releases/0.5.1.md`](./releases/0.5.1.md)                               | 0.5.1 release notes                                                                  |
 | [`releases/0.5.2.md`](./releases/0.5.2.md)                               | 0.5.2 release notes                                                                  |
+| [`releases/0.6.0.md`](./releases/0.6.0.md)                               | 0.6.0 release notes                                                                  |
 
 These are pre-1.0 working docs. If something's wrong or missing, please
 open an issue.

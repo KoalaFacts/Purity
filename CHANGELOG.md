@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 0.6.0
+
 ### Added
 
 - `from(subscribe, initial?)` in the new opt-in entry `@purityjs/core/from`
@@ -110,6 +112,13 @@
   reorders only the changed range. An `each()` inside a `when()`/`match()`
   branch or inside another row no longer rewrites the branch's node list when
   its keys are unchanged.
+- `each()` rows hold item and position state in a bare item signal instead of
+  full `state()` objects, reducing per-row heap overhead.
+- Signal graph propagation reuses a module-level stack in `markCheck` and
+  allocates in `resolveCheck` only when descending.
+- Update `@purityjs/vite-plugin`'s `oxc-parser` dependency from 0.156.0 to
+  0.160.0.
+- Update new project scaffolds to install the 0.6.0 package set.
 
 ### Fixed
 
@@ -117,7 +126,14 @@
   already disposed inside its own `fn` (or in a destroyed component or a
   disposed effect run) is released at once instead of registering into a
   disposer list nobody runs, so late or racing setup code no longer leaks
-  effects ([ADR 0060](./docs/decisions/0060-owner-composition.md)).
+  effects ([ADR 0060](./docs/decisions/0060-owner-composition.md)), and a
+  throwing late disposer is logged rather than propagated.
+- `each()` and `debounced()` store function-valued items/values as data rather
+  than invoking them as state updaters.
+- Standalone `generate()`'s `__purity_sw__` helper reuses Text nodes and skips
+  unchanged text writes to match runtime `swapSlot`.
+- Preserve the first binding write in compiled grouped template watchers when an
+  accessor returns the values array itself.
 
 - `@purityjs/vite-plugin` file-system routes: a `loader` exported on the same
   line as other code (`export default Page; export const loader = …`) or in a

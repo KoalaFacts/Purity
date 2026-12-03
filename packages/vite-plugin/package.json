@@ -1,6 +1,6 @@
 {
   "name": "@purityjs/vite-plugin",
-  "version": "0.5.2",
+  "version": "0.6.0",
   "description": "Vite plugin for AOT template compilation in Purity",
   "keywords": [
     "aot",
@@ -53,15 +53,15 @@
     "test:browser:devtools": "node --experimental-strip-types tests/devtools-browser.ts"
   },
   "dependencies": {
-    "@purityjs/compiler": "0.5.2",
-    "@purityjs/router": "0.5.2",
+    "@purityjs/compiler": "0.6.0",
+    "@purityjs/router": "0.6.0",
     "oxc-parser": "0.160.0"
   },
   "devDependencies": {
     "fast-check": "4.11.0"
   },
   "peerDependencies": {
-    "@purityjs/core": "^0.5.2",
+    "@purityjs/core": "^0.6.0",
     "vite": ">=6.0.0"
   }
 }

@@ -3,7 +3,7 @@
 // ---------------------------------------------------------------------------
 
 import { watch, watchEffectInternal } from '@purityjs/signals';
-import { setDSDHydrator, setIsHydratingHook } from '../hooks.ts';
+import { setDSDHydrator, setIsHydratingHook, setWithHydrationHook } from '../hooks.ts';
 import { installControlHydration } from '../control/hydrate.ts';
 import { hydratePendingCustomElements } from './hydrate-elements.ts';
 
@@ -64,6 +64,7 @@ export function enableDomHydration(): void {
   if (domHydrationInstalled) return;
   domHydrationInstalled = true;
   setIsHydratingHook(isHydrating);
+  setWithHydrationHook(withHydration);
   installControlHydration();
   setDSDHydrator({
     hydrateShadow(shadow, renderInContext) {
@@ -107,10 +108,19 @@ export function exitHydration(): void {
 }
 
 /**
- * Run `fn` with hydration mode entered, guaranteeing the counter is restored
- * even if `fn` throws.
+ * Run `fn` with hydration mode entered (or paused when `active` is `false`),
+ * guaranteeing the counter is restored even if `fn` throws.
  */
-export function withHydration<T>(fn: () => T): T {
+export function withHydration<T>(fn: () => T, active = true): T {
+  if (!active) {
+    const prev = hydrating;
+    hydrating = 0;
+    try {
+      return fn();
+    } finally {
+      hydrating = prev;
+    }
+  }
   enterHydration();
   try {
     return fn();
@@ -225,22 +235,6 @@ function materializeDeferredValue(value: unknown, seen: WeakSet<object> | null =
 
 type InflateDeferredFn = (deferred: unknown, contNodes: Node[], closeMarker: Node) => void;
 
-export type CustomHydrator = (
-  contNodes: Node[],
-  closeMarker: Node,
-  inflate: typeof inflateDeferred,
-  checkDeferred: typeof isDeferred,
-  enter: typeof enterHydration,
-  exit: typeof exitHydration,
-  inflateMatch: InflateDeferredFn,
-  inflateEach: InflateDeferredFn,
-) => void;
-
-export interface CustomDeferredHydration {
-  __purity_deferred_match__: true;
-  _h: CustomHydrator;
-}
-
 let _inflateDeferredEach: InflateDeferredFn | null = null;
 let _inflateDeferredMatch: InflateDeferredFn | null = null;
 
@@ -263,26 +257,7 @@ function inflateDeferredEachThunk(deferred: unknown, contNodes: Node[], closeMar
   _inflateDeferredEach(deferred, contNodes, closeMarker);
 }
 
-/** @internal */
-export function inflateDeferredMatchThunk(
-  deferred: unknown,
-  contNodes: Node[],
-  closeMarker: Node,
-): void {
-  const h = (deferred as { _h?: CustomHydrator })._h;
-  if (h) {
-    h(
-      contNodes,
-      closeMarker,
-      inflateDeferred,
-      isDeferred,
-      enterHydration,
-      exitHydration,
-      inflateDeferredMatchThunk,
-      inflateDeferredEachThunk,
-    );
-    return;
-  }
+function inflateDeferredMatchThunk(deferred: unknown, contNodes: Node[], closeMarker: Node): void {
   /* v8 ignore start */
   if (!_inflateDeferredMatch) {
     throw new Error('[Purity] inflateDeferredMatch not registered');

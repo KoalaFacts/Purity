@@ -81,8 +81,8 @@
       "brotliBytes": 7040
     },
     "core-store": {
-      "gzipBytes": 1024,
-      "brotliBytes": 960
+      "gzipBytes": 1920,
+      "brotliBytes": 1792
     },
     "core-virtual": {
       "gzipBytes": 5120,

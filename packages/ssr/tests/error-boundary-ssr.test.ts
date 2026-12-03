@@ -1,5 +1,16 @@
 // @vitest-environment jsdom
-import { each, hydrate, onDispose, onError, resource, state, suspense, when } from '@purityjs/core';
+import {
+  component,
+  css,
+  each,
+  hydrate,
+  onDispose,
+  onError,
+  resource,
+  state,
+  suspense,
+  when,
+} from '@purityjs/core';
 import { errorBoundary } from '@purityjs/core/boundary';
 import { html as clientHtml } from '@purityjs/core/jit';
 import { __purity_swap } from '@purityjs/core/ssr-bridge';
@@ -442,5 +453,174 @@ describe('errorBoundary() — SSR & hydration adoption (SV2-006 slice 2)', () =>
     trigger(true);
     await tick();
     expect(host.querySelector('.unmarked-fb')!.textContent).toBe('after-unmarked');
+  });
+
+  it('adopts errorBoundary() directly returned from an each() row mapper and handles reactive faults + new rows', async () => {
+    const serverRows = state([
+      { id: 1, label: 'one' },
+      { id: 2, label: 'two' },
+    ]);
+    const out = await renderToString(
+      () =>
+        ssrHtml`<ul>${each(
+          serverRows,
+          (r) =>
+            errorBoundary(
+              () => ssrHtml`<li data-id="${r().id}">${() => r().label}</li>`,
+              (err) => ssrHtml`<li class="row-fb">${(err as Error).message}</li>`,
+            ),
+          (r) => r.id,
+        )}</ul>`,
+    );
+
+    host.innerHTML = out;
+    const serverLi1 = host.querySelector('li[data-id="1"]')!;
+    const serverLi2 = host.querySelector('li[data-id="2"]')!;
+    expect(serverLi1.textContent).toBe('one');
+    expect(serverLi2.textContent).toBe('two');
+
+    const badId = state<number | null>(null);
+    const clientRows = state([
+      { id: 1, label: 'one' },
+      { id: 2, label: 'two' },
+      { id: 3, label: 'three' },
+    ]);
+
+    unmounts.push(
+      hydrate(
+        host,
+        () =>
+          clientHtml`<ul>${each(
+            clientRows,
+            (r) =>
+              errorBoundary(
+                () =>
+                  clientHtml`<li data-id="${r().id}">${() => {
+                    if (badId() === r().id) throw new Error(`row-${r().id}-boom`);
+                    return r().label;
+                  }}</li>`,
+                (err, reset) =>
+                  clientHtml`<li class="row-fb"><button @click=${reset}>${(err as Error).message}</button></li>`,
+              ),
+            (r) => r.id,
+          )}</ul>` as Node,
+      ).unmount,
+    );
+
+    expect(host.querySelector('li[data-id="1"]')).toBe(serverLi1);
+    expect(host.querySelector('li[data-id="2"]')).toBe(serverLi2);
+    expect(host.querySelector('li[data-id="3"]')!.textContent).toBe('three');
+
+    badId(2);
+    await tick();
+    expect(host.querySelector('li[data-id="1"]')).toBe(serverLi1);
+    expect(host.querySelector('li.row-fb button')!.textContent).toBe('row-2-boom');
+
+    badId(null);
+    (host.querySelector('li.row-fb button') as HTMLButtonElement).click();
+    expect(host.querySelector('li[data-id="2"]')!.textContent).toBe('two');
+    expect(host.querySelectorAll('li').length).toBe(3);
+  });
+
+  it('adopts errorBoundary() directly returned from a DSD shadow-DOM component', async () => {
+    let server = true;
+    const fail = state(false);
+    const value = state('ready');
+
+    component('ssr-eb-dsd-1', () => {
+      css`.dsd-ok {
+        color: green;
+      }`;
+      const tag = (server ? ssrHtml : clientHtml) as typeof clientHtml;
+      return errorBoundary(
+        () =>
+          tag`<span class="dsd-ok">${() => {
+            if (fail()) throw new Error('dsd-boom');
+            return value();
+          }}</span>`,
+        (err, reset) =>
+          tag`<button class="dsd-fb" @click=${reset}>${(err as Error).message}</button>`,
+      );
+    });
+
+    const markup = await renderToString(() => ssrHtml`<ssr-eb-dsd-1></ssr-eb-dsd-1>`);
+    server = false;
+    host.remove();
+    host.innerHTML = markup;
+    const el = host.querySelector('ssr-eb-dsd-1')!;
+    const tpl = el.querySelector('template')!;
+    const shadow = el.shadowRoot ?? el.attachShadow({ mode: 'open' });
+    shadow.appendChild(tpl.content);
+    tpl.remove();
+    document.body.appendChild(host);
+    const serverStyle = shadow.querySelector('style')!;
+    const serverSpan = shadow.querySelector('span.dsd-ok')!;
+
+    unmounts.push(hydrate(host, () => clientHtml`<ssr-eb-dsd-1></ssr-eb-dsd-1>` as Node).unmount);
+
+    expect(shadow.querySelector('style')).toBe(serverStyle);
+    expect(shadow.querySelector('span.dsd-ok')).toBe(serverSpan);
+    expect(serverSpan.textContent).toBe('ready');
+
+    fail(true);
+    await tick();
+    expect(shadow.querySelector('style')).toBe(serverStyle);
+    const btn = shadow.querySelector('button.dsd-fb') as HTMLButtonElement;
+    expect(btn.textContent).toBe('dsd-boom');
+
+    fail(false);
+    value('recovered');
+    btn.click();
+    expect(shadow.querySelector('span.dsd-ok')!.textContent).toBe('recovered');
+  });
+
+  it('recovers live DOM cleanly when fallback calls reset() synchronously during hydration', async () => {
+    const out = await renderToString(
+      () =>
+        ssrHtml`<section>${errorBoundary(
+          () => {
+            throw new Error('ssr-fail');
+          },
+          () => ssrHtml`<p class="old-fb">ssr-fallback</p>`,
+        )}</section>`,
+    );
+
+    host.innerHTML = out;
+    expect(host.querySelector('.old-fb')!.textContent).toBe('ssr-fallback');
+
+    let attempts = 0;
+    const afterRecoverFail = state(false);
+    unmounts.push(
+      hydrate(
+        host,
+        () =>
+          clientHtml`<section>${errorBoundary(
+            () => {
+              attempts++;
+              if (attempts === 1) throw new Error('client-fail');
+              return clientHtml`<span class="recovered">${() => {
+                if (afterRecoverFail()) throw new Error('late-fail');
+                return `live-ok:${attempts}`;
+              }}</span>`;
+            },
+            (err, reset) => {
+              if (attempts === 1) {
+                reset();
+                return clientHtml`<p class="unused-fb">unused</p>`;
+              }
+              return clientHtml`<p class="late-fb">${(err as Error).message}</p>`;
+            },
+          )}</section>` as Node,
+      ).unmount,
+    );
+
+    expect(host.querySelector('.old-fb')).toBeNull();
+    expect(host.querySelector('.unused-fb')).toBeNull();
+    expect(host.textContent).not.toContain('[object Object]');
+    expect(host.querySelector('span.recovered')!.textContent).toBe('live-ok:2');
+
+    afterRecoverFail(true);
+    await tick();
+    expect(host.querySelector('.late-fb')!.textContent).toBe('late-fail');
   });
 });

@@ -9,11 +9,20 @@
   ([ADR 0056](./docs/decisions/0056-error-boundary.md) slice 2): adopts
   whichever branch rendered on the server (view or fallback, including
   `@click=${reset}` handlers), cleanly reconciles server/client drift,
-  supports root `hydrate()` and streaming `suspense()` chunks, and guards
-  hydrated subtrees against later reactive throws. Updated `core-boundary`
-  budget to 2,048 / 1,856 B gzip / Brotli (measured 2,038 / 1,844);
-  `core-runtime` stays within its unchanged `2,048 / 1,792` budget (`2,029 /
-  1,786`).
+  supports root `hydrate()`, `when()`, `each()` row mappers, DSD shadow
+  roots, and streaming `suspense()` chunks, and guards hydrated subtrees
+  against later reactive throws. Updated `core-boundary` budget to 2,048 /
+  1,856 B gzip / Brotli (measured 2,001 / 1,811); `core-runtime` stays
+  within its unchanged `2,048 / 1,792` budget (`2,009 / 1,767`).
+
+- `reconcile(target, next, options?)` and `store(initial, { key })` SSR
+  serialization / client hydration adoption in `@purityjs/core/store`
+  ([ADR 0055](./docs/decisions/0055-property-store.md) slice 2): adopts keyed
+  snapshots in place by stable ID (`default: 'id'`, or custom key/selector/`null`
+  positional mode, plus `merge`) without breaking view proxy identity or
+  unrelated property subscriptions, and serializes/adopts `{ key }` stores across
+  `renderToString`, `renderToStream`, and `hydrate()`. Updated `core-store`
+  budget to 1,920 / 1,792 B gzip / Brotli (measured 1,920 / 1,768).
 
 ## 0.6.0
 

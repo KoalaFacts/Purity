@@ -21,66 +21,33 @@ import {
   pushContext,
 } from '@purityjs/signals';
 import { scheduleMountCallbacks, unmountContext } from './component.ts';
-import { ENABLE_SSR, isHydratingPassive, type RawTextSpan } from './hooks.ts';
+import { ENABLE_SSR, isHydratingPassive, type RawTextSpan, withHydrationHook } from './hooks.ts';
 import { HostedContext } from './hosted-context.ts';
-import type { CustomHydrator } from './runtime/hydrate-runtime.ts';
+import type { DeferredTemplate, HydrateFactory } from './runtime/hydrate-runtime.ts';
 import { getSSRRenderContext, ssrMarkup } from './ssr/state.ts';
 
 /** Fallback view: receives the error and a `reset()` that renders the view again. */
 export type ErrorFallback = (error: unknown, reset: () => void) => unknown;
 
 type HydrateHelpers = {
-  inflate: Parameters<CustomHydrator>[2];
-  isDef: Parameters<CustomHydrator>[3];
-  enter: Parameters<CustomHydrator>[4];
-  exit: Parameters<CustomHydrator>[5];
-  inflateMatch: Parameters<CustomHydrator>[6];
-  inflateEach: Parameters<CustomHydrator>[7];
+  inflate: Parameters<HydrateFactory>[3];
+  inflateMatch: Parameters<HydrateFactory>[6];
+  inflateEach: Parameters<HydrateFactory>[5];
 };
 
-function parseSSRErrorBoundary(contNodes: Node[]): {
-  side: 'v' | 'f' | null;
-  inner: Node[];
-  boundaryNodes: Node[];
-} {
-  let side: 'v' | 'f' | null = null;
-  const inner: Node[] = [];
-  const boundaryNodes: Node[] = [];
-  let i = 0;
-  while (i < contNodes.length) {
-    const n = contNodes[i]!;
-    if (n.nodeType === 8) {
-      const d = (n as Comment).data;
-      if (d === 'eb:v' || d === 'eb:f') {
-        side = d[3] as 'v' | 'f';
-        boundaryNodes.push(n);
-        i++;
-        break;
-      }
-    }
-    i++;
-  }
-  if (side === null) return { side: null, inner: contNodes.slice(), boundaryNodes };
-  let depth = 1;
-  while (i < contNodes.length) {
-    const n = contNodes[i]!;
-    if (n.nodeType === 8) {
-      const d = (n as Comment).data;
-      if (d === 'eb:v' || d === 'eb:f' || d === 'eb') depth++;
-      else if (d === '/eb' && --depth === 0) {
-        boundaryNodes.push(n);
-        i++;
-        break;
-      }
-    }
-    inner.push(n);
-    i++;
-  }
-  return { side, inner, boundaryNodes };
-}
+const runWithHydration = <T>(fn: () => T, active: boolean): T =>
+  withHydrationHook ? withHydrationHook(fn, active) : fn();
 
 const detachNodes = (nodes: Node[]): void => {
   for (let i = 0; i < nodes.length; i++) nodes[i]!.parentNode?.removeChild(nodes[i]!);
+};
+
+const insertContent = (content: unknown, before: Node): Node[] => {
+  if (content == null) return [];
+  const node = content instanceof Node ? content : document.createTextNode(String(content));
+  const out = node instanceof DocumentFragment ? [...node.childNodes] : [node];
+  before.parentNode!.insertBefore(node, before);
+  return out;
 };
 
 const adoptInto = (
@@ -90,22 +57,28 @@ const adoptInto = (
   h: HydrateHelpers,
   isActive: () => boolean,
 ): Node[] => {
-  if (h.isDef(content)) {
-    const frag = document.createDocumentFragment();
-    for (let i = 0; i < nodes.length; i++) frag.appendChild(nodes[i]!);
-    h.inflate(content, frag, false, nodes.length === 0);
-    if (!isActive()) return [];
-    const inserted = Array.from(frag.childNodes);
-    before.parentNode!.insertBefore(frag, before);
-    return inserted;
-  }
+  const hostParent = before.parentNode!;
   if (content && typeof content === 'object') {
-    const obj = content as {
+    const obj = content as Partial<DeferredTemplate> & {
       __purity_deferred_match__?: unknown;
       __purity_deferred_each__?: unknown;
     };
+    if (obj.__purity_deferred__ === true) {
+      const frag = document.createDocumentFragment();
+      for (let i = 0; i < nodes.length; i++) frag.appendChild(nodes[i]!);
+      (h.inflate as (d: DeferredTemplate, t: Node, s?: boolean, c?: boolean) => void)(
+        obj as DeferredTemplate,
+        frag,
+        false,
+        nodes.length === 0,
+      );
+      if (!isActive()) return [];
+      const inserted = [...frag.childNodes];
+      hostParent.insertBefore(frag, before);
+      return inserted;
+    }
     if (obj.__purity_deferred_match__ === true || obj.__purity_deferred_each__ === true) {
-      for (let i = 0; i < nodes.length; i++) before.parentNode!.insertBefore(nodes[i]!, before);
+      for (let i = 0; i < nodes.length; i++) hostParent.insertBefore(nodes[i]!, before);
       (obj.__purity_deferred_each__ === true ? h.inflateEach : h.inflateMatch)(
         content,
         nodes,
@@ -121,15 +94,11 @@ const adoptInto = (
     nodes[0]!.nodeType === 3 &&
     (nodes[0] as Text).data === String(content)
   ) {
-    before.parentNode!.insertBefore(nodes[0]!, before);
+    hostParent.insertBefore(nodes[0]!, before);
     return [nodes[0]!];
   }
   detachNodes(nodes);
-  if (content == null) return [];
-  const node = content instanceof Node ? content : document.createTextNode(String(content));
-  const out = node instanceof DocumentFragment ? Array.from(node.childNodes) : [node];
-  before.parentNode!.insertBefore(node, before);
-  return out;
+  return insertContent(content, before);
 };
 
 /**
@@ -198,11 +167,7 @@ export function errorBoundary(view: () => unknown, fallback: ErrorFallback): Doc
   // from inside the fallback), release what it registered after teardown.
   const show = (attempt: ComponentContext, content: unknown, skipInsert = false): void => {
     if (current === attempt) {
-      if (!skipInsert && content != null) {
-        const node = content instanceof Node ? content : document.createTextNode(String(content));
-        shownNodes = node instanceof DocumentFragment ? Array.from(node.childNodes) : [node];
-        end.parentNode!.insertBefore(node, end);
-      }
+      if (!skipInsert) shownNodes = insertContent(content, end);
       attempt._isMounted = true;
       scheduleMountCallbacks(attempt);
       return;
@@ -231,7 +196,7 @@ export function errorBoundary(view: () => unknown, fallback: ErrorFallback): Doc
     const reset = (): void => {
       if (disposed || current !== shown) return;
       clear();
-      renderView();
+      runWithHydration(renderView, false);
     };
     const fbOwner = pushAttempt(null);
     shown = fbOwner;
@@ -241,18 +206,15 @@ export function errorBoundary(view: () => unknown, fallback: ErrorFallback): Doc
     let fbErr: unknown;
     try {
       if (adoptNodes && h) {
-        h.enter();
-        try {
-          content = fallback(error, reset);
-        } finally {
-          h.exit();
-        }
+        content = runWithHydration(() => fallback(error, reset), true);
         if (current === fbOwner) {
           shownNodes = adoptInto(content, adoptNodes, end, h, () => current === fbOwner);
           adopted = true;
+        } else {
+          detachNodes(adoptNodes);
         }
       } else {
-        content = fallback(error, reset);
+        content = runWithHydration(() => fallback(error, reset), false);
       }
     } catch (fallbackError) {
       fbFailed = true;
@@ -280,18 +242,15 @@ export function errorBoundary(view: () => unknown, fallback: ErrorFallback): Doc
     let viewErr: unknown;
     try {
       if (side === 'v' && h && inner) {
-        h.enter();
-        try {
-          content = view();
-        } finally {
-          h.exit();
-        }
+        content = runWithHydration(view, true);
         if (current === attempt) {
           shownNodes = adoptInto(content, inner, end, h, () => current === attempt);
           adopted = true;
+        } else {
+          detachNodes(inner);
         }
       } else {
-        content = view();
+        content = runWithHydration(view, false);
         if (inner) detachNodes(inner);
       }
     } catch (error) {
@@ -329,39 +288,67 @@ export function errorBoundary(view: () => unknown, fallback: ErrorFallback): Doc
     }
   };
 
+  const mountLive = (): DocumentFragment => {
+    const fragment = document.createDocumentFragment();
+    fragment.appendChild(start);
+    fragment.appendChild(end);
+    renderView();
+    return fragment;
+  };
+
   if (isHydratingPassive()) {
     attachDisposer();
-    const _h: CustomHydrator = (
-      contNodes,
-      closeMarker,
+    const hydrate: HydrateFactory = (
+      _values,
+      _watch,
+      target,
       inflate,
-      isDef,
-      enter,
-      exit,
-      inflateMatch,
+      _check,
       inflateEach,
+      inflateMatch,
+      firstNode,
     ) => {
-      const boundary = parseSSRErrorBoundary(contNodes);
-      const p = closeMarker.parentNode!;
-      p.insertBefore(start, closeMarker);
-      p.insertBefore(end, closeMarker);
-      detachNodes(boundary.boundaryNodes);
-      renderView(boundary.side, boundary.inner, {
-        inflate,
-        isDef,
-        enter,
-        exit,
-        inflateMatch,
-        inflateEach,
-      });
+      const inner: Node[] = [];
+      const boundaryNodes: Node[] = [];
+      let side: 'v' | 'f' | null = null;
+      let depth = 0;
+      for (let n = firstNode ?? null; n; n = n.nextSibling) {
+        const d = n.nodeType === 8 ? (n as Comment).data : '';
+        if (!side) {
+          if (d === 'eb:v' || d === 'eb:f') {
+            side = d[3] as 'v' | 'f';
+            depth = 1;
+            inner.length = 0;
+            boundaryNodes.push(n);
+          } else {
+            inner.push(n);
+          }
+        } else if (d === 'eb:v' || d === 'eb:f' || d === 'eb') {
+          depth++;
+          inner.push(n);
+        } else if (d === '/eb' && --depth === 0) {
+          boundaryNodes.push(n);
+          break;
+        } else {
+          inner.push(n);
+        }
+      }
+      const anchor = boundaryNodes[0] ?? firstNode ?? null;
+      target.insertBefore(start, anchor);
+      target.insertBefore(end, anchor);
+      detachNodes(boundaryNodes);
+      renderView(side, inner, { inflate, inflateMatch, inflateEach });
+      return target;
     };
-    return { __purity_deferred_match__: true, _h } as unknown as DocumentFragment;
+    return {
+      __purity_deferred__: true,
+      values: [],
+      hydrate,
+      create: mountLive,
+    } as unknown as DocumentFragment;
   }
 
-  const fragment = document.createDocumentFragment();
-  fragment.appendChild(start);
-  fragment.appendChild(end);
-  renderView();
+  const fragment = mountLive();
   attachDisposer();
   return fragment;
 }

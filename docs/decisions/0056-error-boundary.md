@@ -132,8 +132,13 @@ template example; SSR view and fallback output.
 
 Added SSR boundary markers (`<!--eb:v-->...<!--/eb-->` and
 `<!--eb:f-->...<!--/eb-->`) and client `hydrate()` adoption to
-`errorBoundary()` in `@purityjs/core/boundary`, with custom-boundary dispatch in
-`hydrate-runtime.ts`, `control/hydrate.ts`, and `hydrate.ts`.
+`errorBoundary()` in `@purityjs/core/boundary`. In hydration mode,
+`errorBoundary()` returns a standard `DeferredTemplate`
+(`__purity_deferred__: true`, `values: []`, `hydrate`, `create`) and
+controls hydration activation through `withHydrationHook` (`hooks.ts` /
+`hydrate-runtime.ts`), so root `hydrate()`, `when()`, `each()`, and DSD
+shadow-DOM roots adopt boundaries uniformly without custom-hydrator logic
+in `control/hydrate.ts` or `hydrate.ts`.
 
 ### Server marker contract
 
@@ -171,15 +176,17 @@ Added SSR boundary markers (`<!--eb:v-->...<!--/eb-->` and
 
 - `packages/ssr/tests/control-flow.test.ts` (3 SSR cases): `<!--eb:v-->`,
   `<!--eb:f-->`, and throwing fallback escalation to an outer boundary.
-- `packages/ssr/tests/error-boundary-ssr.test.ts` (9 jsdom integration cases):
+- `packages/ssr/tests/error-boundary-ssr.test.ts` (12 jsdom integration cases):
   SSR view adoption + reactive throw/reset, SSR view -> client sync throw, SSR
   fallback adoption + button reset, SSR fallback -> client recovery with zero
   mismatch warnings, throwing fallback escalation to outer `errorBoundary()` and
   `onError`, nested `when()`/`each()`/`errorBoundary()`, root-level `hydrate()`,
-  `renderToStream()` + `suspense()` swap + hydrate, and unmarked fallback.
+  `renderToStream()` + `suspense()` swap + hydrate, unmarked fallback, `each()`
+  row mapper returning `errorBoundary()`, DSD shadow-DOM component returning
+  `errorBoundary()`, and synchronous `reset()` inside a hydrating fallback.
 - `scripts/declaration-consumers/core.ts`: type + negative contract for
   `errorBoundary` and `ErrorFallback`.
-- Bundle size: `core-boundary` measured `4,891` raw / `2,038` gzip / `1,844`
+- Bundle size: `core-boundary` measured `4,570` raw / `2,001` gzip / `1,811`
   Brotli bytes (updated budget `2,048` gzip / `1,856` Brotli); `core-runtime`
-  stays within its unchanged budget (`2,029 / 2,048` gzip, `1,786 / 1,792`
+  stays within its unchanged budget (`2,009 / 2,048` gzip, `1,767 / 1,792`
   Brotli); all other package entries remain within their existing budgets.

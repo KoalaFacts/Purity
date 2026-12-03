@@ -80,7 +80,7 @@ export function whenSSR(
  * data restrictions. See ADR 0005 / `inflateDeferredEach`.
  */
 export function eachSSR<T>(
-  listAccessor: (() => T[]) | T[],
+  listAccessor: (() => readonly T[]) | readonly T[],
   mapFn: (item: () => T, index: number, position: () => number) => unknown,
   keyFn?: (item: T, index: number) => unknown,
 ): SSRHtml {

@@ -77,13 +77,32 @@ Contract (slice 1):
    that is already disposed is not aborted, so if its work never settles the
    count stays raised.
 
+7. **`store()` draft overlays and staged updates (slice 3).** `tx.update(storeUpdate, fn)`
+   stages a store draft callback and replays all staged store updates in order
+   inside the commit `batch()` (discarded on rejection, throw, or disposal).
+   `tx.optimisticUpdate(storeUpdate, fn)` applies a tentative store draft mutation
+   immediately through a recording proxy (supporting nested plain objects/arrays,
+   property add/delete, array mutations such as `push`/`pop`/`splice`/`length`,
+   external direct write adoption on untouched and overlaid paths, atomic throw
+   recovery inside the callback, and `reconcile()` in committed `tx.update()`
+   calls). Overlapping `tx.optimisticUpdate()` layers replay remaining live
+   layers in registration order over committed base changes when any transaction
+   settles. Implemented without growing `@purityjs/core/store` (`1,920 / 1,768` B).
+8. **Platform `optimistic()` integration (slice 3).** `@purityjs/platform/actions`'s
+   `optimistic(action, options)` executes inside `transaction(async (tx) => …)`:
+   `apply(args, tx)` receives the live `Transaction` while preserving backwards-compatible
+   manual rollback thunk returns, optional `commit(args, response, tx)` runs inside
+   the commit batch when `isSuccess()` passes, `pendingTransactions()` tracks in-flight
+   invocations synchronously, non-OK responses roll back overlays while still resolving
+   to the `Response`, and owner disposal aborts the request (`AbortSignal.any` with any
+   caller `init.signal` else `tx.signal`) and runs rollback once.
+
 Intentional differences from Solid: a promise-returning function instead of a
 generator (no transform, works in the JIT and strict AOT paths alike);
-tentative values are layers over ordinary `state()` signals rather than a
-separate optimistic signal type.
+tentative values are layers over ordinary `state()` signals and `store()` drafts
+rather than separate optimistic signal/store types.
 
-Out of scope for slices 1–2: per-signal pending state,
-`store()` draft overlays, and wiring platform `optimistic()` onto these layers.
+Out of scope: per-signal pending state.
 
 ## Acceptance tests
 
@@ -99,6 +118,17 @@ a watcher (`0 → 2 → 0`); it falls in the commit's batch (`['a:0', 'a:1',
 by watchers); it falls on rejection, synchronous throw and owner disposal, and never twice
 (settle after disposal, disposal after settle, nested: `[1, 2, 1]`); a
 `watch()` that starts a transaction is not subscribed to the count.
+`packages/core/tests/transaction-store.test.ts` (slice 3): staged `tx.update()`
+coherent commits and rejection/sync-throw discards, `tx.optimisticUpdate()` commit/rollback,
+nested objects/keys/arrays/`reconcile()`, overlapping `tx.optimisticUpdate()` +
+external write preservation/adoption, atomic callback throw recovery, owner disposal,
+settled misuse, and a DOM controlled two-field (`title` + `updatedAt` + `pendingTransactions()`)
+mutation journey.
+`packages/platform/tests/optimistic-transaction.test.ts` (slice 3): `optimistic()`
+`pendingTransactions()` tracking, two-field `state()` & `store()` journeys via
+`apply(args, tx)` + `commit(args, res, tx)` + `invalidates`, HTTP 500 rollback without
+throwing, network/`commit()` throw rollback, stacked overlapping invokes, and owner
+disposal abort + single rollback.
 
 ## Consequences
 

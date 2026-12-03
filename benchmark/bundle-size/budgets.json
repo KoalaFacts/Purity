@@ -65,8 +65,8 @@
       "brotliBytes": 1344
     },
     "core-transaction": {
-      "gzipBytes": 768,
-      "brotliBytes": 704
+      "gzipBytes": 1856,
+      "brotliBytes": 1664
     },
     "core-owner": {
       "gzipBytes": 576,

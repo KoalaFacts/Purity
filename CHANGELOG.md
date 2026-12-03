@@ -4,6 +4,21 @@
 
 ### Added
 
+- `transaction()` integration with `store()` drafts (`tx.update()` /
+  `tx.optimisticUpdate()`) and `@purityjs/platform/actions` `optimistic()`
+  ([ADR 0059](./docs/decisions/0059-async-transaction.md) slice 3): stages store
+  draft mutations across async work and layers tentative store drafts with
+  nested object/array tracking, external write adoption, atomic callback
+  throw recovery, and overlapping-transaction replay inside the settlement
+  batch without growing `@purityjs/core/store` (`1,920 / 1,768` B). Wires
+  `optimistic(action, options)` onto `transaction()` so `pendingTransactions()`
+  tracks in-flight actions, `apply(args, tx)` and optional `commit(args, res,
+  tx)` compose with `tx.optimistic()`/`tx.optimisticUpdate()`, and owner
+  disposal aborts the request and runs rollback once; `platform-actions` stays
+  within its existing `4,736 / 4,224` B budget (`4,479 / 4,006`), and opt-in
+  `core-transaction` budget updates to `1,856 / 1,664` B gzip / Brotli
+  (measured `1,796 / 1,629`).
+
 - `errorBoundary(view, fallback)` SSR boundary markers (`<!--eb:v-->` /
   `<!--eb:f-->`) and client `hydrate()` adoption
   ([ADR 0056](./docs/decisions/0056-error-boundary.md) slice 2): adopts

@@ -1,34 +1,21 @@
 {
   "schemaVersion": 1,
   "title": "PurityJS versus Solid v2 gap ledger",
-  "auditedAt": "2026-10-25",
+  "initialAuditAt": "2026-10-25",
+  "auditedAt": "2026-12-03",
   "timezone": "Australia/Sydney",
   "purity": {
-    "commit": "58ff714a336ee1fb34a3d9f77f4e0601e64a2d8f",
-    "sourceVersion": "0.5.0-unreleased",
-    "publishedVersionAtAudit": "0.4.0",
-    "activeImplementationPR": 294,
-    "activeHeadAtAudit": "e22120eb6a7910d7a6235f5ca9d0de253079bba1",
-    "activeCIAtAudit": {
-      "head": "e22120eb6a7910d7a6235f5ca9d0de253079bba1",
-      "run": "https://github.com/KoalaFacts/Purity/actions/runs/40115313478",
-      "status": "failed_original_bundle_gate",
-      "evidenceBasis": "Actual completed logs for both full jobs, not the stale workflow summary.",
-      "jobs": [
-        "https://github.com/KoalaFacts/Purity/actions/runs/40115313478/job/120935272374",
-        "https://github.com/KoalaFacts/Purity/actions/runs/40115313478/job/120935272680"
-      ],
-      "coreActionsBrotliBytes": 5248,
-      "coreAllBrotliBytes": 40747,
-      "coreAllBudgetBytes": 40704
-    }
+    "commit": "668e62af998b4e6c8eb420e8580be35360ffe14b",
+    "sourceVersion": "0.6.0",
+    "publishedVersionAtAudit": "0.5.2 (0.6.0 publish dispatched)"
   },
   "targetManifest": "../benchmark/solid-v2/target.json",
   "primaryTarget": "Solid 2.0.0-rc.18",
-  "scope": "Source-and-contract audit plus explicitly attached observations; not a completed full-framework conformance or performance run.",
+  "benchmarkWorkspaceComparator": "Solid 2.0.4",
+  "scope": "Source-and-contract audit plus explicitly attached observations and exploratory runs; not a completed full-framework conformance or frozen-baseline acceptance run.",
   "statusRules": {
     "open": "Acceptance remains unproved even if partial APIs or tests exist.",
-    "in_progress": "An identified implementation slice is active; the whole row is not accepted.",
+    "in_progress": "An identified implementation slice is active or landed; the whole row is not accepted.",
     "accepted": "Every stated acceptance item has exact-input executed evidence and normal review/CI/main verification; any differences are explicitly accepted."
   },
   "kindRules": {
@@ -51,7 +38,7 @@
   "gates": {
     "coreActionsBrotliBytes": 5248,
     "coreAllBrotliBytes": 40704,
-    "policy": "Retain existing correctness, security, memory and size gates. Any changed standard requires the user's explicit decision."
+    "policy": "Retain existing correctness, security, memory and size gates (plus per-entry budgets under benchmark/bundle-size/measure.ts). Any changed standard requires the user's explicit decision."
   },
   "gaps": [
     {
@@ -59,18 +46,24 @@
       "title": "Frozen comparator and reproducible comparison inputs",
       "kind": "evidence",
       "priority": "P0",
-      "state": "open",
+      "state": "in_progress",
       "dependsOn": [],
-      "solid": "The selected target is rc.18 for core, signals and web, with separately versioned build and router packages.",
-      "purity": "Existing benchmark resolves core/signals rc.15, web/compiler/babel-plugin rc.14 and Vite plugin next.50. Its historical results remain valid only for those inputs.",
+      "solid": "The selected frozen target is rc.18 for core, signals and web, with separately versioned build and router packages.",
+      "purity": "An isolated rc.18 app-fixture lockfile and parity inputs landed in #324 (`benchmark/solid-v2/app-fixture`), while the main benchmark workspace comparator moved to stable Solid 2.0.4 (#430) and is pinned against `package-lock.json` by `benchmark/tools/comparator-record.test.ts` (#417).",
       "impact": "Without matched versioned inputs, changes cannot establish progress against the agreed Solid v2 target.",
       "acceptance": [
         "Resolve and archive exact rc.18 framework/build package versions and integrities in an executable comparison lockfile.",
         "Verify selected client/server export conditions and baseline behavior before collecting results.",
         "Keep old result identities; record changes caused by upgrading the comparator separately from Purity improvements."
       ],
-      "nextSlice": "Create an isolated rc.18 comparison fixture using the target metadata; retain the existing benchmark until its adapter and parity checks pass.",
-      "files": ["benchmark/package.json", "package-lock.json", "benchmark/tools/README.md"],
+      "nextSlice": "Keep `benchmark/solid-v2/app-fixture` verified in CI and record explicit baseline updates if re-freezing from rc.18 to stable 2.0.x.",
+      "files": [
+        "benchmark/package.json",
+        "package-lock.json",
+        "benchmark/tools/README.md",
+        "benchmark/tools/comparator-record.test.ts",
+        "benchmark/solid-v2/app-fixture/package-lock.json"
+      ],
       "solidSources": ["https://github.com/solidjs/solid/releases/tag/solid-js@2.0.0-rc.18"],
       "workload": "W0",
       "evidence": [
@@ -78,8 +71,20 @@
           "kind": "executed_observations",
           "artifact": "../benchmark/solid-v2/observations/trace.json",
           "reproduction": "../benchmark/solid-v2/observations/README.md",
-          "scope": "Two fixed rc.18 tarballs and their actual client/engine entries execute four Node observations; the full application/compiler fixture and transitive lockfile remain open.",
+          "scope": "Two fixed rc.18 tarballs and their actual client/engine entries execute four Node observations; isolated rc.18 app-fixture inputs verified in #324.",
           "wholeRowAccepted": false
+        },
+        {
+          "kind": "bounded_implementation",
+          "url": "https://github.com/KoalaFacts/Purity/pull/324"
+        },
+        {
+          "kind": "bounded_implementation",
+          "url": "https://github.com/KoalaFacts/Purity/pull/417"
+        },
+        {
+          "kind": "bounded_implementation",
+          "url": "https://github.com/KoalaFacts/Purity/pull/430"
         }
       ]
     },
@@ -91,17 +96,17 @@
       "state": "in_progress",
       "dependsOn": ["SV2-001"],
       "solid": "Writes normally stage until commit; user effect application is queued and untracked. Effects do not equality-filter a rerun's returned value; a memo can do that.",
-      "purity": "State and computed reads update immediately; auto-watch starts eagerly, explicit callbacks skip the first run, and later effects flush in a microtask. The frozen main still samples an explicit source twice during setup; PR #294 addresses that defect.",
+      "purity": "PR #294 (single initial source sampling and parent-subscription isolation) and #299 (computed ownership regressions) landed on main. State and computed reads update immediately; auto-watch starts eagerly, explicit callbacks skip the first run, and later effects flush in a microtask.",
       "impact": "Hidden parent subscriptions can lose child callbacks. Intentional same-stack and effect-phase differences affect migrations and DOM-reading effects.",
       "acceptance": [
         "Close PR #294 using its exact-head review and original CI gates, then verify main.",
         "Record state/derived/DOM observations after a write, after a microtask and at explicit synchronization points in both implementations.",
         "Exercise diamond dependencies, source-only callback tracking, nested owners, error recovery and disposal; document intentional differences instead of copying API names."
       ],
-      "nextSlice": "Finish #294, then retain a small paired contract suite for observable scheduling and ownership behavior.",
+      "nextSlice": "Retain a small paired contract suite comparing state/derived/DOM phase observations against Solid 2.0.4 / rc.18 and documenting intentional differences.",
       "files": [
-        "packages/core/src/signals.ts",
-        "packages/core/tests/signals.test.ts",
+        "packages/signals/src/signals.ts",
+        "packages/signals/tests/signals.test.ts",
         "packages/core/tests/effect-ownership.test.ts"
       ],
       "solidSources": [
@@ -111,43 +116,45 @@
         "https://github.com/solidjs/solid/blob/225014bf8757421a2ea0a9c6ddc148b965eed000/packages/signals/src/core/effect.ts"
       ],
       "workload": "W0",
-      "activePR": 294,
       "evidence": [
         {
           "kind": "executed_observations",
           "artifact": "../benchmark/solid-v2/observations/trace.json",
           "reproduction": "../benchmark/solid-v2/observations/README.md",
-          "scope": "Same-stack versus microtask reads, first/followup effect timing, and callback-only dependency isolation at frozen main 58ff714. No DOM phase claim; excludes PR294.",
+          "scope": "Same-stack versus microtask reads, first/followup effect timing, and callback-only dependency isolation at frozen main 58ff714.",
           "wholeRowAccepted": false
         },
         {
-          "kind": "ci_failure",
-          "artifact": "https://github.com/KoalaFacts/Purity/actions/runs/40115313478",
-          "head": "e22120eb6a7910d7a6235f5ca9d0de253079bba1",
-          "scope": "Both full jobs fail core-all Brotli 40747 > 40704; core-actions 5248 meets its 5248 cap.",
-          "wholeRowAccepted": false
+          "kind": "bounded_implementation",
+          "url": "https://github.com/KoalaFacts/Purity/pull/294"
+        },
+        {
+          "kind": "bounded_implementation",
+          "url": "https://github.com/KoalaFacts/Purity/pull/299"
         }
       ]
     },
     {
       "id": "SV2-003",
       "title": "Async derivation through the reactive graph",
-      "kind": "capability",
+      "kind": "partial",
       "priority": "P1",
-      "state": "open",
+      "state": "in_progress",
       "dependsOn": ["SV2-002"],
       "solid": "Async memos accept PromiseLike or AsyncIterable computation results and propagate unresolved reads through downstream derivations.",
-      "purity": "compute caches its direct return, including a Promise. resource separately exposes data, loading and error accessors; downstream code handles unresolved values and flags explicitly.",
-      "impact": "A fetched value cannot transparently feed an ordinary derived calculation and a pending-aware consumer without application coordination.",
+      "purity": "Slices 1–2 landed in `@purityjs/core/async` (ADR 0054, #363, #376): `asyncCompute(fn)` supports Promise and AsyncIterable results, propagates `PendingError` (`isPending`) through synchronous `compute()` chains, retains prior settled values during refetch, and aborts/closes superseded runs. SSR priming remains open.",
+      "impact": "A fetched value can now feed derived calculations and pending-aware consumers on the client; SSR hydration priming for `asyncCompute` remains to be finished.",
       "acceptance": [
         "Use source -> async derivation -> synchronous derivation -> view/effect, with no undefined or Promise delivered as resolved application data.",
         "Supersede A with B and resolve A last; only B may become current.",
         "Define rejection, cancellation, iterator closure and disposal behavior before selecting an API."
       ],
-      "nextSlice": "Specify and implement the smallest owned async-derivation contract with deterministic settlement traces.",
+      "nextSlice": "Add SSR priming / hydration continuity for `asyncCompute` and document any remaining differences from `resource`.",
       "files": [
-        "packages/core/src/signals.ts",
+        "packages/core/src/async.ts",
+        "packages/signals/src/signals.ts",
         "packages/core/src/resource.ts",
+        "packages/core/tests/async-compute.test.ts",
         "packages/core/tests/resource-request-ownership.test.ts"
       ],
       "solidSources": [
@@ -155,28 +162,39 @@
         "https://v2.solidjs.com/concepts/async-reactivity"
       ],
       "workload": "W1",
-      "evidence": []
+      "evidence": [
+        {
+          "kind": "bounded_implementation",
+          "url": "https://github.com/KoalaFacts/Purity/pull/363"
+        },
+        {
+          "kind": "bounded_implementation",
+          "url": "https://github.com/KoalaFacts/Purity/pull/376"
+        }
+      ]
     },
     {
       "id": "SV2-004",
       "title": "Client loading, retained content and coordinated reveal",
-      "kind": "capability",
+      "kind": "partial",
       "priority": "P1",
-      "state": "open",
+      "state": "in_progress",
       "dependsOn": ["SV2-003", "SV2-006"],
       "solid": "Loading handles unresolved reads and retains committed content on ordinary refetch; Reveal coordinates boundary slots. isPending describes unrevealed changed state, not every network request.",
-      "purity": "Client suspense directly calls view() and does not use its fallback. Resources can already retain prior data during refresh, but applications assemble loading and cross-region consistency themselves.",
-      "impact": "A selector and several async panels can expose mismatched versions or lose local state unless the application coordinates them.",
+      "purity": "Slice 1 landed in `@purityjs/core/loading` (ADR 0057, #369): `loading(view, fallback)` shows `fallback()` on initial unresolved `asyncCompute()` reads, retains committed DOM and edited input state on refetch, and forwards rejections to `errorBoundary()`/`onError`. `Reveal`-style sibling boundary coordination and streaming/hydration adoption remain open.",
+      "impact": "Single client async regions retain state on refetch; coordinating multiple sibling async panels still requires application wiring until slice 2.",
       "acceptance": [
         "Initial load shows a fallback; refresh retains a complete prior view and its edited input state.",
         "Two panels settle in reverse order under an explicit reveal policy without mixing subject versions.",
         "Nested rejection, supersession and unmount release owned work; pending feedback has a defined visible contract."
       ],
-      "nextSlice": "Build one client async boundary journey after SV2-003; retain explicit limitations for later reveal policies.",
+      "nextSlice": "Implement slice 2 (`Reveal`-style coordination across sibling boundaries) and slice 3 (streaming + hydration adoption).",
       "files": [
+        "packages/core/src/loading.ts",
         "packages/core/src/control.ts",
         "packages/core/src/resource.ts",
-        "packages/core/src/query.ts"
+        "packages/platform/src/query.ts",
+        "packages/core/tests/loading.test.ts"
       ],
       "solidSources": [
         "https://v2.solidjs.com/reference/solid-js/components-jsx/loading",
@@ -184,57 +202,70 @@
         "https://v2.solidjs.com/reference/solid-js/reactivity/is-pending"
       ],
       "workload": "W1",
-      "evidence": []
+      "evidence": [
+        {
+          "kind": "bounded_implementation",
+          "url": "https://github.com/KoalaFacts/Purity/pull/369"
+        }
+      ]
     },
     {
       "id": "SV2-005",
       "title": "Property-granular structured state and keyed adoption",
-      "kind": "capability",
+      "kind": "partial",
       "priority": "P1",
-      "state": "open",
+      "state": "in_progress",
       "dependsOn": ["SV2-002"],
       "solid": "Stores track property reads through proxies and use draft updates. Derived stores reconcile snapshots by a selected key; ordinary setter replacement is not keyed reconciliation.",
-      "purity": "A state is one Object.is-compared value. Nested objects work through replacement or manually composed field signals; there is no public property-granular store/draft/reconciliation facility.",
-      "impact": "Nested forms and entity collections require more application state plumbing and can cause broader dependency invalidation.",
+      "purity": "Slice 1 landed in `@purityjs/core/store` (ADR 0055, #365): `store(initial)` tracks property reads per key/array length and batches `update(draft => ...)`. Slice 2 (keyed snapshot adoption / reconciliation and SSR support) remains open.",
+      "impact": "Nested form fields and local object graphs have fine-grained tracking; server-snapshot keyed reconciliation into existing store identities remains open.",
       "acceptance": [
         "Update one nested property without rerunning unrelated field or row computations.",
         "Add/delete keys and resize/reorder arrays with correct structural subscriptions.",
         "Adopt new server objects with stable IDs while preserving the intended nested identities; enforce public types and disposal behavior."
       ],
-      "nextSlice": "Design an optional structured-state entry around a nested form and editable collection, keeping core runtime dependency constraints.",
+      "nextSlice": "Implement slice 2: keyed snapshot adoption (`reconcile`-style entity adoption by stable ID) and SSR support for `store()`.",
       "files": [
-        "packages/core/src/signals.ts",
+        "packages/core/src/store.ts",
+        "packages/signals/src/signals.ts",
         "packages/core/src/index.ts",
         "packages/core/package.json",
-        "packages/core/tests/types.test.ts"
+        "packages/core/tests/store.test.ts"
       ],
       "solidSources": [
         "https://v2.solidjs.com/reference/solid-js/stores/create-store",
         "https://v2.solidjs.com/reference/solid-js/stores/create-projection"
       ],
       "workload": "W2",
-      "evidence": []
+      "evidence": [
+        {
+          "kind": "bounded_implementation",
+          "url": "https://github.com/KoalaFacts/Purity/pull/365"
+        }
+      ]
     },
     {
       "id": "SV2-006",
       "title": "Reactive error fallback and retry/reset boundaries",
       "kind": "partial",
       "priority": "P1",
-      "state": "open",
+      "state": "in_progress",
       "dependsOn": ["SV2-002", "SV2-003"],
       "solid": "Errored replaces a failed reactive/render subtree, supplies reset, and lets fallback failures reach a parent boundary. Event errors are a separate responsibility.",
-      "purity": "Owned later watch failures reach onError, recovery work is owned, computeds can recover, and resources expose error/retry. There is no general client fallback/reset subtree boundary; handler throws are logged.",
-      "impact": "Applications must compose retry UI, subtree replacement and nested fallback escalation themselves.",
+      "purity": "Slice 1 landed in `@purityjs/core/boundary` (ADR 0056, #364): `errorBoundary(view, fallback)` catches render/binding/watch errors, renders `fallback(error, reset)`, and escalates throwing fallbacks to parent boundaries or `onError`; SSR handles synchronous throws. Slice 2 (SSR markers and hydration adoption) remains open.",
+      "impact": "Client subtree error/reset boundaries work; hydrated SSR error boundaries are not yet adopted on the client.",
       "acceptance": [
         "A rejected derived value selects the nearest error fallback while sibling UI continues.",
         "A changed input or explicit reset restores the subtree and disposes failed/recovery work once.",
         "A throwing fallback reaches a defined outer boundary; event-handler failures are tested separately."
       ],
-      "nextSlice": "Extend the existing ownership/error contract to one explicit client fallback/reset journey.",
+      "nextSlice": "Implement slice 2: SSR boundary markers and client hydration adoption for `errorBoundary()`.",
       "files": [
-        "packages/core/src/scope.ts",
+        "packages/core/src/boundary.ts",
+        "packages/signals/src/scope.ts",
         "packages/core/src/component.ts",
-        "packages/core/src/signals.ts",
+        "packages/signals/src/signals.ts",
+        "packages/core/tests/error-boundary.test.ts",
         "packages/core/tests/reactive-error-ownership.test.ts",
         "packages/core/tests/match-error-recovery.test.ts"
       ],
@@ -251,6 +282,10 @@
         {
           "kind": "bounded_implementation",
           "url": "https://github.com/KoalaFacts/Purity/pull/289"
+        },
+        {
+          "kind": "bounded_implementation",
+          "url": "https://github.com/KoalaFacts/Purity/pull/364"
         }
       ]
     },
@@ -259,49 +294,63 @@
       "title": "Async transaction visibility and optimistic overlays",
       "kind": "partial",
       "priority": "P1",
-      "state": "open",
+      "state": "in_progress",
       "dependsOn": ["SV2-002", "SV2-003"],
       "solid": "Generator-based actions hold normal writes across transaction-safe yields; optimistic signals/stores expose tentative overlays that settle with the action.",
-      "purity": "optimistic already offers apply/rollback, invalidation and settlement callbacks; resource.mutate invalidates an old fetch. batch controls synchronous scheduling, not graph-wide writes across async work.",
-      "impact": "Keeping related authoritative values coherent while showing tentative edits is application code.",
+      "purity": "Slices 1–2 landed in `@purityjs/core/transaction` (ADR 0059, #371, #383): `transaction(fn)` stages `tx.set()` writes into one atomic commit/rollback, stacks `tx.optimistic()` overlays per signal, and exposes `pendingTransactions()`. Store draft transactions and platform `optimistic()` integration remain open.",
+      "impact": "Signal-based async transactions and optimistic overlays work; integrating `store()` drafts and platform action/optimistic workflows remains open.",
       "acceptance": [
         "Two authoritative values changed around async work remain a coherent committed view.",
         "An explicit tentative value appears promptly and settles or rolls back exactly once.",
         "Define overlapping operations and disposal without claiming general server-side business conflict resolution."
       ],
-      "nextSlice": "Add a controlled two-field mutation journey and document which transaction guarantees Purity will provide.",
+      "nextSlice": "Integrate `store()` draft mutations and platform `optimistic()` with `transaction()`, and exercise a two-field mutation journey.",
       "files": [
-        "packages/core/src/optimistic.ts",
+        "packages/core/src/transaction.ts",
+        "packages/platform/src/optimistic.ts",
         "packages/core/src/resource.ts",
-        "packages/core/src/signals.ts",
-        "packages/core/src/query.ts"
+        "packages/signals/src/signals.ts",
+        "packages/platform/src/query.ts",
+        "packages/core/tests/transaction.test.ts",
+        "packages/core/tests/transaction-pending.test.ts"
       ],
       "solidSources": [
         "https://v2.solidjs.com/reference/solid-js/lifecycle-actions/action",
         "https://v2.solidjs.com/reference/solid-js/stores/create-optimistic-store"
       ],
       "workload": "W2",
-      "evidence": []
+      "evidence": [
+        {
+          "kind": "bounded_implementation",
+          "url": "https://github.com/KoalaFacts/Purity/pull/371"
+        },
+        {
+          "kind": "bounded_implementation",
+          "url": "https://github.com/KoalaFacts/Purity/pull/383"
+        }
+      ]
     },
     {
       "id": "SV2-008",
       "title": "Current keyed position and editing-state preservation",
       "kind": "partial",
       "priority": "P1",
-      "state": "open",
+      "state": "in_progress",
       "dependsOn": ["SV2-002"],
       "solid": "Custom-key For supplies item and current-index accessors; positional mode supplies an item accessor and fixed slot index.",
-      "purity": "each preserves keyed row identity and updates item accessors, but its renderer receives a creation-time numeric index. Position-keyed reuse is expressible with the index as key. Multi-root native movement was fixed in #291; focus preservation has a documented fallback limit.",
-      "impact": "Ordinal labels or position-based callbacks can become stale after a keyed reorder; editing focus needs a platform-specific contract.",
+      "purity": "Slices 1–2 landed (ADR 0058, #370, #402) plus per-binding memo (#353): `each()` and `virtualEach()` pass a reactive `position: () => number` third argument across CSR/SSR/hydration, and grouped template watchers skip unchanged attribute/value writes while keeping focused input selection. Cross-browser `moveBefore`/fragment focus-preservation acceptance remains open.",
+      "impact": "Current keyed indices and sibling-update caret preservation work; explicit multi-browser focus/selection contracts across reorder fallbacks remain to be closed.",
       "acceptance": [
         "Prepend, reverse and replace same-ID objects while node references, local input values and current-position actions stay correct.",
         "Cover both native moveBefore and fragment fallback with explicit focus/selection expectations.",
         "Verify reorder does not dispose retained rows and removal/unmount releases owned work once."
       ],
-      "nextSlice": "Specify current-position usage and add the focused-editing scenario to existing production fixtures.",
+      "nextSlice": "Verify focus/selection preservation under native `moveBefore` and fragment fallback in Chromium/Firefox/WebKit.",
       "files": [
         "packages/core/src/control.ts",
+        "packages/core/src/virtual.ts",
         "packages/core/tests/control.test.ts",
+        "packages/core/tests/virtual-position.test.ts",
         "packages/core/tests/each-move-before.test.ts",
         "benchmark/tools/virtual-browser-check.ts",
         "docs/reactivity.md"
@@ -312,6 +361,18 @@
         {
           "kind": "bounded_implementation",
           "url": "https://github.com/KoalaFacts/Purity/pull/291"
+        },
+        {
+          "kind": "bounded_implementation",
+          "url": "https://github.com/KoalaFacts/Purity/pull/353"
+        },
+        {
+          "kind": "bounded_implementation",
+          "url": "https://github.com/KoalaFacts/Purity/pull/370"
+        },
+        {
+          "kind": "bounded_implementation",
+          "url": "https://github.com/KoalaFacts/Purity/pull/402"
         }
       ]
     },
@@ -320,20 +381,22 @@
       "title": "Independent SSR boundary progress",
       "kind": "partial",
       "priority": "P1",
-      "state": "open",
+      "state": "in_progress",
       "dependsOn": ["SV2-002"],
       "solid": "The streaming renderer flushes a shell and emits settled boundary fragments; reveal policy must be selected when checking sibling progress.",
-      "purity": "Deferred SSR views are queued and awaited sequentially. An earlier blocked boundary delays starting a later view, while request cancellation, deadlines and backpressure controls already exist.",
-      "impact": "A fast summary or sidebar can wait behind unrelated slow work.",
+      "purity": "Slice 1 landed in `@purityjs/ssr/concurrency` (ADR 0062, #372): `boundaries: boundaryConcurrency(n)` allows up to `n` deferred `suspense()` views to render concurrently and flush as each settles while respecting backpressure. Nested boundary concurrency and reveal ordering groups remain open.",
+      "impact": "Top-level deferred SSR siblings can stream independently when opted in; nested boundaries and coordinated reveal policies remain open.",
       "acceptance": [
         "Keep the first sibling blocked and let a later sibling become usable before releasing it under the natural-progress contract.",
         "Exercise nesting, rejection, deadlines, request abort, slow readers and serialization failure.",
         "Preserve bounded buffering, request-local resource state and existing retention controls."
       ],
-      "nextSlice": "Add a blocked-first/fast-second stream trace, then implement independent scheduling without weakening request lifetime guarantees.",
+      "nextSlice": "Extend independent progress to nested boundaries and explicit reveal ordering groups.",
       "files": [
+        "packages/ssr/src/concurrency.ts",
         "packages/ssr/src/render-to-stream.ts",
-        "packages/core/src/control/ssr.ts",
+        "packages/ssr/src/control.ts",
+        "packages/ssr/tests/stream-concurrency.test.ts",
         "packages/ssr/tests/render-to-stream.test.ts",
         "packages/ssr/tests/stream-backpressure.test.ts"
       ],
@@ -342,7 +405,12 @@
         "https://v2.solidjs.com/reference/solid-js/components-jsx/reveal"
       ],
       "workload": "W3",
-      "evidence": []
+      "evidence": [
+        {
+          "kind": "bounded_implementation",
+          "url": "https://github.com/KoalaFacts/Purity/pull/372"
+        }
+      ]
     },
     {
       "id": "SV2-010",
@@ -359,13 +427,13 @@
         "Preserve node identity, pre-hydration input edits, resource fetch counts, nonce/CSP behavior and mismatch diagnostics.",
         "Exercise conditional/lazy/streamed islands without duplicate imports or wrong view selection; record trusted-activation limits."
       ],
-      "nextSlice": "Specify a supported early-hydration protocol and prove one blocked-stream interaction before widening the claim.",
+      "nextSlice": "Specify a supported early-hydration protocol for out-of-order chunks and prove one blocked-stream interaction before widening the claim.",
       "files": [
         "packages/ssr/README.md",
         "packages/cli/template/app/server.ts",
         "packages/cli/template/app/index.html",
         "packages/core/src/component.ts",
-        "packages/core/src/island-mount.ts",
+        "packages/platform/src/island-mount.ts",
         "packages/ssr/tests/hydrate-parity.test.ts",
         "docs/islands.md"
       ],
@@ -393,8 +461,8 @@
       ],
       "nextSlice": "Use one realistic installed application for matched navigation and mutation acceptance.",
       "files": [
-        "packages/core/src/async-route.ts",
-        "packages/core/src/router-configure.ts",
+        "packages/router/src/async-route.ts",
+        "packages/router/src/router-configure.ts",
         "packages/cli/template/app/src/entry.server.ts",
         "packages/cli/scripts/app-actions-smoke.ts",
         "docs/server-rendering.md"
@@ -415,7 +483,7 @@
       "state": "open",
       "dependsOn": ["SV2-001"],
       "solid": "The v2 build/compiler stack is part of the selected comparison input. An application-level CSP claim still requires its emitted graph and runtime behavior.",
-      "purity": "strictAot is implemented and checks failed transforms plus retained Purity client compiler paths. Five paired production AOT fixtures exist; SSR compiler support is legitimate. The bundle fixture runner rejects dynamic imports.",
+      "purity": "Strict client-only AOT (`strictAot`) is now the default (#312), checking failed transforms and retained Purity client compiler paths. Five paired production AOT fixtures exist; SSR compiler support is legitimate. Complete chunk inventory and restrictive CSP verification across an installed lazy-route/islands app remain open.",
       "impact": "A compiler-free positioning needs proof across real lazy routes, islands and dependencies, beyond static fixture sizes.",
       "acceptance": [
         "Install candidate or published packages outside the monorepo and build client/SSR/hydration with lazy routes and islands.",
@@ -439,6 +507,10 @@
         {
           "kind": "bounded_implementation",
           "url": "https://github.com/KoalaFacts/Purity/pull/288"
+        },
+        {
+          "kind": "bounded_implementation",
+          "url": "https://github.com/KoalaFacts/Purity/pull/312"
         }
       ]
     },
@@ -447,19 +519,20 @@
       "title": "Source/owner diagnostics and predictable HMR",
       "kind": "partial",
       "priority": "P2",
-      "state": "open",
+      "state": "in_progress",
       "dependsOn": ["SV2-002"],
       "solid": "The v2 development surface includes source attribution, owner/graph diagnostics and compiler-provided source locations. Exact HMR behavior belongs to the selected tooling.",
-      "purity": "The graph inspector and development panel expose values/dependencies but no source locations or component tree. Source-map and route HMR paths exist; a complete owner/resource application HMR journey is not established.",
-      "impact": "A stale view is harder to trace to its creation site and owning component; edits need explicit state/cleanup expectations.",
+      "purity": "Slice 1 landed (ADR 0061, #374): dev-only `__purity_inspect__` nodes expose `owner` (component tag path) and opt-in `source` stack frames via `captureSources(true)` with zero production retention. DevTools panel rendering, transformed-app stale-binding journeys, and HMR state/cleanup verification remain open.",
+      "impact": "Owner and creation-site metadata now exist in dev signals; surfacing them in the DevTools UI and proving HMR state/cleanup behavior remain open.",
       "acceptance": [
         "Find a seeded stale binding's source and owner through the debugger in a real transformed application.",
         "Edit a component, route and shared state while requests/listeners/effects are active; document preserve-state versus reload behavior.",
         "Verify no duplicate work and no diagnostics retained in production."
       ],
-      "nextSlice": "Add source and owner attribution for one end-to-end debugging journey before considering optional time travel.",
+      "nextSlice": "Surface `owner`/`source` attribution in the DevTools panel and verify one end-to-end transformed-app debugging and HMR journey.",
       "files": [
-        "packages/core/src/signals.ts",
+        "packages/signals/src/signals.ts",
+        "packages/core/tests/inspect-attribution.test.ts",
         "docs/debugging.md",
         "packages/vite-plugin/src/index.ts",
         "packages/vite-plugin/tests/devtools-browser.ts",
@@ -469,7 +542,12 @@
         "https://v2.solidjs.com/reference/solid-js/advanced/diagnostics-dev-hooks/attribution"
       ],
       "workload": "W4",
-      "evidence": []
+      "evidence": [
+        {
+          "kind": "bounded_implementation",
+          "url": "https://github.com/KoalaFacts/Purity/pull/374"
+        }
+      ]
     },
     {
       "id": "SV2-014",
@@ -479,20 +557,20 @@
       "state": "in_progress",
       "dependsOn": ["SV2-001"],
       "solid": "Compare actual public declarations and generated route APIs for the pinned v2 stack with an explicitly selected TypeScript version.",
-      "purity": "Public declarations and strict scaffold builds exist. Core/plugin tsconfigs exclude tests; ordinary Vitest runs do not type-check compile-shaped cases or enforce their negative assertions.",
-      "impact": "A green runtime suite can miss public API type regressions.",
+      "purity": "Slices 1–5 landed (#377–#380, #382) plus CQ-09a–e (`npm run typecheck` across all workspace tests): `npm run check:declarations` compiles strict consumers against built `dist/*.d.ts` for all runtime packages, `@purityjs/vite-plugin`, and emitted `.purity/routes.ts`/`routes.d.ts`, enforcing negative `@ts-expect-error` contracts in CI. Comparative v2 declaration checks remain open.",
+      "impact": "Purity public API and emitted route types are now CI-enforced against built declarations; paired v2 typing comparisons remain open.",
       "acceptance": [
         "Run tsc --strict on positive and negative consumers against built/published declarations without source aliases.",
         "Cover overloaded watches, props/slots/events, resources, generated routes and action payloads.",
         "Prove an intended type error makes the negative test pass, and a removed diagnostic makes it fail."
       ],
-      "nextSlice": "Type-check a generated routes.d.ts and emitted manifest from a real vite-plugin route build in the declaration gate.",
+      "nextSlice": "Extend declaration-consumer checks to any newly added opt-in entries (`boundary`, `loading`, `owner`, `from`) and pair with Solid v2 target declaration checks.",
       "files": [
+        "scripts/check-declarations.ts",
+        "scripts/declaration-consumers/core.ts",
+        "scripts/declaration-consumers/vite-plugin.ts",
         "packages/core/tsconfig.json",
-        "packages/core/vitest.config.ts",
-        "packages/core/tests/types.test.ts",
         "packages/vite-plugin/tsconfig.json",
-        "packages/vite-plugin/tests/loader-data-of.test.ts",
         "packages/cli/src/index.ts"
       ],
       "solidSources": [
@@ -502,11 +580,24 @@
       "workload": "W0",
       "evidence": [
         {
-          "kind": "executed_gate",
-          "artifact": "../scripts/check-declarations.ts",
-          "reproduction": "../scripts/declaration-consumers/",
-          "scope": "Slices 1-2: strict consumers of @purityjs/signals, @purityjs/core (root, async, store), @purityjs/platform/actions, @purityjs/ssr and @purityjs/router compiled against built dist/*.d.ts with no source aliases; 36 @ts-expect-error negative contracts and exact Equal return-type checks (watch overloads, component props/slots, resources, each, asyncCompute, store, serverAction, renderToString overloads, renderToStream, routeData, loaderData); self-tests prove an unused negative fails with TS2578 and a development-condition alias fails. Generated routes.d.ts and vite-plugin consumers remain open.",
-          "wholeRowAccepted": false
+          "kind": "bounded_implementation",
+          "url": "https://github.com/KoalaFacts/Purity/pull/377"
+        },
+        {
+          "kind": "bounded_implementation",
+          "url": "https://github.com/KoalaFacts/Purity/pull/378"
+        },
+        {
+          "kind": "bounded_implementation",
+          "url": "https://github.com/KoalaFacts/Purity/pull/379"
+        },
+        {
+          "kind": "bounded_implementation",
+          "url": "https://github.com/KoalaFacts/Purity/pull/380"
+        },
+        {
+          "kind": "bounded_implementation",
+          "url": "https://github.com/KoalaFacts/Purity/pull/382"
         }
       ]
     },
@@ -515,19 +606,20 @@
       "title": "Matched current runtime, allocation, retention and payload evidence",
       "kind": "evidence",
       "priority": "P0",
-      "state": "open",
+      "state": "in_progress",
       "dependsOn": ["SV2-001"],
-      "solid": "Performance must be measured for the exact rc.18 application and workload; no release-level universal speed/size claim is used.",
-      "purity": "Historical #280 measurements show mixed outcomes at older versions. Row/binding semantic parity and internal bundle/memory gates exist. The normal timing runner does not persist its raw arrays, and no new matched rc.18 result was produced by this audit.",
-      "impact": "Without current comparable samples, the next performance optimization has no defensible bottleneck or regression baseline.",
+      "solid": "Performance must be measured for the exact rc.18 application and workload (or an explicitly documented comparator baseline); no release-level universal speed/size claim is used.",
+      "purity": "Raw sample archival (`benchmark/tools/run-evidence.ts`), per-scenario parity checks, and per-entry Brotli/gzip budgets (`benchmark/bundle-size/measure.ts`) are active. An exploratory full 13-page / 111-op Chromium comparison of Purity 0.6.0 (`668e62a`) vs stable Solid 2.0.4 ran on 2026-12-03 after Chromium parity checks passed (Purity faster on 69 ops, Solid faster on 36, 6 ties); frozen rc.18 app-fixture timing/allocation runs and lazy-route full-app payload totals remain open.",
+      "impact": "The 2026-12-03 exploratory snapshot gives current Purity 0.6.0 vs Solid 2.0.4 bottlenecks (e.g., 10k filter/clear-filter, 10k label sort, 10k swap/clear, 1k bound-input updates), while frozen rc.18 parity and allocation profiles remain to be closed.",
       "acceptance": [
         "Pass per-scenario DOM/data/state-strategy parity before timing ordinary lists; keep virtualization separate.",
         "Archive raw samples, dispersion, run order, full environment and separate uninstrumented timing, allocation and retained-heap evidence.",
         "Record initial-route plus full lazy application raw/gzip/Brotli totals and publish regressions as well as improvements."
       ],
-      "nextSlice": "Persist existing runner samples after the timed region, refresh a matched rc.18 row/binding baseline, then select one measured bottleneck.",
+      "nextSlice": "Capture separate allocation/CPU profiles on the measured Solid 2.0.4 bottlenecks (10k filter/clear-filter, label sort, bound inputs) and archive frozen rc.18 `app-fixture` payload/timing runs.",
       "files": [
         "benchmark/run-bench.ts",
+        "benchmark/tools/run-evidence.ts",
         "benchmark/tools/fixture-parity-browser-check.ts",
         "benchmark/tools/binding-browser-check.ts",
         "benchmark/tools/README.md",
@@ -536,6 +628,13 @@
       "solidSources": ["https://github.com/KoalaFacts/Purity/issues/276"],
       "workload": "W5",
       "evidence": [
+        {
+          "kind": "exploratory_solid_2_0_4_snapshot",
+          "artifact": "../benchmark/solid-v2/exploratory/2026-12-03/2026-12-03T02-04-47-708Z-668e62af998b-ac14011c-9519-4b57-936d-8fe750b7d146.json",
+          "reproduction": "../benchmark/solid-v2/exploratory/2026-12-03/README.md",
+          "scope": "Complete 13-page / 111-op timing (warmup 3, iterations 5, drop 1+1) + 5-op memory run in Playwright Chromium 159.0.8154.6 on win32 x64 comparing Purity 0.6.0 (668e62a) vs benchmarkWorkspaceComparator Solid 2.0.4 after Chromium parity checks. Exploratory; not frozen rc.18 SV2-001 evidence.",
+          "wholeRowAccepted": false
+        },
         {
           "kind": "historical_report_not_rerun",
           "url": "https://github.com/KoalaFacts/Purity/pull/280"
@@ -554,14 +653,14 @@
       "state": "open",
       "dependsOn": ["SV2-011", "SV2-012", "SV2-014"],
       "solid": "Production-choice comparisons must name the actual package stack, hosts and accessibility journeys. No ecosystem-size or reliability ranking is inferred from package names.",
-      "purity": "The audited main is unreleased 0.5.0; registry 0.4.0 client/SSR and candidate tarball app checks have different scopes. Node deployment and isolated Edge checks exist. Per-host live evidence and specified assistive-technology journeys remain incomplete.",
+      "purity": "0.6.0 release prep merged at `668e62a` with publish workflow dispatched (`0.5.2` currently live on npm); `DEP-VERCEL66` (`vercel@68.2.0` + `test:compat`) and `cf-workers` builds pass. Per-host live deployments and specified NVDA/VoiceOver/zoom/high-contrast acceptance runs remain incomplete.",
       "impact": "Repository success alone does not establish a usable upgrade and deployment path for the version customers install.",
       "acceptance": [
         "Record actual registry/candidate versions, integrity and lockfiles separately, including mixed-delivery consumers and any real app upgrade.",
         "Verify the claimed host's streaming, cancellation, actions, headers and CSP behavior.",
         "Complete or explicitly narrow supported browser/assistive-technology commitments with recorded application journeys."
       ],
-      "nextSlice": "Maintain an installed-consumer evidence ledger and add the missing mixed-delivery release journey without publishing automatically.",
+      "nextSlice": "Verify published `0.6.0` registry tarballs via `test:published-cli` once npm publish completes, and add the missing mixed-delivery and assistive-technology journeys.",
       "files": [
         "README.md",
         "packages/cli/scripts/published-smoke.ts",
@@ -579,23 +678,27 @@
       "title": "Public owner composition and external-source lifetime",
       "kind": "partial",
       "priority": "P2",
-      "state": "open",
+      "state": "in_progress",
       "dependsOn": ["SV2-002", "SV2-003"],
       "solid": "v2 exposes owner capture/re-entry and explicitly detached roots. When iteration starts under a live synchronous owner/computation, rc.18 from(source) closes the source on supersession or owner disposal; plain iteration or iteration begun after await relies on iterator closure. Ownership is synchronous on re-entry.",
-      "purity": "Automatic component/effect/branch/row ownership and manual stop/dispose exist. General capture/re-entry/detached scope APIs are internal. Per-scope disposer registration order is FIFO, an observable difference from v2 owner LIFO.",
-      "impact": "Reusable integrations that create reactive work in later callbacks need manual teardown wiring and a clear contract after parent disposal.",
+      "purity": "Slices 1–2 landed (ADR 0060, #373, #418, #432, #433): `@purityjs/core/owner` provides `getOwner()`, `runWithOwner(owner, fn)`, and `root(fn)`; `@purityjs/core/from` provides `from(subscribe, initial?)` with single-run owner-scoped unsubscribe; late `watch()`/`onDispose()` in disposed owners are released immediately. Nested DOM/external-adapter teardown parity and FIFO vs LIFO documentation remain open.",
+      "impact": "Public owner composition and push-source adapters now exist; complete cross-implementation lifecycle parity and documentation remain to be closed.",
       "acceptance": [
         "A later callback creates work explicitly bound to a live parent and is rejected or safely disposed after that parent dies.",
         "A deliberately detached cache has an explicit lifetime and is released exactly once.",
         "Record nested cleanup order and subscription/iterator teardown under replacement, error and unmount."
       ],
-      "nextSlice": "Define the minimal public ownership composition needed by an external subscription adapter; keep cache ownership deliberate.",
+      "nextSlice": "Record nested cleanup order and external-adapter teardown across replacement, error, and component DOM unmount.",
       "files": [
-        "packages/core/src/scope.ts",
-        "packages/core/src/signals.ts",
+        "packages/core/src/owner.ts",
+        "packages/core/src/from.ts",
+        "packages/signals/src/scope.ts",
+        "packages/signals/src/signals.ts",
         "packages/core/src/index.ts",
-        "packages/core/src/query.ts",
-        "packages/core/tests/query-ownership.test.ts"
+        "packages/platform/src/query.ts",
+        "packages/core/tests/owner.test.ts",
+        "packages/core/tests/from.test.ts",
+        "packages/platform/tests/query-ownership.test.ts"
       ],
       "solidSources": [
         "https://v2.solidjs.com/reference/solid-js/advanced/owner-introspection/create-root",
@@ -610,6 +713,18 @@
           "reproduction": "../benchmark/solid-v2/observations/README.md",
           "scope": "Cleanup order for source-free nested Purity watches versus nested Solid roots only. Does not establish Purity component DOM unmount or external-adapter teardown.",
           "wholeRowAccepted": false
+        },
+        {
+          "kind": "bounded_implementation",
+          "url": "https://github.com/KoalaFacts/Purity/pull/373"
+        },
+        {
+          "kind": "bounded_implementation",
+          "url": "https://github.com/KoalaFacts/Purity/pull/418"
+        },
+        {
+          "kind": "bounded_implementation",
+          "url": "https://github.com/KoalaFacts/Purity/pull/432"
         }
       ]
     }

@@ -19,6 +19,16 @@
 
 ### Added
 
+- `reveal(view, options?)` and `loading()` SSR markers (`<!--ld:v-->` /
+  `<!--ld:f-->`) + client `hydrate()` adoption
+  ([ADR 0057](./docs/decisions/0057-loading-boundary.md) slices 2–3):
+  coordinates sibling `loading()` reveal order (`'forwards'`, `'backwards'`,
+  `'together'`) and waiting fallbacks (`'collapsed'`, `'hidden'`), emits SSR
+  boundary markers, and adopts matching views or fallbacks in place across root
+  `hydrate()`, `when()`, `each()`, DSD shadow roots, and `suspense()` streams
+  without disconnecting live DOM. Updated `core-loading` budget to 2,624 /
+  2,368 B gzip / Brotli (measured 2,568 / 2,330); no other entry grew.
+
 - `errorBoundary(view, fallback)` SSR boundary markers (`<!--eb:v-->` /
   `<!--eb:f-->`) and client `hydrate()` adoption
   ([ADR 0056](./docs/decisions/0056-error-boundary.md) slice 2): adopts

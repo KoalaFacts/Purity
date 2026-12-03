@@ -42,17 +42,25 @@ batch(() => {
 ```
 
 Nested objects and arrays: `store()` from `@purityjs/core/store` tracks each
-property separately, so a write reruns only the readers of what changed
-([ADR 0055](../../docs/decisions/0055-property-store.md)).
+property separately, `reconcile()` adopts keyed server snapshots in place by ID,
+and `{ key }` opts a store into SSR serialization and client `hydrate()`
+adoption ([ADR 0055](../../docs/decisions/0055-property-store.md)).
 
 ```ts
-import { store } from "@purityjs/core/store";
+import { reconcile, store } from "@purityjs/core/store";
 
-const [form, update] = store({ name: "", address: { city: "" }, tags: ["a"] });
+const [form, update] = store(
+  {
+    name: "",
+    address: { city: "" },
+    rows: [{ id: 1, label: "a" }],
+  },
+  { key: "board" }, // optional: serialize during SSR & adopt during hydrate()
+);
 compute(() => form.address.city); // reruns only when city changes
 update((draft) => {
   draft.address.city = "Sydney"; // all writes in one batch
-  draft.tags.push("b");
+  reconcile(draft.rows, [{ id: 1, label: "a+" }, { id: 2, label: "b" }]);
 });
 // form.name = "x" throws: the view is read-only
 ```

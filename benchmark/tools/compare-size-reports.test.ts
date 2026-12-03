@@ -600,12 +600,19 @@ function extendedSplitExamples() {
   });
 }
 
+function storeSlice2Example() {
+  const next = structuredClone(extendedSplitExamples().at(-1)!);
+  next.budgets.packages['core-store'] = { gzipBytes: 1920, brotliBytes: 1792 };
+  return next;
+}
+
 function approvedV7Examples() {
   return [
     splitPackageExamples().base,
     currentSplitExample(),
     latestSplitExample(),
     ...extendedSplitExamples(),
+    storeSlice2Example(),
   ];
 }
 
@@ -667,7 +674,7 @@ it('pins current 30-entry budgets independently of historical budget contracts',
 });
 
 it('rejects missing and budget-tampered entries for every additional v7 schema', () => {
-  for (const current of extendedSplitExamples()) {
+  for (const current of [...extendedSplitExamples(), storeSlice2Example()]) {
     const missing = structuredClone(current);
     missing.packages.pop();
     expect(() => compareSizeReports(missing, structuredClone(missing))).toThrow(
@@ -684,6 +691,16 @@ it('rejects missing and budget-tampered entries for every additional v7 schema',
       /Missing or changed v7 budgets/,
     );
   }
+  const tamperedStore = storeSlice2Example();
+  tamperedStore.budgets.packages['core-store'].brotliBytes++;
+  expect(() => compareSizeReports(tamperedStore, structuredClone(tamperedStore))).toThrow(
+    /Missing or changed v7 budgets/,
+  );
+  const missingStore = storeSlice2Example();
+  missingStore.packages = missingStore.packages.filter((row) => row.entry !== 'core-store');
+  expect(() => compareSizeReports(missingStore, structuredClone(missingStore))).toThrow(
+    /Incomplete v7 coverage/,
+  );
 });
 
 it('CLI rejects missing current/latest entries, unknown historical packages and altered budgets', () => {

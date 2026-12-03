@@ -1,7 +1,13 @@
 // Consumer of the built `@purityjs/core` declarations (SV2-014).
 import { asyncCompute, isPending } from '@purityjs/core/async';
 import { from } from '@purityjs/core/from';
-import { type StoreView, store } from '@purityjs/core/store';
+import {
+  type ReconcileOptions,
+  type StoreOptions,
+  type StoreView,
+  reconcile,
+  store,
+} from '@purityjs/core/store';
 import { pendingTransactions, transaction } from '@purityjs/core/transaction';
 import {
   type ResourceAccessor,
@@ -105,20 +111,36 @@ expectType<Equal<ReturnType<typeof ticks>, number>>();
 const syncValue = asyncCompute(() => 'x');
 expectType<Equal<ReturnType<typeof syncValue>, string>>();
 
-const [view, update] = store({ todos: [{ done: false, text: 'a' }] });
+const storeOpts: StoreOptions = { key: undefined };
+const [withStrKey] = store({ a: 1 }, { key: 'k' });
+const [view, update] = store({ todos: [{ id: 1, done: false, text: 'a' }] }, storeOpts);
 expectType<
-  Equal<typeof view.todos, readonly { readonly done: boolean; readonly text: string }[]>
+  Equal<
+    typeof view.todos,
+    readonly { readonly id: number; readonly done: boolean; readonly text: string }[]
+  >
 >();
 const done: boolean = view.todos[0]!.done;
 update((draft) => {
-  draft.todos.push({ done: true, text: 'b' });
+  draft.todos.push({ id: 2, done: true, text: 'b' });
+  const snap = { todos: [{ id: 1, done: true, text: 'a' }] };
+  const opts: ReconcileOptions = { key: 'id', merge: false };
+  reconcile(draft, snap);
+  reconcile(draft.todos, snap.todos, opts);
+  reconcile(draft, view);
+  // @ts-expect-error wrong snapshot shape is rejected
+  reconcile(draft, { todos: [{ id: 1, done: 'yes', text: 'a' }] });
+  // @ts-expect-error non-array snapshot for an array target is rejected
+  reconcile(draft.todos, { todos: [] });
 });
-const typedView: StoreView<{ todos: { done: boolean; text: string }[] }> = view;
+const typedView: StoreView<{ todos: { id: number; done: boolean; text: string }[] }> = view;
+// @ts-expect-error store key option must be string or undefined
+store({ a: 1 }, { key: 123 });
 // @ts-expect-error store views are read-only
 view.todos[0]!.done = true;
 update((draft) => {
   // @ts-expect-error the draft keeps the store's shape
-  draft.todos.push({ done: 'yes' });
+  draft.todos.push({ id: 3, done: 'yes', text: 'c' });
 });
 
 // Transactions (ADR 0059): the result type and the tracked pending count.
@@ -141,4 +163,4 @@ from<number>((set) => set('one'));
 // @ts-expect-error the unsubscribe result must be a function
 from<number>(() => 1);
 
-void [current, loading, eager, asString, done, typedView];
+void [current, loading, eager, asString, done, typedView, withStrKey];

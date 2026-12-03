@@ -4,6 +4,9 @@
 // for key sets (`in`, `Object.keys`, `for…in`, array length). Writes happen
 // only inside `update(draft => …)`, which runs untracked inside one batch().
 import { batch, type StateAccessor, state, untracked } from '@purityjs/signals';
+import { ENABLE_SSR } from './hooks.ts';
+import { consumeHydrationValue } from './ssr/hydration-cache.ts';
+import { getSSRRenderContext } from './ssr/state.ts';
 
 /** Deep read-only view of a store value. */
 export type StoreView<T> = T extends (...args: never[]) => unknown
@@ -19,13 +22,41 @@ export type StoreView<T> = T extends (...args: never[]) => unknown
 /** Applies writes to a mutable draft of the store in one batch. */
 export type StoreUpdate<T> = (fn: (draft: T) => void) => void;
 
+/** Options for {@link store}. */
+export interface StoreOptions {
+  /**
+   * Stable key for SSR serialization and client hydration adoption.
+   * During SSR (`renderToString` / `renderToStream`), the store's plain root
+   * is recorded in the render's keyed hydration payload. During `hydrate()`,
+   * a store created with the same key adopts a detached copy of that snapshot.
+   */
+  key?: string | undefined;
+}
+
+/** Options for {@link reconcile}. */
+export interface ReconcileOptions {
+  /**
+   * Property name or selector used to match keyed entities across snapshots.
+   * Defaults to `'id'`. Pass `null` to disable keyed matching and match
+   * array elements strictly by index.
+   */
+  key?: PropertyKey | ((item: unknown) => unknown) | null | undefined;
+  /**
+   * When `true`, keys present in `target` that are absent from `next` are
+   * preserved instead of deleted. Defaults to `false`.
+   */
+  merge?: boolean | undefined;
+}
+
 const RAW = Symbol('purity.store.raw');
 const KEYS = Symbol('purity.store.keys');
+const STORE_HYDRATION_PREFIX = '\0purity.store:';
 
 type Signals = Map<PropertyKey, StateAccessor<number>>;
 const signals = new WeakMap<object, Signals>();
 const views = new WeakMap<object, object>();
 const drafts = new WeakMap<object, object>();
+const viewProxies = new WeakSet<object>();
 
 const isWrappable = (value: unknown): value is object => {
   if (value === null || typeof value !== 'object') return false;
@@ -156,7 +187,11 @@ const draftHandler: ProxyHandler<object> = {
 
 function view(target: object): object {
   let proxy = views.get(target);
-  if (!proxy) views.set(target, (proxy = new Proxy(target, viewHandler)));
+  if (!proxy) {
+    proxy = new Proxy(target, viewHandler);
+    views.set(target, proxy);
+    viewProxies.add(proxy);
+  }
   return proxy;
 }
 
@@ -164,6 +199,193 @@ function draft(target: object): object {
   let proxy = drafts.get(target);
   if (!proxy) drafts.set(target, (proxy = new Proxy(target, draftHandler)));
   return proxy;
+}
+
+const clonePlain = (value: unknown, seen = new WeakMap<object, object>()): unknown => {
+  if (!isWrappable(value)) return value;
+  const cached = seen.get(value);
+  if (cached) return cached;
+  if (Array.isArray(value)) {
+    const out = new Array(value.length);
+    seen.set(value, out);
+    for (let i = 0; i < value.length; i++) out[i] = clonePlain(value[i], seen);
+    return out;
+  }
+  const out: Record<string, unknown> = {};
+  seen.set(value, out);
+  const keys = Object.keys(value);
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i]!;
+    if (k === '__proto__') continue;
+    out[k] = clonePlain((value as Record<string, unknown>)[k], seen);
+  }
+  return out;
+};
+
+type ReconcileKey = PropertyKey | ((item: unknown) => unknown) | null;
+
+const extractKey = (item: unknown, key: ReconcileKey): unknown => {
+  if (key === null || !isWrappable(item) || Array.isArray(item)) return undefined;
+  const value =
+    typeof key === 'function'
+      ? key(item)
+      : Object.prototype.hasOwnProperty.call(item, key)
+        ? (item as Record<PropertyKey, unknown>)[key]
+        : undefined;
+  return value === null ? undefined : value;
+};
+
+const canReconcileInPlace = (prev: unknown, next: unknown, key: ReconcileKey): boolean => {
+  if (!isWrappable(prev) || !isWrappable(next)) return false;
+  if (Array.isArray(prev) !== Array.isArray(next) || Object.isFrozen(prev)) return false;
+  if (!Array.isArray(prev) && key !== null) {
+    const pk = extractKey(prev, key);
+    const nk = extractKey(next, key);
+    if (pk !== undefined || nk !== undefined) {
+      return pk !== undefined && nk !== undefined && Object.is(pk, nk);
+    }
+  }
+  return true;
+};
+
+function reconcileArray(
+  targetDraft: unknown[],
+  targetRaw: unknown[],
+  nextRaw: unknown[],
+  key: ReconcileKey,
+  merge: boolean,
+  active: Map<object, object>,
+): void {
+  const oldItems = targetRaw.map(unwrap);
+  let byKey: Map<unknown, object[]> | undefined;
+  if (key !== null) {
+    byKey = new Map();
+    for (let i = 0; i < oldItems.length; i++) {
+      const item = oldItems[i];
+      const ok = extractKey(item, key);
+      if (ok !== undefined) {
+        let bucket = byKey.get(ok);
+        if (!bucket) byKey.set(ok, (bucket = []));
+        bucket.push(item as object);
+      }
+    }
+  }
+  const claimed = new Set<object>();
+  for (let i = 0; i < nextRaw.length; i++) {
+    const nextItem = unwrap(nextRaw[i]);
+    if (isWrappable(nextItem) && active.has(nextItem)) {
+      targetDraft[i] = active.get(nextItem);
+      continue;
+    }
+    const nk = extractKey(nextItem, key);
+    if (nk !== undefined) {
+      const bucket = byKey!.get(nk);
+      if (bucket && bucket.length > 0) {
+        const matched = bucket.shift()!;
+        claimed.add(matched);
+        if (!Object.isFrozen(matched)) {
+          reconcileNode(draft(matched), nextItem as object, key, merge, active);
+          targetDraft[i] = matched;
+        } else {
+          targetDraft[i] = nextItem;
+        }
+        continue;
+      }
+      targetDraft[i] = nextItem;
+      continue;
+    }
+    const prevItem = i < oldItems.length ? oldItems[i] : undefined;
+    if (i < oldItems.length && Object.is(prevItem, nextItem)) {
+      targetDraft[i] = prevItem;
+    } else if (
+      i < oldItems.length &&
+      !claimed.has(prevItem as object) &&
+      extractKey(prevItem, key) === undefined &&
+      canReconcileInPlace(prevItem, nextItem, key)
+    ) {
+      claimed.add(prevItem as object);
+      reconcileNode(draft(prevItem as object), nextItem as object, key, merge, active);
+      targetDraft[i] = prevItem;
+    } else {
+      targetDraft[i] = nextItem;
+    }
+  }
+  if (targetRaw.length !== nextRaw.length) targetDraft.length = nextRaw.length;
+}
+
+function reconcileNode(
+  targetDraft: object,
+  nextRaw: object,
+  key: ReconcileKey,
+  merge: boolean,
+  active: Map<object, object>,
+): void {
+  const targetRaw = unwrap(targetDraft) as object;
+  if (Object.is(targetRaw, nextRaw) || active.has(nextRaw)) return;
+  active.set(nextRaw, targetRaw);
+  try {
+    if (Array.isArray(targetRaw)) {
+      reconcileArray(targetDraft as unknown[], targetRaw, nextRaw as unknown[], key, merge, active);
+      return;
+    }
+    const tRec = targetDraft as Record<PropertyKey, unknown>;
+    const nRec = nextRaw as Record<PropertyKey, unknown>;
+    if (!merge) {
+      for (const k of Reflect.ownKeys(targetRaw)) {
+        if (Object.prototype.hasOwnProperty.call(nextRaw, k)) continue;
+        if (Object.getOwnPropertyDescriptor(targetRaw, k)?.configurable !== false) {
+          delete tRec[k];
+        }
+      }
+    }
+    for (const k of Reflect.ownKeys(nextRaw)) {
+      const nextVal = unwrap(nRec[k]);
+      if (isWrappable(nextVal) && active.has(nextVal)) {
+        tRec[k] = active.get(nextVal);
+        continue;
+      }
+      const had = Object.prototype.hasOwnProperty.call(targetRaw, k);
+      const prevVal = had ? unwrap((targetRaw as Record<PropertyKey, unknown>)[k]) : undefined;
+      if (had && Object.is(prevVal, nextVal)) continue;
+      if (had) {
+        const desc = Object.getOwnPropertyDescriptor(targetRaw, k);
+        if (desc && desc.writable === false && !desc.configurable && !desc.set) continue;
+      }
+      if (had && canReconcileInPlace(prevVal, nextVal, key)) {
+        reconcileNode(draft(prevVal as object), nextVal as object, key, merge, active);
+      } else {
+        tRec[k] = nextVal;
+      }
+    }
+  } finally {
+    active.delete(nextRaw);
+  }
+}
+
+/**
+ * Diff a snapshot into a store draft (or plain store target) inside one batch,
+ * matching array items and nested entities by stable key (default `'id'`) so
+ * existing object/view identities and untouched property subscriptions are
+ * preserved.
+ */
+export function reconcile<T extends object>(
+  target: T,
+  next: StoreView<NoInfer<T>>,
+  options?: ReconcileOptions,
+): T {
+  if (viewProxies.has(target)) readOnly();
+  const targetRaw = unwrap(target);
+  const nextRaw = unwrap(next);
+  if (!isWrappable(targetRaw) || !isWrappable(nextRaw)) {
+    throw new TypeError('[Purity] reconcile() needs plain objects or arrays');
+  }
+  if (Array.isArray(targetRaw) !== Array.isArray(nextRaw)) {
+    throw new TypeError('[Purity] reconcile() cannot reconcile an array with a non-array');
+  }
+  const key = options?.key === undefined ? 'id' : options.key;
+  const merge = options?.merge === true;
+  batch(() => untracked(() => reconcileNode(draft(targetRaw), nextRaw, key, merge, new Map())));
+  return target;
 }
 
 /**
@@ -175,7 +397,9 @@ function draft(target: object): object {
  * returned as they are. The view is read-only: change it with
  * `update(draft => { draft.a.b = 1; draft.list.push(x); })`, which applies
  * every write in one batch and notifies only readers of changed properties
- * (equal writes, compared with `Object.is`, notify nobody).
+ * (equal writes, compared with `Object.is`, notify nobody). Pass
+ * `{ key }` to serialize the store into the SSR hydration payload and adopt
+ * a detached snapshot copy during `hydrate()`.
  *
  * @example
  * ```ts
@@ -184,11 +408,26 @@ function draft(target: object): object {
  *   @input=${(e) => setForm((d) => { d.address.city = e.target.value; })} />`;
  * ```
  */
-export function store<T extends object>(initial: T): [view: StoreView<T>, update: StoreUpdate<T>] {
+export function store<T extends object>(
+  initial: T,
+  options?: StoreOptions,
+): [view: StoreView<T>, update: StoreUpdate<T>] {
   if (!isWrappable(initial)) {
     throw new TypeError('[Purity] store() needs a plain object or array');
   }
-  const root = unwrap(initial) as T;
+  let root = unwrap(initial) as T;
+  if (options?.key !== undefined) {
+    const storeKey = STORE_HYDRATION_PREFIX + options.key;
+    const ssrCtx = ENABLE_SSR ? getSSRRenderContext() : null;
+    if (ssrCtx) {
+      (ssrCtx.resolvedDataByKey as Record<string, unknown>)[storeKey] = root;
+    } else {
+      const hydrated = consumeHydrationValue(storeKey);
+      if (isWrappable(hydrated) && Array.isArray(hydrated) === Array.isArray(root)) {
+        root = clonePlain(hydrated) as T;
+      }
+    }
+  }
   return [
     view(root) as StoreView<T>,
     (fn) => {

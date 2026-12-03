@@ -158,8 +158,24 @@ update((draft) => {
   draft.todos.push({ id: 3, done: 'yes', text: 'c' });
 });
 
-// Transactions (ADR 0059): the result type and the tracked pending count.
-const saved = transaction(async () => 1);
+// Transactions (ADR 0059): the result type, tracked pending count, and store draft helpers.
+const saved = transaction(async (tx) => {
+  tx.update(update, (d) => {
+    d.todos.push({ id: 3, done: false, text: 'c' });
+  });
+  tx.optimisticUpdate(update, (d) => {
+    d.todos[0]!.done = true;
+  });
+  tx.update(update, (d) => {
+    // @ts-expect-error store draft shape is enforced on tx.update
+    d.todos.push({ id: 4, done: 'nope', text: 'd' });
+  });
+  tx.optimisticUpdate(update, (d) => {
+    // @ts-expect-error store draft shape is enforced on tx.optimisticUpdate
+    d.todos[0]!.done = 'nope';
+  });
+  return 1;
+});
 expectType<Equal<typeof saved, Promise<number>>>();
 expectType<Equal<ReturnType<typeof pendingTransactions>, number>>();
 // @ts-expect-error the pending count takes no arguments

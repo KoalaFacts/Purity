@@ -12,6 +12,7 @@
 // `body(args)`. Closes the SWR write side opened by query() (ADR 0048).
 // ---------------------------------------------------------------------------
 
+import { transaction, type Transaction } from '@purityjs/core/transaction';
 import { invalidateQuery, type QueryKey } from './query.ts';
 import type { ServerAction } from './server-action.ts';
 
@@ -20,9 +21,21 @@ export interface OptimisticOptions<TArgs> {
   body: (args: TArgs) => BodyInit | null;
   /**
    * Apply optimistic local state synchronously before the request fires.
-   * Return a rollback thunk; void = no rollback to perform.
+   * Receives `(args, tx)` from the enclosing {@link transaction}: prefer
+   * `tx.optimistic()` / `tx.optimisticUpdate()` for layered state/store
+   * mutations, or return a manual rollback thunk (`void` = no manual rollback).
    */
-  apply?: (args: TArgs) => (() => void) | void;
+  apply?: (args: TArgs, tx: Transaction) => (() => void) | void;
+  /**
+   * Run after the response passes `isSuccess()`, while the enclosing
+   * {@link transaction} is still open (and may be async, e.g. to read
+   * `await response.json()`). Stage authoritative mutations via `tx.set()` /
+   * `tx.update()` so they commit atomically inside the settlement batch when
+   * `tx.optimistic()` / `tx.optimisticUpdate()` layers are removed and
+   * `pendingTransactions()` drops; direct un-staged writes run immediately
+   * before settlement. Receives `(args, response, tx)`.
+   */
+  commit?: (args: TArgs, response: Response, tx: Transaction) => void | Promise<void>;
   /**
    * Queries to invalidate when the response is treated as success.
    * Static array or a function of (args, response).
@@ -46,9 +59,13 @@ export interface OptimisticAction<TArgs> {
   invoke(args: TArgs): Promise<Response>;
 }
 
+const FAILED = Symbol();
+
 /**
  * Wrap a {@link ServerAction} with the standard optimistic-update +
- * invalidate-on-success + rollback-on-failure flow (ADR 0049).
+ * invalidate-on-success + rollback-on-failure flow (ADR 0049), backed by
+ * {@link transaction} (ADR 0059) so `pendingTransactions()` tracks in-flight
+ * calls and `tx.optimistic()` / `tx.set()` / `tx.update()` compose cleanly.
  *
  * @example
  * ```ts
@@ -82,16 +99,19 @@ export function optimistic<TArgs>(
     url: action.url,
     async invoke(args: TArgs): Promise<Response> {
       // Compute the request payload FIRST. If `body`/`init` throws (a bad
-      // serializer, a circular structure), we bail before applying any
-      // optimistic mutation — so a serialization error can't strand the UI
-      // in an optimistic state with no rollback.
+      // serializer, a circular structure), we bail before opening a transaction
+      // or applying any optimistic mutation — so a serialization error can't
+      // strand the UI or bump pendingTransactions().
       const init = typeof options.init === 'function' ? options.init(args) : options.init;
       const body = options.body(args);
 
-      // Apply optimistic local state synchronously, capturing rollback.
-      const rollback = options.apply?.(args);
+      let failedResponse: Response | undefined;
+      let rollback: (() => void) | void;
+      let applied = false;
+      let rolledBack = false;
       const runRollback = (): void => {
-        if (!rollback) return;
+        if (rolledBack || !rollback) return;
+        rolledBack = true;
         try {
           rollback();
         } catch (err) {
@@ -108,65 +128,84 @@ export function optimistic<TArgs>(
 
       let response: Response;
       try {
-        response = await action.invoke(body, init);
-      } catch (error) {
-        // Network / abort: rollback, settle, re-throw. Each user hook is
-        // isolated so a throwing rollback or onSettle can't swallow the
-        // original error.
-        runRollback();
-        settle(undefined, error);
-        throw error;
+        response = await transaction(async (tx) => {
+          rollback = options.apply?.(args, tx);
+          applied = true;
+          if (rollback) tx.signal.addEventListener('abort', runRollback, { once: true });
+          const signal = init?.signal
+            ? typeof AbortSignal.any === 'function'
+              ? AbortSignal.any([init.signal, tx.signal])
+              : init.signal
+            : tx.signal;
+          const reqInit = init ? { ...init, signal } : { signal };
+          try {
+            const res = await action.invoke(body, reqInit);
+            if (tx.signal.aborted) return res;
+
+            let succeeded = false;
+            try {
+              succeeded = isSuccess(res);
+            } catch (err) {
+              console.error(
+                '[purity] optimistic isSuccess threw; treating response as failure:',
+                err,
+              );
+            }
+            if (!succeeded) {
+              failedResponse = res;
+              throw FAILED;
+            }
+            if (options.commit) {
+              const pending = options.commit(args, res, tx);
+              if (pending && typeof (pending as PromiseLike<void>).then === 'function') {
+                await pending;
+              }
+            }
+            return res;
+          } finally {
+            if (rollback) tx.signal.removeEventListener('abort', runRollback);
+          }
+        });
+      } catch (err) {
+        if (err === FAILED) {
+          runRollback();
+          settle(failedResponse);
+          return failedResponse!;
+        }
+        if (applied) {
+          runRollback();
+          settle(undefined, err);
+        }
+        throw err;
       }
 
-      // The action settled with a Response. From here we MUST NOT let
-      // user-supplied hooks (`isSuccess`, `invalidates`, `onSettle`) throw
-      // out of this function — a throw would have been caught by the outer
-      // try and treated a successful server action as a network failure,
-      // firing a spurious rollback. Each hook is isolated.
-      // A throwing `isSuccess` can't decide pass-vs-fail; treat it as
-      // failure so rollback restores the pre-optimistic state.
-      let succeeded = false;
+      let keys: Iterable<QueryKey> | undefined;
       try {
-        succeeded = isSuccess(response);
+        const raw =
+          typeof options.invalidates === 'function'
+            ? options.invalidates(args, response)
+            : options.invalidates;
+        if (raw) {
+          if (typeof (raw as { [Symbol.iterator]?: unknown })[Symbol.iterator] !== 'function') {
+            console.error(
+              '[purity] optimistic invalidates returned a non-iterable; skipping:',
+              raw,
+            );
+          } else {
+            keys = raw as Iterable<QueryKey>;
+          }
+        }
       } catch (err) {
-        console.error('[purity] optimistic isSuccess threw; treating response as failure:', err);
+        console.error('[purity] optimistic invalidates threw:', err);
       }
-      if (succeeded) {
-        // Resolve the keys list with one outer try (covers a throwing
-        // `invalidates` function or a non-iterable return), then isolate
-        // each `invalidateQuery(k)` call so one bad key (e.g. a value whose
-        // `toJSON` throws inside serializeKey) cannot skip the remaining
-        // keys — the SWR cache must be fully bust on success.
-        let keys: Iterable<QueryKey> | undefined;
-        try {
-          const raw =
-            typeof options.invalidates === 'function'
-              ? options.invalidates(args, response)
-              : options.invalidates;
-          if (raw) {
-            if (typeof (raw as { [Symbol.iterator]?: unknown })[Symbol.iterator] !== 'function') {
-              console.error(
-                '[purity] optimistic invalidates returned a non-iterable; skipping:',
-                raw,
-              );
-            } else {
-              keys = raw as Iterable<QueryKey>;
-            }
-          }
-        } catch (err) {
-          console.error('[purity] optimistic invalidates threw:', err);
-        }
-        if (keys) {
-          for (const k of keys) {
-            try {
-              invalidateQuery(k);
-            } catch (err) {
-              console.error('[purity] optimistic invalidateQuery threw for key; skipping:', err);
-            }
+      if (keys) {
+        for (const k of keys) {
+          try {
+            invalidateQuery(k);
+          } catch (err) {
+            console.error('[purity] optimistic invalidateQuery threw for key; skipping:', err);
           }
         }
-      } else {
-        runRollback();
       }
       settle(response);
       return response;

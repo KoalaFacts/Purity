@@ -117,3 +117,61 @@ names its source through a `compute()`. `packages/ssr/tests/control-flow.test.ts
 - **Retry on any settlement of any async value.** Simpler, but every
   settlement would re-render every waiting boundary; the `source` field costs
   a few bytes in `@purityjs/core/async`.
+
+## Slices 2–3 — Sibling `reveal()` coordination and SSR/hydration adoption
+
+Added sibling `reveal(view, options?)` coordination (slice 2) and SSR markers +
+in-place `hydrate()` adoption (slice 3) to `@purityjs/core/loading`.
+
+### `reveal(view, { order, tail })` coordination
+
+- `order`: `'forwards'` (default), `'backwards'`, or `'together'`. Resolved
+  sibling `loading()` views are staged until all preceding entries (or all
+  entries for `'together'`) are ready, and then mounted in order (`onMount`
+  fires on reveal).
+- `tail`: `'collapsed'` shows only the first unrevealed fallback in order and
+  hides subsequent waiting fallbacks; `'hidden'` suppresses all unrevealed
+  fallbacks; omitted shows every unrevealed boundary's fallback while waiting.
+- Nested `loading()` calls inside a boundary's view or fallback are isolated
+  from the outer `reveal()` group; failures or owner disposal in a sibling
+  unblock coordination cleanly.
+
+### SSR markers and in-place hydration adoption
+
+- During SSR (`renderToString` / `renderToStream`), `loading()` emits
+  `<!--ld:v-->...<!--/ld-->` when the view renders or
+  `<!--ld:f-->...<!--/ld-->` when an initial `PendingError` triggers the
+  fallback; browser builds DCE the SSR path.
+- During hydration, `loading()` returns a standard `DeferredTemplate`
+  (`__purity_deferred__: true`, `values: []`, `hydrate`, `create`) and
+  controls hydration mode via `withHydrationHook`:
+  1. `<!--ld:v-->`, client ready: adopts SSR DOM in place using `startNode`
+     (without disconnecting live DOM or blurring focused inputs), preserves
+     retained views across later refetches, and notifies `reveal()`.
+  2. `<!--ld:v-->`, client pending: clears SSR view nodes, enters fallback/wait,
+     and reveals settled content when the source completes.
+  3. `<!--ld:f-->`, client pending: adopts SSR fallback DOM in place (including
+     listeners), applies `reveal()` `tail` visibility, and reveals the view
+     on settlement.
+  4. `<!--ld:f-->`, client already resolved: replaces stale fallback cleanly
+     with zero hydration mismatch warnings.
+  5. Root `hydrate()`, `when()`, `each()` row mappers, DSD shadow-DOM
+     components, `suspense()` streaming swaps, and unmarked SSR DOM are all
+     supported.
+
+### Acceptance tests and budget impact
+
+- `packages/core/tests/loading-reveal.test.ts` (7 cases): `'forwards'`,
+  `'backwards'`, `'together'`, `'collapsed'`, `'hidden'`, sibling rejection
+  escalation/isolation, staged owner disposal, and nested independence.
+- `packages/ssr/tests/loading-ssr.test.ts` (6 cases): `<!--ld:v-->` focus &
+  custom-element preservation + refetch, `<!--ld:v-->` -> pending fallback,
+  `<!--ld:f-->` in-place adoption + settlement, `<!--ld:f-->` -> settled drift
+  with 0 warnings, root/`when()`/`each()`/DSD/`suspense()`, and `reveal()`
+  coordination across SSR `hydrate()`.
+- `packages/ssr/tests/control-flow.test.ts`: `<!--ld:v-->` / `<!--ld:f-->`.
+- `scripts/declaration-consumers/core.ts`: public + negative contracts for
+  `loading`, `reveal`, `RevealOptions`, `RevealOrder`, and `RevealTail`.
+- Bundle size: `core-loading` measured `5,920` raw / `2,568` gzip / `2,330`
+  Brotli bytes (updated budget `2,624` gzip / `2,368` Brotli); zero byte
+  change to `core-runtime` or any other entry.

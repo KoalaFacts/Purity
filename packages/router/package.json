@@ -1,6 +1,6 @@
 {
   "name": "@purityjs/router",
-  "version": "0.5.2",
+  "version": "0.6.0",
   "description": "Routing and navigation for Purity",
   "license": "Apache-2.0",
   "author": "KoalaFacts",
@@ -62,9 +62,9 @@
     "typecheck": "tsc -p tsconfig.tests.json"
   },
   "dependencies": {
-    "@purityjs/signals": "^0.5.2"
+    "@purityjs/signals": "^0.6.0"
   },
   "peerDependencies": {
-    "@purityjs/core": "^0.5.2"
+    "@purityjs/core": "^0.6.0"
   }
 }

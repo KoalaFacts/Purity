@@ -1,6 +1,6 @@
 {
   "name": "@purityjs/ssr",
-  "version": "0.5.2",
+  "version": "0.6.0",
   "description": "Server-side rendering for Purity — renderToString + SSR html`` tag",
   "keywords": [
     "declarative-shadow-dom",
@@ -78,10 +78,10 @@
     "typecheck": "tsc -p tsconfig.tests.json"
   },
   "dependencies": {
-    "@purityjs/compiler": "^0.5.2",
-    "@purityjs/signals": "^0.5.2"
+    "@purityjs/compiler": "^0.6.0",
+    "@purityjs/signals": "^0.6.0"
   },
   "peerDependencies": {
-    "@purityjs/core": "^0.5.2"
+    "@purityjs/core": "^0.6.0"
   }
 }

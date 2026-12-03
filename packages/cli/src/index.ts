@@ -58,11 +58,11 @@ const signalsDir = resolve(import.meta.dirname, '../../signals');
 const compilerDir = resolve(import.meta.dirname, '../../compiler');
 const isLocal = existsSync(resolve(coreDir, 'src/index.ts'));
 
-const coreDep = isLocal ? `file:${coreDir}` : '^0.5.2';
-const pluginDep = isLocal ? `file:${pluginDir}` : '^0.5.2';
-const ssrDep = isLocal ? `file:${ssrDir}` : '^0.5.2';
-const platformDep = isLocal ? `file:${platformDir}` : '^0.5.2';
-const routerDep = isLocal ? `file:${routerDir}` : '^0.5.2';
+const coreDep = isLocal ? `file:${coreDir}` : '^0.6.0';
+const pluginDep = isLocal ? `file:${pluginDir}` : '^0.6.0';
+const ssrDep = isLocal ? `file:${ssrDir}` : '^0.6.0';
+const platformDep = isLocal ? `file:${platformDir}` : '^0.6.0';
+const routerDep = isLocal ? `file:${routerDir}` : '^0.6.0';
 
 console.log(`\n  Creating ${projectName}${appMode ? ' (app)' : ssrMode ? ' (SSR)' : ''}...`);
 if (isLocal) console.log('  Using local packages from monorepo');

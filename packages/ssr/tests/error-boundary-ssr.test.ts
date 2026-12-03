@@ -623,4 +623,82 @@ describe('errorBoundary() — SSR & hydration adoption (SV2-006 slice 2)', () =>
     await tick();
     expect(host.querySelector('.late-fb')!.textContent).toBe('late-fail');
   });
+
+  it('adopts root errorBoundary() in place without disconnecting focused inputs or custom elements', async () => {
+    let connects = 0;
+    let disconnects = 0;
+    if (!customElements.get('ssr-eb-connected-1')) {
+      customElements.define(
+        'ssr-eb-connected-1',
+        class extends HTMLElement {
+          connectedCallback() {
+            connects++;
+          }
+          disconnectedCallback() {
+            disconnects++;
+          }
+        },
+      );
+    }
+
+    const label = state('initial');
+    const broken = state(false);
+    const out = await renderToString(() =>
+      errorBoundary(
+        () =>
+          ssrHtml`<input class="keep-focus" value="hello" /><ssr-eb-connected-1></ssr-eb-connected-1><span class="live">${() => label()}</span>`,
+        () => ssrHtml`<p class="fb">fb</p>`,
+      ),
+    );
+
+    host.innerHTML = out;
+    const input = host.querySelector('input.keep-focus') as HTMLInputElement;
+    const ce = host.querySelector('ssr-eb-connected-1')!;
+    const span = host.querySelector('span.live')!;
+    input.focus();
+    input.setSelectionRange(1, 4);
+    expect(document.activeElement).toBe(input);
+    expect(connects).toBe(1);
+    expect(disconnects).toBe(0);
+
+    unmounts.push(
+      hydrate(
+        host,
+        () =>
+          errorBoundary(
+            () =>
+              clientHtml`<input class="keep-focus" value="hello" /><ssr-eb-connected-1></ssr-eb-connected-1><span class="live">${() => {
+                if (broken()) throw new Error('focus-boom');
+                return label();
+              }}</span>`,
+            (err, reset) =>
+              clientHtml`<button class="fb-btn" @click=${reset}>${(err as Error).message}</button>`,
+          ) as Node,
+      ).unmount,
+    );
+
+    expect(host.querySelector('input.keep-focus')).toBe(input);
+    expect(host.querySelector('ssr-eb-connected-1')).toBe(ce);
+    expect(host.querySelector('span.live')).toBe(span);
+    expect(document.activeElement).toBe(input);
+    expect(input.selectionStart).toBe(1);
+    expect(input.selectionEnd).toBe(4);
+    expect(connects).toBe(1);
+    expect(disconnects).toBe(0);
+
+    label('updated');
+    await tick();
+    expect(span.textContent).toBe('updated');
+    expect(disconnects).toBe(0);
+
+    broken(true);
+    await tick();
+    const btn = host.querySelector('button.fb-btn') as HTMLButtonElement;
+    expect(btn.textContent).toBe('focus-boom');
+
+    broken(false);
+    label('after-reset');
+    btn.click();
+    expect(host.querySelector('span.live')!.textContent).toBe('after-reset');
+  });
 });

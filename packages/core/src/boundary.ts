@@ -50,57 +50,6 @@ const insertContent = (content: unknown, before: Node): Node[] => {
   return out;
 };
 
-const adoptInto = (
-  content: unknown,
-  nodes: Node[],
-  before: Node,
-  h: HydrateHelpers,
-  isActive: () => boolean,
-): Node[] => {
-  const hostParent = before.parentNode!;
-  if (content && typeof content === 'object') {
-    const obj = content as Partial<DeferredTemplate> & {
-      __purity_deferred_match__?: unknown;
-      __purity_deferred_each__?: unknown;
-    };
-    if (obj.__purity_deferred__ === true) {
-      const frag = document.createDocumentFragment();
-      for (let i = 0; i < nodes.length; i++) frag.appendChild(nodes[i]!);
-      (h.inflate as (d: DeferredTemplate, t: Node, s?: boolean, c?: boolean) => void)(
-        obj as DeferredTemplate,
-        frag,
-        false,
-        nodes.length === 0,
-      );
-      if (!isActive()) return [];
-      const inserted = [...frag.childNodes];
-      hostParent.insertBefore(frag, before);
-      return inserted;
-    }
-    if (obj.__purity_deferred_match__ === true || obj.__purity_deferred_each__ === true) {
-      for (let i = 0; i < nodes.length; i++) hostParent.insertBefore(nodes[i]!, before);
-      (obj.__purity_deferred_each__ === true ? h.inflateEach : h.inflateMatch)(
-        content,
-        nodes,
-        before,
-      );
-      return isActive() ? nodes.slice() : [];
-    }
-  }
-  if (
-    content != null &&
-    !(content instanceof Node) &&
-    nodes.length === 1 &&
-    nodes[0]!.nodeType === 3 &&
-    (nodes[0] as Text).data === String(content)
-  ) {
-    hostParent.insertBefore(nodes[0]!, before);
-    return [nodes[0]!];
-  }
-  detachNodes(nodes);
-  return insertContent(content, before);
-};
-
 /**
  * Render `view`; if it throws while rendering, or one of its watches throws
  * later, replace its DOM with `fallback(error, reset)`.
@@ -135,16 +84,18 @@ export function errorBoundary(view: () => unknown, fallback: ErrorFallback): Doc
   let shownNodes: Node[] = [];
   let disposed = false;
 
-  const clear = (): void => {
+  const clear = (keepNodes = false): void => {
     const prev = current;
     current = null;
     if (prev) unmountContext(prev);
-    detachNodes(shownNodes);
-    shownNodes = [];
-    // Detached markers have no siblings; ChildNode.remove() is a no-op there.
-    for (let node = start.nextSibling; node && node !== end; node = start.nextSibling) {
-      (node as ChildNode).remove();
+    if (!keepNodes) {
+      detachNodes(shownNodes);
+      // Detached markers have no siblings; ChildNode.remove() is a no-op there.
+      for (let node = start.nextSibling; node && node !== end; node = start.nextSibling) {
+        (node as ChildNode).remove();
+      }
     }
+    shownNodes = [];
   };
 
   // Each attempt (view or fallback) gets its own owner whose error parent is
@@ -179,6 +130,68 @@ export function errorBoundary(view: () => unknown, fallback: ErrorFallback): Doc
     disposeScope(attempt);
   };
 
+  const finishAdopt = (
+    attempt: ComponentContext,
+    content: unknown,
+    nodes: Node[],
+    h: HydrateHelpers,
+  ): boolean => {
+    if (current !== attempt) {
+      detachNodes(nodes);
+      return true;
+    }
+    const collect = (): void => {
+      if (current !== attempt) return;
+      shownNodes = [];
+      for (let n = start.nextSibling; n && n !== end; n = n.nextSibling) shownNodes.push(n);
+    };
+    const hostParent = end.parentNode!;
+    if (content && typeof content === 'object') {
+      const obj = content as Partial<DeferredTemplate> & {
+        __purity_deferred_match__?: unknown;
+        __purity_deferred_each__?: unknown;
+      };
+      if (obj.__purity_deferred__ === true) {
+        const empty = nodes.length === 0;
+        const frag = empty ? document.createDocumentFragment() : hostParent;
+        (
+          h.inflate as (
+            d: DeferredTemplate,
+            t: Node,
+            s?: boolean,
+            c?: boolean,
+            st?: Node | null,
+          ) => void
+        )(obj as DeferredTemplate, frag, false, empty, empty ? undefined : nodes[0]);
+        if (empty && current === attempt) hostParent.insertBefore(frag, end);
+        collect();
+        return true;
+      }
+      if (obj.__purity_deferred_match__ === true || obj.__purity_deferred_each__ === true) {
+        (obj.__purity_deferred_each__ === true ? h.inflateEach : h.inflateMatch)(
+          content,
+          nodes,
+          end,
+        );
+        collect();
+        return true;
+      }
+    }
+    if (
+      content != null &&
+      !(content instanceof Node) &&
+      nodes.length === 1 &&
+      nodes[0]!.nodeType === 3 &&
+      (nodes[0] as Text).data === String(content)
+    ) {
+      shownNodes = [nodes[0]!];
+      return true;
+    }
+    detachNodes(nodes);
+    shownNodes = insertContent(content, end);
+    return true;
+  };
+
   const fail = (
     failed: ComponentContext,
     error: unknown,
@@ -190,7 +203,7 @@ export function errorBoundary(view: () => unknown, fallback: ErrorFallback): Doc
       if (adoptNodes) detachNodes(adoptNodes);
       return;
     }
-    clear();
+    clear(!!adoptNodes);
     let shown: ComponentContext | null = null;
     // Only the fallback that is still shown can reset; a stale reset is a no-op.
     const reset = (): void => {
@@ -207,12 +220,7 @@ export function errorBoundary(view: () => unknown, fallback: ErrorFallback): Doc
     try {
       if (adoptNodes && h) {
         content = runWithHydration(() => fallback(error, reset), true);
-        if (current === fbOwner) {
-          shownNodes = adoptInto(content, adoptNodes, end, h, () => current === fbOwner);
-          adopted = true;
-        } else {
-          detachNodes(adoptNodes);
-        }
+        adopted = finishAdopt(fbOwner, content, adoptNodes, h);
       } else {
         content = runWithHydration(() => fallback(error, reset), false);
       }
@@ -243,12 +251,7 @@ export function errorBoundary(view: () => unknown, fallback: ErrorFallback): Doc
     try {
       if (side === 'v' && h && inner) {
         content = runWithHydration(view, true);
-        if (current === attempt) {
-          shownNodes = adoptInto(content, inner, end, h, () => current === attempt);
-          adopted = true;
-        } else {
-          detachNodes(inner);
-        }
+        adopted = finishAdopt(attempt, content, inner, h);
       } else {
         content = runWithHydration(view, false);
         if (inner) detachNodes(inner);
@@ -315,6 +318,7 @@ export function errorBoundary(view: () => unknown, fallback: ErrorFallback): Doc
       for (let n = firstNode ?? null; n; n = n.nextSibling) {
         const d = n.nodeType === 8 ? (n as Comment).data : '';
         if (!side) {
+          if (d === '/eb') break;
           if (d === 'eb:v' || d === 'eb:f') {
             side = d[3] as 'v' | 'f';
             depth = 1;
@@ -334,8 +338,9 @@ export function errorBoundary(view: () => unknown, fallback: ErrorFallback): Doc
         }
       }
       const anchor = boundaryNodes[0] ?? firstNode ?? null;
+      const endAnchor = boundaryNodes[1] ?? (inner.length ? inner.at(-1)!.nextSibling : anchor);
       target.insertBefore(start, anchor);
-      target.insertBefore(end, anchor);
+      target.insertBefore(end, endAnchor);
       detachNodes(boundaryNodes);
       renderView(side, inner, { inflate, inflateMatch, inflateEach });
       return target;

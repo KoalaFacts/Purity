@@ -198,9 +198,10 @@ export function inflateDeferred(
   target: Node,
   skipFirstNode = false,
   createIfEmpty = false,
+  startNode?: Node | null,
 ): Node {
-  stripSuspenseMarkers(target);
-  const first = target.firstChild;
+  if (startNode === undefined) stripSuspenseMarkers(target);
+  const first = startNode === undefined ? target.firstChild : startNode;
   const firstNode = skipFirstNode && first?.nodeName === 'STYLE' ? first.nextSibling : first;
   if (!firstNode && (deferred.create || createIfEmpty)) {
     target.appendChild(createDeferred(deferred));

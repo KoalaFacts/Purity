@@ -176,17 +176,19 @@ in `control/hydrate.ts` or `hydrate.ts`.
 
 - `packages/ssr/tests/control-flow.test.ts` (3 SSR cases): `<!--eb:v-->`,
   `<!--eb:f-->`, and throwing fallback escalation to an outer boundary.
-- `packages/ssr/tests/error-boundary-ssr.test.ts` (12 jsdom integration cases):
+- `packages/ssr/tests/error-boundary-ssr.test.ts` (13 jsdom integration cases):
   SSR view adoption + reactive throw/reset, SSR view -> client sync throw, SSR
   fallback adoption + button reset, SSR fallback -> client recovery with zero
   mismatch warnings, throwing fallback escalation to outer `errorBoundary()` and
   `onError`, nested `when()`/`each()`/`errorBoundary()`, root-level `hydrate()`,
   `renderToStream()` + `suspense()` swap + hydrate, unmarked fallback, `each()`
   row mapper returning `errorBoundary()`, DSD shadow-DOM component returning
-  `errorBoundary()`, and synchronous `reset()` inside a hydrating fallback.
+  `errorBoundary()`, synchronous `reset()` inside a hydrating fallback, and
+  in-place root adoption preserving focused `<input>` selection and custom
+  element connection state (`disconnectedCallback` count 0).
 - `scripts/declaration-consumers/core.ts`: type + negative contract for
   `errorBoundary` and `ErrorFallback`.
-- Bundle size: `core-boundary` measured `4,570` raw / `2,001` gzip / `1,811`
+- Bundle size: `core-boundary` measured `4,569` raw / `2,012` gzip / `1,817`
   Brotli bytes (updated budget `2,048` gzip / `1,856` Brotli); `core-runtime`
-  stays within its unchanged budget (`2,009 / 2,048` gzip, `1,767 / 1,792`
+  stays within its unchanged budget (`2,019 / 2,048` gzip, `1,778 / 1,792`
   Brotli); all other package entries remain within their existing budgets.

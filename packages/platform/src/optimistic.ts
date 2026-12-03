@@ -27,9 +27,13 @@ export interface OptimisticOptions<TArgs> {
    */
   apply?: (args: TArgs, tx: Transaction) => (() => void) | void;
   /**
-   * Apply authoritative updates after the response passes `isSuccess()`,
-   * inside the settling {@link transaction} batch before `tx.optimistic()`
-   * layers are removed. Receives `(args, response, tx)`.
+   * Run after the response passes `isSuccess()`, while the enclosing
+   * {@link transaction} is still open (and may be async, e.g. to read
+   * `await response.json()`). Stage authoritative mutations via `tx.set()` /
+   * `tx.update()` so they commit atomically inside the settlement batch when
+   * `tx.optimistic()` / `tx.optimisticUpdate()` layers are removed and
+   * `pendingTransactions()` drops; direct un-staged writes run immediately
+   * before settlement. Receives `(args, response, tx)`.
    */
   commit?: (args: TArgs, response: Response, tx: Transaction) => void | Promise<void>;
   /**
@@ -151,7 +155,12 @@ export function optimistic<TArgs>(
               failedResponse = res;
               throw FAILED;
             }
-            if (options.commit) await options.commit(args, res, tx);
+            if (options.commit) {
+              const pending = options.commit(args, res, tx);
+              if (pending && typeof (pending as PromiseLike<void>).then === 'function') {
+                await pending;
+              }
+            }
             return res;
           } finally {
             if (rollback) tx.signal.removeEventListener('abort', runRollback);

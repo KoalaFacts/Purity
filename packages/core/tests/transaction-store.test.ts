@@ -395,4 +395,110 @@ describe('transaction() + store() draft overlays (SV2-007 slice 3)', () => {
     mounted.unmount();
     container.remove();
   });
+
+  it('rejects transaction(), drops pendingTransactions, cleans owner, and replays remaining overlays when staged tx.update() throws during commit', async () => {
+    const [a, updateA] = store({ count: 0 });
+    const [b, updateB] = store({ count: 0 });
+    const gate = deferred<void>();
+    const other = transaction(async (tx) => {
+      tx.optimisticUpdate(updateB, (d) => {
+        d.count += 10;
+      });
+      await gate.promise;
+    });
+
+    const disposers: Array<() => void> = [];
+    const ownerScope = { id: 1, disposers } as unknown as Scope;
+    pushContext(ownerScope);
+    const failing = transaction(async (tx) => {
+      tx.optimisticUpdate(updateB, (d) => {
+        d.count += 5;
+      });
+      tx.update(updateA, () => {
+        throw new Error('commit-stage-boom');
+      });
+    });
+    popContext();
+
+    expect(disposers).toHaveLength(1);
+    await expect(failing).rejects.toThrow('commit-stage-boom');
+    expect(a.count).toBe(0);
+    expect(b.count).toBe(10);
+    expect(pendingTransactions()).toBe(1);
+    expect(disposers).toHaveLength(0);
+
+    gate.resolve();
+    await other;
+    expect(b.count).toBe(0);
+    expect(pendingTransactions()).toBe(0);
+  });
+
+  it('records reconcile(d, snapshot) writes inside tx.optimisticUpdate() for rollback, disposal, and overlapping replay', async () => {
+    const [state, updateState] = store({
+      x: 0,
+      extra: 'keep',
+      items: [
+        { id: 1, label: 'one' },
+        { id: 2, label: 'two' },
+      ],
+    });
+
+    await expect(
+      transaction(async (tx) => {
+        tx.optimisticUpdate(updateState, (d) => {
+          reconcile(d, {
+            x: 1,
+            items: [
+              { id: 2, label: 'TWO' },
+              { id: 3, label: 'three' },
+            ],
+          } as typeof d);
+        });
+        expect(state.x).toBe(1);
+        expect((state as { extra?: string }).extra).toBeUndefined();
+        expect(state.items.map((i) => `${i.id}:${i.label}`)).toEqual(['2:TWO', '3:three']);
+        await tick();
+        throw new Error('rollback-reconcile');
+      }),
+    ).rejects.toThrow('rollback-reconcile');
+
+    expect(state.x).toBe(0);
+    expect(state.extra).toBe('keep');
+    expect(state.items.map((i) => `${i.id}:${i.label}`)).toEqual(['1:one', '2:two']);
+  });
+
+  it('records elements truncated via Object.defineProperty(d.items, "length", ...), unwraps spread drafts, and supports indexOf', async () => {
+    const [list, updateList] = store({
+      items: ['a', 'b', 'c'],
+      objs: [{ id: 1 }, { id: 2 }],
+    });
+
+    await expect(
+      transaction(async (tx) => {
+        tx.optimisticUpdate(updateList, (d) => {
+          expect(d.objs.indexOf(d.objs[0]!)).toBe(0);
+          Object.defineProperty(d.items, 'length', { value: 1 });
+        });
+        expect(list.items).toEqual(['a']);
+        await tick();
+        throw new Error('restore-define-length');
+      }),
+    ).rejects.toThrow('restore-define-length');
+
+    expect(list.items).toEqual(['a', 'b', 'c']);
+    expect(0 in list.items && 1 in list.items && 2 in list.items).toBe(true);
+
+    await expect(
+      transaction(async (tx) => {
+        tx.optimisticUpdate(updateList, (d) => {
+          d.objs = [...d.objs, { id: 3 }];
+        });
+        expect(list.objs.map((o) => o.id)).toEqual([1, 2, 3]);
+        await tick();
+        throw new Error('restore-spread');
+      }),
+    ).rejects.toThrow('restore-spread');
+
+    expect(list.objs.map((o) => o.id)).toEqual([1, 2]);
+  });
 });

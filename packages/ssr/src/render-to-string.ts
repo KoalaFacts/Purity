@@ -15,7 +15,7 @@
 
 import { popSSRRenderContext, pushSSRRenderContext } from '@purityjs/core/ssr-bridge';
 import { valueToHtml } from './runtime.ts';
-import { createRenderContext, createRenderSession } from './render-session.ts';
+import { createRenderContext, createRenderSession, isSSRPending } from './render-session.ts';
 import { boundaryDeadline } from './boundary-deadline.ts';
 import { ensureSSRComponentRendererInstalled } from './component.ts';
 import { buildResourceScript } from './resource-script.ts';
@@ -170,7 +170,7 @@ async function renderString(
   let lastHead: string[] | undefined;
 
   let html = '';
-  for (let pass = 0; pass < MAX_PASSES; pass++) {
+  for (let pass = 0, unwinds = 0, prevKeys = 0; pass < MAX_PASSES && unwinds < 256;) {
     signal.throwIfAborted();
     const ctx = createRenderContext(session, request, signal);
     ctx.boundaryAborts = session.boundaryAborts;
@@ -178,6 +178,8 @@ async function renderString(
     pushSSRRenderContext(ctx);
     try {
       html = valueToHtml(component());
+    } catch (err) {
+      if (!isSSRPending(err, ctx)) throw err;
     } finally {
       // Pop in a finally so a synchronous throw inside the user component
       // doesn't escape the pass boundary with the context still on the
@@ -304,6 +306,10 @@ async function renderString(
       );
     }
     // A boundary timer cancels its resources before the next fallback pass.
+    const keys = Object.keys(resolvedDataByKey).length;
+    if (ctx.pendingUnwound && keys > prevKeys) unwinds++;
+    else pass++;
+    prevKeys = keys;
   }
 
   throw new Error(

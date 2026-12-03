@@ -15,9 +15,19 @@
   tracks in-flight actions, `apply(args, tx)` and optional `commit(args, res,
   tx)` compose with `tx.optimistic()`/`tx.optimisticUpdate()`, and owner
   disposal aborts the request and runs rollback once; `platform-actions` stays
-  within its existing `4,736 / 4,224` B budget (`4,479 / 4,006`), and opt-in
-  `core-transaction` budget updates to `1,856 / 1,664` B gzip / Brotli
-  (measured `1,796 / 1,629`).
+  within its existing `4,736 / 4,224` B budget (`4,490 / 4,020`), and opt-in
+  `core-transaction` budget updates to `2,112 / 1,920` B gzip / Brotli
+  (measured `2,055 / 1,864`).
+
+- `asyncCompute(fn, { key })` SSR priming and client hydration continuity
+  ([ADR 0054](./docs/decisions/0054-async-derivation.md) slice 3): awaits keyed
+  Promise and `AsyncIterable` derivations across `renderToString`,
+  `renderToStream`, and `suspense()` SSR passes (isolated under
+  `__purity_async__:<key>` in the hydration payload), supports reactive key
+  getters, and adopts primed values synchronously during `hydrate()` with zero
+  initial client fetches and retained refetch continuity. Updated `core-async`
+  budget to 768 / 640 B gzip / Brotli (measured 703 / 630); `ssr` stays within
+  its unchanged `9,856 / 8,960` budget (`8,727 / 7,905`).
 
 - `reveal(view, options?)` and `loading()` SSR markers (`<!--ld:v-->` /
   `<!--ld:f-->`) + client `hydrate()` adoption

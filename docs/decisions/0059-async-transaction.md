@@ -84,15 +84,17 @@ Contract (slice 1):
    immediately through a recording proxy (supporting nested plain objects/arrays,
    property add/delete, array mutations such as `push`/`pop`/`splice`/`length`,
    external direct write adoption on untouched and overlaid paths, atomic throw
-   recovery inside the callback, and `reconcile()` in committed `tx.update()`
-   calls). Overlapping `tx.optimisticUpdate()` layers replay remaining live
+   recovery inside the callback, and `reconcile()` in both `tx.optimisticUpdate()`
+   and committed `tx.update()` calls). Overlapping `tx.optimisticUpdate()` layers replay remaining live
    layers in registration order over committed base changes when any transaction
    settles. Implemented without growing `@purityjs/core/store` (`1,920 / 1,768` B).
 8. **Platform `optimistic()` integration (slice 3).** `@purityjs/platform/actions`'s
    `optimistic(action, options)` executes inside `transaction(async (tx) => …)`:
    `apply(args, tx)` receives the live `Transaction` while preserving backwards-compatible
-   manual rollback thunk returns, optional `commit(args, response, tx)` runs inside
-   the commit batch when `isSuccess()` passes, `pendingTransactions()` tracks in-flight
+   manual rollback thunk returns, optional `commit(args, response, tx)` runs after
+   `isSuccess()` while the transaction is open (staging `tx.set()` / `tx.update()`
+   mutations into the atomic settlement batch; direct un-staged writes run
+   immediately), `pendingTransactions()` tracks in-flight invocations synchronously,
    invocations synchronously, non-OK responses roll back overlays while still resolving
    to the `Response`, and owner disposal aborts the request (`AbortSignal.any` with any
    caller `init.signal` else `tx.signal`) and runs rollback once.

@@ -31,7 +31,7 @@ import {
   pushSSRRenderContext,
 } from '@purityjs/core/ssr-bridge';
 import { valueToHtml } from './runtime.ts';
-import { createRenderContext, createRenderSession } from './render-session.ts';
+import { createRenderContext, createRenderSession, isSSRPending } from './render-session.ts';
 import { boundaryDeadline } from './boundary-deadline.ts';
 import { ensureSSRComponentRendererInstalled } from './component.ts';
 import { renderCancellation } from './render-cancellation.ts';
@@ -410,7 +410,7 @@ async function renderShell(
 
   let html = '';
   // Discovery of synchronous inline boundaries does not consume async passes.
-  for (let pass = 0; pass < MAX_PASSES;) {
+  for (let pass = 0, unwinds = 0; pass < MAX_PASSES && unwinds < 256;) {
     if (signal?.aborted) throw signal.reason;
     // Reset the registered boundary set on each pass — only the LAST pass's
     // suspense() registrations describe the true wire order. (Earlier-pass
@@ -428,6 +428,8 @@ async function renderShell(
     pushSSRRenderContext(ctx);
     try {
       html = valueToHtml(component());
+    } catch (err) {
+      if (!isSSRPending(err, ctx)) throw err;
     } finally {
       popSSRRenderContext();
     }
@@ -457,7 +459,6 @@ async function renderShell(
       };
     }
 
-    pass++;
     const remaining = timeout - (Date.now() - start);
     if (remaining <= 0) {
       throw new SSRTimeoutError(
@@ -470,6 +471,7 @@ async function renderShell(
     }
 
     let timedOut = false;
+    const prevResolvedKeys = Object.keys(resolvedDataByKey).length;
     // Clear the loser timer so it doesn't stay armed (and keep the event
     // loop alive) for `remaining` ms after the resources already settled.
     // try/finally so the clear happens even when Promise.all rejects —
@@ -507,6 +509,11 @@ async function renderShell(
         `[Purity] renderToStream shell timed out after ${timeout}ms while ` +
           'awaiting top-level resources.',
       );
+    }
+    if (ctx.pendingUnwound && Object.keys(resolvedDataByKey).length > prevResolvedKeys) {
+      unwinds++;
+    } else {
+      pass++;
     }
   }
 
@@ -558,7 +565,7 @@ async function renderBoundary(
 
   let html = '';
   let viewTimedOut = false;
-  for (let pass = 0; pass < MAX_PASSES; pass++) {
+  for (let pass = 0, unwinds = 0; pass < MAX_PASSES && unwinds < 256;) {
     if (signal.aborted) return null;
     const deadlineExpired = !viewTimedOut && Date.now() >= viewDeadline;
     if (deadlineExpired) {
@@ -580,35 +587,40 @@ async function renderBoundary(
     try {
       html = valueToHtml(viewTimedOut ? boundary.fallback() : boundary.view());
     } catch (err) {
-      reportError(err, viewTimedOut ? 'fallback' : 'view');
-      if (viewTimedOut) {
-        cancelSSRBoundary(ctx, -1, err);
-        // Fallback also threw inside the boundary. Return null so the
-        // streaming loop skips this boundary's chunk — the shell already
-        // rendered (its own pass-1 call to) the fallback, and replacing
-        // it with empty content would wipe what the user can see.
-        console.error(
-          `[Purity] renderToStream: boundary ${boundaryId} fallback threw; ` +
-            'leaving the shell fallback in place.',
-          err,
-        );
-        viewThrewAndExhausted = true;
+      if (!viewTimedOut && isSSRPending(err, ctx)) {
+        // Keyed asyncCompute() started an SSR fetch and threw PendingError;
+        // await ctx.pendingPromises below and retry on the next pass.
       } else {
-        console.error(
-          `[Purity] renderToStream: boundary ${boundaryId} view threw; ` +
-            'rendering fallback for this boundary.',
-          err,
-        );
-        // Mark the boundary as cancelled so any resource() registered
-        // inside view() before the throw — whose fetcher is still in
-        // flight — has its `.then()` short-circuit instead of writing
-        // into the boundary-scoped `resolvedDataByKey` we'd otherwise
-        // serialize alongside the retry's fallback chunk. Mirrors the
-        // sync-SSR fix in `control.ts` so streaming and non-streaming
-        // agree on what "this boundary's resources are stale" means.
-        cancelSSRBoundary(ctx, 0, err);
-        viewTimedOut = true;
-        viewThrewNeedsRetry = true;
+        reportError(err, viewTimedOut ? 'fallback' : 'view');
+        if (viewTimedOut) {
+          cancelSSRBoundary(ctx, -1, err);
+          // Fallback also threw inside the boundary. Return null so the
+          // streaming loop skips this boundary's chunk — the shell already
+          // rendered (its own pass-1 call to) the fallback, and replacing
+          // it with empty content would wipe what the user can see.
+          console.error(
+            `[Purity] renderToStream: boundary ${boundaryId} fallback threw; ` +
+              'leaving the shell fallback in place.',
+            err,
+          );
+          viewThrewAndExhausted = true;
+        } else {
+          console.error(
+            `[Purity] renderToStream: boundary ${boundaryId} view threw; ` +
+              'rendering fallback for this boundary.',
+            err,
+          );
+          // Mark the boundary as cancelled so any resource() registered
+          // inside view() before the throw — whose fetcher is still in
+          // flight — has its `.then()` short-circuit instead of writing
+          // into the boundary-scoped `resolvedDataByKey` we'd otherwise
+          // serialize alongside the retry's fallback chunk. Mirrors the
+          // sync-SSR fix in `control.ts` so streaming and non-streaming
+          // agree on what "this boundary's resources are stale" means.
+          cancelSSRBoundary(ctx, 0, err);
+          viewTimedOut = true;
+          viewThrewNeedsRetry = true;
+        }
       }
     } finally {
       // Single pop point. The previous code popped inside the catch
@@ -621,7 +633,10 @@ async function renderBoundary(
     }
     if (signal.aborted) return null;
     if (viewThrewAndExhausted) return null;
-    if (viewThrewNeedsRetry) continue;
+    if (viewThrewNeedsRetry) {
+      pass++;
+      continue;
+    }
 
     if (ctx.pendingPromises.length === 0) {
       return { html, resolvedData, resolvedDataByKey };
@@ -633,7 +648,10 @@ async function renderBoundary(
     if (remaining <= 0) {
       const id = nearest?.id ?? (viewTimedOut ? -1 : 0);
       cancelSSRBoundary(ctx, id, timeoutErr());
-      if (id > 0) continue;
+      if (id > 0) {
+        pass++;
+        continue;
+      }
       if (viewTimedOut) {
         // Fallback's resources timed out too. Same reasoning as the
         // catch-block null return above — leave the shell fallback in
@@ -642,6 +660,7 @@ async function renderBoundary(
       }
       reportError(undefined, 'timeout');
       viewTimedOut = true;
+      pass++;
       continue;
     }
 
@@ -649,6 +668,7 @@ async function renderBoundary(
     let raceTimedOut = false;
     let clearDeadline: (() => void) | undefined;
     let onAbort: (() => void) | undefined;
+    const prevResolvedKeys = Object.keys(resolvedDataByKey).length;
     try {
       await Promise.race([
         Promise.all(ctx.pendingPromises),
@@ -673,13 +693,21 @@ async function renderBoundary(
     }
     if (signal.aborted) return null;
     if (raceTimedOut) {
-      if (expiredId !== undefined && expiredId > 0) continue;
+      if (expiredId !== undefined && expiredId > 0) {
+        pass++;
+        continue;
+      }
       // viewTimedOut means we're already in the fallback pass and IT
       // timed out too — return null so the loop skips the chunk and the
       // shell fallback survives.
       if (viewTimedOut) return null;
       reportError(undefined, 'timeout');
       viewTimedOut = true;
+    }
+    if (ctx.pendingUnwound && Object.keys(resolvedDataByKey).length > prevResolvedKeys) {
+      unwinds++;
+    } else {
+      pass++;
     }
   }
 

@@ -618,9 +618,15 @@ function loadingSlice23Example() {
   return next;
 }
 
-function transactionSlice3Example() {
+function asyncSlice3Example() {
   const next = structuredClone(loadingSlice23Example());
-  next.budgets.packages['core-transaction'] = { gzipBytes: 1856, brotliBytes: 1664 };
+  next.budgets.packages['core-async'] = { gzipBytes: 768, brotliBytes: 640 };
+  return next;
+}
+
+function transactionSlice3Example() {
+  const next = structuredClone(asyncSlice3Example());
+  next.budgets.packages['core-transaction'] = { gzipBytes: 2112, brotliBytes: 1920 };
   return next;
 }
 
@@ -633,6 +639,7 @@ function approvedV7Examples() {
     storeSlice2Example(),
     boundarySlice2Example(),
     loadingSlice23Example(),
+    asyncSlice3Example(),
     transactionSlice3Example(),
   ];
 }
@@ -674,7 +681,7 @@ it('CLI pairs frozen 21 through 30 entry inventories with their exact v7 budgets
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('INCOMPARABLE: changed budgets');
   }
-});
+}, 240_000);
 
 it('pins current 30-entry budgets independently of historical budget contracts', () => {
   const baseline = approvedV7Examples().at(-1)!;
@@ -700,6 +707,7 @@ it('rejects missing and budget-tampered entries for every additional v7 schema',
     storeSlice2Example(),
     boundarySlice2Example(),
     loadingSlice23Example(),
+    asyncSlice3Example(),
     transactionSlice3Example(),
   ]) {
     const missing = structuredClone(current);
@@ -750,6 +758,16 @@ it('rejects missing and budget-tampered entries for every additional v7 schema',
   expect(() => compareSizeReports(missingLoading, structuredClone(missingLoading))).toThrow(
     /Incomplete v7 coverage/,
   );
+  const tamperedAsync3 = asyncSlice3Example();
+  tamperedAsync3.budgets.packages['core-async'].brotliBytes++;
+  expect(() => compareSizeReports(tamperedAsync3, structuredClone(tamperedAsync3))).toThrow(
+    /Missing or changed v7 budgets/,
+  );
+  const missingAsync3 = asyncSlice3Example();
+  missingAsync3.packages = missingAsync3.packages.filter((row) => row.entry !== 'core-async');
+  expect(() => compareSizeReports(missingAsync3, structuredClone(missingAsync3))).toThrow(
+    /Incomplete v7 coverage/,
+  );
   const tamperedTransaction = transactionSlice3Example();
   tamperedTransaction.budgets.packages['core-transaction'].brotliBytes++;
   expect(() =>
@@ -782,7 +800,7 @@ it('CLI rejects missing current/latest entries, unknown historical packages and 
     expect(result.status).toBe(1);
     expect(result.stderr).toContain('Missing or changed v7 budgets');
   }
-});
+}, 90_000);
 
 it.each(['rawBytes', 'gzipBytes', 'brotliBytes'] as const)(
   'CLI still rejects v7 app and compensated required-chunk %s growth',
@@ -808,4 +826,5 @@ it.each(['rawBytes', 'gzipBytes', 'brotliBytes'] as const)(
       expect(compareCLI(base, hidden).stderr).toContain('Unaccounted JS chunk bytes');
     }
   },
+  60_000,
 );

@@ -135,16 +135,82 @@ const touchFor = (
   return rec;
 };
 
+const SEARCH = new Set<PropertyKey>(['indexOf', 'lastIndexOf', 'includes']);
+
 const recordDraft = (root: object, touched: Map<object, Map<PropertyKey, StoreTouch>>): object => {
   const cache = new WeakMap<object, object>();
   const recRaw = new WeakMap<object, object>();
+  const unwrapRec = (value: unknown, seen = new Set<object>()): unknown => {
+    if (!isPlainOrArray(value)) return value;
+    const direct = recRaw.get(value);
+    if (direct) return direct;
+    if (seen.has(value)) return value;
+    seen.add(value);
+    if (Array.isArray(value)) {
+      let copy: unknown[] | undefined;
+      for (let i = 0; i < value.length; i++) {
+        const next = unwrapRec(value[i], seen);
+        if (next !== value[i]) (copy ??= value.slice())[i] = next;
+      }
+      return copy ?? value;
+    }
+    let copy: Record<PropertyKey, unknown> | undefined;
+    for (const k of Reflect.ownKeys(value)) {
+      const desc = Object.getOwnPropertyDescriptor(value, k);
+      if (!desc || !('value' in desc)) continue;
+      const next = unwrapRec(desc.value, seen);
+      if (next !== desc.value) {
+        copy ??= { ...value };
+        copy[k] = next;
+      }
+    }
+    return copy ?? value;
+  };
+  const touchArrayShrink = (t: unknown[], key: PropertyKey, nextLenVal: unknown): void => {
+    touchFor(touched, t, 'length');
+    if (key === 'length') {
+      const oldLen = t.length;
+      const newLen = Number(nextLenVal);
+      if (Number.isFinite(newLen) && newLen < oldLen) {
+        for (let i = Math.max(0, Math.floor(newLen)); i < oldLen; i++) {
+          touchFor(touched, t, String(i));
+        }
+      }
+    }
+  };
+  const syncShown = (t: object, key: PropertyKey, rec: StoreTouch, isArr: boolean): void => {
+    rec.shownHad = Object.prototype.hasOwnProperty.call(t, key);
+    rec.shown = rec.shownHad ? (t as Record<PropertyKey, unknown>)[key] : undefined;
+    if (!isArr) return;
+    const len = (t as unknown[]).length;
+    const props = touched.get(t)!;
+    const lenRec = props.get('length');
+    if (lenRec) {
+      lenRec.shownHad = true;
+      lenRec.shown = len;
+    }
+    if (key === 'length') {
+      for (const [k, r] of props) {
+        if (typeof k === 'string') {
+          const idx = Number(k);
+          if (Number.isInteger(idx) && idx >= len && String(idx) === k) {
+            r.shownHad = false;
+            r.shown = undefined;
+          }
+        }
+      }
+    }
+  };
   const wrap = (target: object): object => {
     const cached = cache.get(target);
     if (cached) return cached;
     const proxy = new Proxy(target, {
       get(t, key, receiver) {
-        if (typeof key === 'symbol' && key.description === 'purity.store.raw') {
-          return Reflect.get(t, key, t);
+        if (Array.isArray(t) && SEARCH.has(key)) {
+          return (...args: unknown[]) => {
+            if (args.length) args[0] = recRaw.get(args[0] as object) ?? args[0];
+            return Reflect.apply(t[key as 'indexOf'] as (...a: unknown[]) => unknown, t, args);
+          };
         }
         const val = Reflect.get(t, key, receiver);
         if (!isPlainOrArray(val)) return val;
@@ -155,49 +221,12 @@ const recordDraft = (root: object, touched: Map<object, Map<PropertyKey, StoreTo
       set(t, key, value, receiver) {
         const desc = Object.getOwnPropertyDescriptor(t, key);
         if (desc?.set) return Reflect.set(t, key, value, receiver);
-        const unwrapped =
-          value !== null && typeof value === 'object'
-            ? (recRaw.get(value as object) ?? value)
-            : value;
+        const unwrapped = unwrapRec(value);
         const isArr = Array.isArray(t);
-        if (isArr) {
-          touchFor(touched, t, 'length');
-          if (key === 'length') {
-            const oldLen = (t as unknown[]).length;
-            const newLen = Number(unwrapped);
-            if (Number.isFinite(newLen) && newLen < oldLen) {
-              for (let i = Math.max(0, Math.floor(newLen)); i < oldLen; i++) {
-                touchFor(touched, t, String(i));
-              }
-            }
-          }
-        }
+        if (isArr) touchArrayShrink(t as unknown[], key, unwrapped);
         const rec = touchFor(touched, t, key);
         const ok = Reflect.set(t, key, unwrapped, t);
-        if (ok) {
-          rec.shownHad = Object.prototype.hasOwnProperty.call(t, key);
-          rec.shown = rec.shownHad ? (t as Record<PropertyKey, unknown>)[key] : undefined;
-          if (isArr) {
-            const len = (t as unknown[]).length;
-            const props = touched.get(t)!;
-            const lenRec = props.get('length');
-            if (lenRec) {
-              lenRec.shownHad = true;
-              lenRec.shown = len;
-            }
-            if (key === 'length') {
-              for (const [k, r] of props) {
-                if (typeof k === 'string') {
-                  const idx = Number(k);
-                  if (Number.isInteger(idx) && idx >= len && String(idx) === k) {
-                    r.shownHad = false;
-                    r.shown = undefined;
-                  }
-                }
-              }
-            }
-          }
-        }
+        if (ok) syncShown(t, key, rec, isArr);
         return ok;
       },
       deleteProperty(t, key) {
@@ -212,20 +241,17 @@ const recordDraft = (root: object, touched: Map<object, Map<PropertyKey, StoreTo
       },
       defineProperty(t, key, desc) {
         const isArr = Array.isArray(t);
-        if (isArr) touchFor(touched, t, 'length');
-        const rec = touchFor(touched, t, key);
-        const ok = Reflect.defineProperty(t, key, desc);
-        if (ok) {
-          rec.shownHad = Object.prototype.hasOwnProperty.call(t, key);
-          rec.shown = rec.shownHad ? (t as Record<PropertyKey, unknown>)[key] : undefined;
-          if (isArr) {
-            const lenRec = touched.get(t)!.get('length');
-            if (lenRec) {
-              lenRec.shownHad = true;
-              lenRec.shown = (t as unknown[]).length;
-            }
-          }
+        const nextDesc = 'value' in desc ? { ...desc, value: unwrapRec(desc.value) } : desc;
+        if (isArr) {
+          touchArrayShrink(
+            t as unknown[],
+            key,
+            'value' in nextDesc ? nextDesc.value : (t as unknown[]).length,
+          );
         }
+        const rec = touchFor(touched, t, key);
+        const ok = Reflect.defineProperty(t, key, nextDesc);
+        if (ok) syncShown(t, key, rec, isArr);
         return ok;
       },
     });
@@ -314,39 +340,50 @@ export function transaction<R>(fn: (tx: Transaction) => R | PromiseLike<R>): Pro
   const finish = (commit: boolean): boolean => {
     if (settled) return false;
     settled = true;
-    batch(() => {
-      running.set(running.peek() - 1);
-      drop(key, shownOn);
-      if (commit && staged) for (const [target, value] of staged) write(target, value);
-      if (shownStores || (commit && stagedUpdates)) {
-        const affected = new Set<AnyStoreUpdate>(shownStores ?? undefined);
-        if (commit && stagedUpdates) {
-          for (let i = 0; i < stagedUpdates.length; i++) affected.add(stagedUpdates[i]![0]);
-        }
-        for (const u of affected) {
-          const entry = storeOverlays.get(u);
-          if (!entry) continue;
-          u(() => {
-            adoptStore(entry);
-            restoreStore(entry);
-          });
-          if (shownStores?.includes(u)) {
-            entry.layers = entry.layers.filter((layer) => layer.tx !== key);
+    const NONE = {};
+    let commitErr: unknown = NONE;
+    try {
+      batch(() => {
+        running.set(running.peek() - 1);
+        drop(key, shownOn);
+        if (commit && staged) for (const [target, value] of staged) write(target, value);
+        if (shownStores || (commit && stagedUpdates)) {
+          const affected = new Set<AnyStoreUpdate>(shownStores ?? undefined);
+          if (commit && stagedUpdates) {
+            for (let i = 0; i < stagedUpdates.length; i++) affected.add(stagedUpdates[i]![0]);
+          }
+          for (const u of affected) {
+            const entry = storeOverlays.get(u);
+            if (!entry) continue;
+            u(() => {
+              adoptStore(entry);
+              restoreStore(entry);
+            });
+            if (shownStores?.includes(u)) {
+              entry.layers = entry.layers.filter((layer) => layer.tx !== key);
+            }
+          }
+          try {
+            if (commit && stagedUpdates) {
+              for (let i = 0; i < stagedUpdates.length; i++) {
+                stagedUpdates[i]![0](stagedUpdates[i]![1]);
+              }
+            }
+          } catch (err) {
+            commitErr = err;
+          } finally {
+            for (const u of affected) {
+              const entry = storeOverlays.get(u);
+              if (entry) replayStore(u, entry);
+            }
           }
         }
-        if (commit && stagedUpdates) {
-          for (let i = 0; i < stagedUpdates.length; i++) {
-            stagedUpdates[i]![0](stagedUpdates[i]![1]);
-          }
-        }
-        for (const u of affected) {
-          const entry = storeOverlays.get(u);
-          if (entry) replayStore(u, entry);
-        }
-      }
-    });
-    staged = shownOn = stagedUpdates = shownStores = null;
-    release?.();
+      });
+    } finally {
+      staged = shownOn = stagedUpdates = shownStores = null;
+      release?.();
+    }
+    if (commitErr !== NONE) throw commitErr;
     return true;
   };
 
@@ -423,10 +460,18 @@ export function transaction<R>(fn: (tx: Transaction) => R | PromiseLike<R>): Pro
     }
     Promise.resolve(result).then(
       (value) => {
-        if (finish(true)) resolve(value);
+        try {
+          if (finish(true)) resolve(value);
+        } catch (err) {
+          reject(err);
+        }
       },
       (err: unknown) => {
-        if (finish(false)) reject(err);
+        try {
+          if (finish(false)) reject(err);
+        } catch (finishErr) {
+          reject(finishErr);
+        }
       },
     );
   });

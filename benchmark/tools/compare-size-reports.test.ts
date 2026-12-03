@@ -612,8 +612,14 @@ function boundarySlice2Example() {
   return next;
 }
 
-function transactionSlice3Example() {
+function loadingSlice23Example() {
   const next = structuredClone(boundarySlice2Example());
+  next.budgets.packages['core-loading'] = { gzipBytes: 2624, brotliBytes: 2368 };
+  return next;
+}
+
+function transactionSlice3Example() {
+  const next = structuredClone(loadingSlice23Example());
   next.budgets.packages['core-transaction'] = { gzipBytes: 1856, brotliBytes: 1664 };
   return next;
 }
@@ -626,6 +632,7 @@ function approvedV7Examples() {
     ...extendedSplitExamples(),
     storeSlice2Example(),
     boundarySlice2Example(),
+    loadingSlice23Example(),
     transactionSlice3Example(),
   ];
 }
@@ -692,6 +699,7 @@ it('rejects missing and budget-tampered entries for every additional v7 schema',
     ...extendedSplitExamples(),
     storeSlice2Example(),
     boundarySlice2Example(),
+    loadingSlice23Example(),
     transactionSlice3Example(),
   ]) {
     const missing = structuredClone(current);
@@ -730,6 +738,16 @@ it('rejects missing and budget-tampered entries for every additional v7 schema',
     (row) => row.entry !== 'core-boundary',
   );
   expect(() => compareSizeReports(missingBoundary, structuredClone(missingBoundary))).toThrow(
+    /Incomplete v7 coverage/,
+  );
+  const tamperedLoading = loadingSlice23Example();
+  tamperedLoading.budgets.packages['core-loading'].brotliBytes++;
+  expect(() => compareSizeReports(tamperedLoading, structuredClone(tamperedLoading))).toThrow(
+    /Missing or changed v7 budgets/,
+  );
+  const missingLoading = loadingSlice23Example();
+  missingLoading.packages = missingLoading.packages.filter((row) => row.entry !== 'core-loading');
+  expect(() => compareSizeReports(missingLoading, structuredClone(missingLoading))).toThrow(
     /Incomplete v7 coverage/,
   );
   const tamperedTransaction = transactionSlice3Example();

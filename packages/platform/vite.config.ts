@@ -6,6 +6,14 @@ export default defineConfig({
     clearMocks: false,
     alias: [
       {
+        find: /^@purityjs\/core\/transaction$/,
+        replacement: resolve(import.meta.dirname, '../core/src/transaction.ts'),
+      },
+      {
+        find: /^@purityjs\/core\/store$/,
+        replacement: resolve(import.meta.dirname, '../core/src/store.ts'),
+      },
+      {
         find: /^@purityjs\/core\/ssr-bridge$/,
         replacement: resolve(import.meta.dirname, '../core/src/ssr-bridge.ts'),
       },

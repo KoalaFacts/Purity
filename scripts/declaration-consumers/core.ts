@@ -1,5 +1,5 @@
 // Consumer of the built `@purityjs/core` declarations (SV2-014).
-import { asyncCompute, isPending } from '@purityjs/core/async';
+import { type AsyncComputeOptions, asyncCompute, isPending } from '@purityjs/core/async';
 import { type ErrorFallback, errorBoundary } from '@purityjs/core/boundary';
 import { from } from '@purityjs/core/from';
 import {
@@ -118,6 +118,13 @@ const ticks = asyncCompute(async function* () {
 expectType<Equal<ReturnType<typeof ticks>, number>>();
 const syncValue = asyncCompute(() => 'x');
 expectType<Equal<ReturnType<typeof syncValue>, string>>();
+const asyncOpts: AsyncComputeOptions = { key: 'k' };
+const keyedAsync = asyncCompute(async () => 7, asyncOpts);
+const reactiveKeyAsync = asyncCompute(async () => true, { key: () => 'flag' });
+expectType<Equal<ReturnType<typeof keyedAsync>, number>>();
+expectType<Equal<ReturnType<typeof reactiveKeyAsync>, boolean>>();
+// @ts-expect-error key option must be a string or getter returning string
+asyncCompute(async () => 1, { key: 123 });
 
 const storeOpts: StoreOptions = { key: undefined };
 const [withStrKey] = store({ a: 1 }, { key: 'k' });
@@ -151,8 +158,24 @@ update((draft) => {
   draft.todos.push({ id: 3, done: 'yes', text: 'c' });
 });
 
-// Transactions (ADR 0059): the result type and the tracked pending count.
-const saved = transaction(async () => 1);
+// Transactions (ADR 0059): the result type, tracked pending count, and store draft helpers.
+const saved = transaction(async (tx) => {
+  tx.update(update, (d) => {
+    d.todos.push({ id: 3, done: false, text: 'c' });
+  });
+  tx.optimisticUpdate(update, (d) => {
+    d.todos[0]!.done = true;
+  });
+  tx.update(update, (d) => {
+    // @ts-expect-error store draft shape is enforced on tx.update
+    d.todos.push({ id: 4, done: 'nope', text: 'd' });
+  });
+  tx.optimisticUpdate(update, (d) => {
+    // @ts-expect-error store draft shape is enforced on tx.optimisticUpdate
+    d.todos[0]!.done = 'nope';
+  });
+  return 1;
+});
 expectType<Equal<typeof saved, Promise<number>>>();
 expectType<Equal<ReturnType<typeof pendingTransactions>, number>>();
 // @ts-expect-error the pending count takes no arguments

@@ -275,6 +275,20 @@ const frozenV7Budgets33 = {
     'core-loading': { gzipBytes: 2624, brotliBytes: 2368 },
   },
 };
+const frozenV7Budgets34 = {
+  ...frozenV7Budgets33,
+  packages: {
+    ...frozenV7Budgets33.packages,
+    'core-async': { gzipBytes: 768, brotliBytes: 640 },
+  },
+};
+const frozenV7Budgets35 = {
+  ...frozenV7Budgets34,
+  packages: {
+    ...frozenV7Budgets34.packages,
+    'core-transaction': { gzipBytes: 2112, brotliBytes: 1920 },
+  },
+};
 const approvedV7Contracts = [
   { budgets: historicalV7.budgets, packages: packageNamesV7 },
   { budgets: frozenV7Budgets22, packages: currentPackageNamesV7 },
@@ -289,6 +303,8 @@ const approvedV7Contracts = [
   { budgets: frozenV7Budgets31, packages: packageNamesV7_30 },
   { budgets: frozenV7Budgets32, packages: packageNamesV7_30 },
   { budgets: frozenV7Budgets33, packages: packageNamesV7_30 },
+  { budgets: frozenV7Budgets34, packages: packageNamesV7_30 },
+  { budgets: frozenV7Budgets35, packages: packageNamesV7_30 },
 ];
 const profileNamesV4 = [...profileNames, 'counter-client-runtime', 'counter-client-aot'];
 const profileNamesV5 = [

@@ -14,6 +14,8 @@ export function setSSRMarkup(markup: SSRMarkupHooks): void {
 
 export interface SSRRenderContext {
   pendingPromises: Promise<unknown>[];
+  /** True when this pass caught a `PendingError` unwind after queuing work. @internal */
+  pendingUnwound?: boolean;
   /** In-flight operations reused while another boundary triggers a new pass. @internal */
   pendingResources?: Map<string, Promise<unknown>>;
   /** Resolved fetcher values, indexed by resource() creation order. */

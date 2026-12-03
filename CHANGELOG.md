@@ -19,6 +19,31 @@
 
 ### Added
 
+- `transaction()` integration with `store()` drafts (`tx.update()` /
+  `tx.optimisticUpdate()`) and `@purityjs/platform/actions` `optimistic()`
+  ([ADR 0059](./docs/decisions/0059-async-transaction.md) slice 3): stages store
+  draft mutations across async work and layers tentative store drafts with
+  nested object/array tracking, external write adoption, atomic callback
+  throw recovery, and overlapping-transaction replay inside the settlement
+  batch without growing `@purityjs/core/store` (`1,920 / 1,768` B). Wires
+  `optimistic(action, options)` onto `transaction()` so `pendingTransactions()`
+  tracks in-flight actions, `apply(args, tx)` and optional `commit(args, res,
+  tx)` compose with `tx.optimistic()`/`tx.optimisticUpdate()`, and owner
+  disposal aborts the request and runs rollback once; `platform-actions` stays
+  within its existing `4,736 / 4,224` B budget (`4,490 / 4,020`), and opt-in
+  `core-transaction` budget updates to `2,112 / 1,920` B gzip / Brotli
+  (measured `2,055 / 1,864`).
+
+- `asyncCompute(fn, { key })` SSR priming and client hydration continuity
+  ([ADR 0054](./docs/decisions/0054-async-derivation.md) slice 3): awaits keyed
+  Promise and `AsyncIterable` derivations across `renderToString`,
+  `renderToStream`, and `suspense()` SSR passes (isolated under
+  `__purity_async__:<key>` in the hydration payload), supports reactive key
+  getters, and adopts primed values synchronously during `hydrate()` with zero
+  initial client fetches and retained refetch continuity. Updated `core-async`
+  budget to 768 / 640 B gzip / Brotli (measured 703 / 630); `ssr` stays within
+  its unchanged `9,856 / 8,960` budget (`8,727 / 7,905`).
+
 - `reveal(view, options?)` and `loading()` SSR markers (`<!--ld:v-->` /
   `<!--ld:f-->`) + client `hydrate()` adoption
   ([ADR 0057](./docs/decisions/0057-loading-boundary.md) slices 2–3):

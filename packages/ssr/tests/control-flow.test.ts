@@ -230,7 +230,7 @@ describe('loading() on the server', () => {
           () => html`<p>wait</p>`,
         )}</div>`,
     );
-    expect(out).toBe('<div><!--[--><p>ready</p><!--]--></div>');
+    expect(out).toBe('<div><!--[--><!--ld:v--><p>ready</p><!--/ld--><!--]--></div>');
   });
 
   it('renders the fallback for an unresolved async read and rethrows other errors', async () => {
@@ -242,7 +242,7 @@ describe('loading() on the server', () => {
           () => html`<p>wait</p>`,
         )}</div>`,
     );
-    expect(out).toBe('<div><!--[--><p>wait</p><!--]--></div>');
+    expect(out).toBe('<div><!--[--><!--ld:f--><p>wait</p><!--/ld--><!--]--></div>');
     value.dispose();
     await expect(
       renderToString(

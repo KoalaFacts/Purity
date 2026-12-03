@@ -3,6 +3,13 @@ import { type AsyncComputeOptions, asyncCompute, isPending } from '@purityjs/cor
 import { type ErrorFallback, errorBoundary } from '@purityjs/core/boundary';
 import { from } from '@purityjs/core/from';
 import {
+  type RevealOptions,
+  type RevealOrder,
+  type RevealTail,
+  loading as loadingBoundary,
+  reveal,
+} from '@purityjs/core/loading';
+import {
   type ReconcileOptions,
   type StoreOptions,
   type StoreView,
@@ -182,4 +189,23 @@ const badFb: ErrorFallback = (_e, reset) => reset(1);
 // @ts-expect-error fallback argument is required
 errorBoundary(() => 'ok');
 
-void [current, loading, eager, asString, done, typedView, withStrKey, eb, badFb];
+// Loading boundaries & reveal() coordination (ADR 0057).
+const revealOrder: RevealOrder = 'together';
+const revealTail: RevealTail = 'collapsed';
+const revealOpts: RevealOptions = { order: revealOrder, tail: revealTail };
+const lb: DocumentFragment = reveal(
+  () =>
+    loadingBoundary(
+      () => 'ok',
+      () => 'wait',
+    ),
+  revealOpts,
+);
+// @ts-expect-error invalid reveal order is rejected
+reveal(() => 'ok', { order: 'sideways' });
+// @ts-expect-error invalid reveal tail is rejected
+reveal(() => 'ok', { tail: 'visible' });
+// @ts-expect-error loading() fallback argument is required
+loadingBoundary(() => 'ok');
+
+void [current, loading, eager, asString, done, typedView, withStrKey, eb, badFb, lb];

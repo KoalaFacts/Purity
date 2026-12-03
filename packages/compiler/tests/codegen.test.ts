@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vite-plus/test';
-import { generate, generateSSR, parse } from '../src/index.ts';
+import { generate, generateHydrateLinked, generateSSR, parse } from '../src/index.ts';
 
 const immediate = (fn: () => void) => fn();
 const compile = (source: string) => new Function(`return ${source}`)();
@@ -179,5 +179,67 @@ describe('expression slots in table contexts', () => {
     expect(serialize(render([nodes('option', 'option')], immediate))).toBe(
       '<div><select><option></option><option></option></select></div>',
     );
+  });
+});
+
+describe('dead-watch guard (CQ-05 slice 2)', () => {
+  it('skips _w() on simple and positional templates when all expressions are static', () => {
+    const simpleWatch = vi.fn(immediate);
+    const simpleRender = compile(generate(parse(['<span class=', '>', '</span>'])));
+    const span = simpleRender(['lbl', 'hello'], simpleWatch) as HTMLElement;
+    expect(span.outerHTML).toBe('<span class="lbl">hello</span>');
+    expect(simpleWatch).not.toHaveBeenCalled();
+
+    const complexWatch = vi.fn(immediate);
+    const rowRender = compile(generate(parse(['<tr><td class=', '>', '</td><td>', '</td></tr>'])));
+    const row = rowRender(['c', '1', 'label'], complexWatch) as HTMLElement;
+    expect(row.outerHTML).toBe('<tr><td class="c">1</td><td>label</td></tr>');
+    expect(complexWatch).not.toHaveBeenCalled();
+
+    const activeWatch = vi.fn(immediate);
+    const row2 = rowRender(['c', () => '2', 'label'], activeWatch) as HTMLElement;
+    expect(row2.outerHTML).toBe('<tr><td class="c">2</td><td>label</td></tr>');
+    expect(activeWatch).toHaveBeenCalledTimes(1);
+  });
+
+  it('skips _w() on hydrated templates when all expressions are static and calls it once when reactive', () => {
+    const hydrateSrc = generateHydrateLinked(
+      parse(['<tr><td>', '</td><td class=', '>', '</td></tr>']),
+    );
+    const hydrateFn = new Function('__purity_sw__', `return ${hydrateSrc}`)(
+      (cur: ChildNode, v: unknown) => {
+        (cur as Text).data = String(v);
+        return cur;
+      },
+    );
+
+    const host = document.createElement('tbody');
+    host.innerHTML = '<tr><td><!--[-->1<!--]--></td><td class="c"><!--[-->a<!--]--></td></tr>';
+    const staticWatch = vi.fn(immediate);
+    hydrateFn(
+      ['1', 'c', 'a'],
+      staticWatch,
+      host,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      host.firstChild,
+    );
+    expect(staticWatch).not.toHaveBeenCalled();
+
+    const activeWatch = vi.fn(immediate);
+    hydrateFn(
+      ['1', 'c', () => 'b'],
+      activeWatch,
+      host,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      host.firstChild,
+    );
+    expect(activeWatch).toHaveBeenCalledTimes(1);
+    expect(host.querySelectorAll('td')[1]!.textContent).toBe('b');
   });
 });

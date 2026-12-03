@@ -2,6 +2,21 @@
 
 ## Unreleased
 
+### Changed
+
+- Reduced `each()` per-row memory and reconcile allocation overhead (`CQ-05`
+  slice 2) and eliminated dead compiler watchers without raising any bundle
+  budget: static single-`Element` `each()` rows skip `nodeOwners` `WeakMap`
+  registration while dynamic roots keep full `replaceOwnedNodes` tracking;
+  `reconcileKeys()` adds an empty-list fast path, reuses a parallel entries
+  array to skip duplicate map lookups, iterates `keyToEntry.values()` in
+  `bulkClear()`, and skips `lis()` on pure deletions/unmoved insertions; and
+  `@purityjs/compiler` (`genSimpleTemplate`, `genPositionalBindings`,
+  `generateHydrateLinked`) guards `_w(...)` behind `if (_f0 || ...)` so
+  static-expression templates create zero watchers (`each-heap.ts` median
+  1,893 → 1,866 B/row; `core-virtual` 4,543 / 4,608 B Brotli; all 30 entries and
+  17 fixtures pass unchanged budgets).
+
 ### Added
 
 - `errorBoundary(view, fallback)` SSR boundary markers (`<!--eb:v-->` /

@@ -331,6 +331,7 @@ function genTemplateCommentToTextConversion(slots: Slot[], singleRoot = false): 
 interface HydrateCtx {
   setup: string[];
   reactive: string[];
+  flags: string[];
   groups: Array<{ position: number; code: string }>;
   id: number;
   sharedSlots: boolean;
@@ -351,6 +352,7 @@ export function generateHydrateLinked(
   const ctx: HydrateCtx = {
     setup: [],
     reactive: [],
+    flags: [],
     groups: [],
     id: 0,
     sharedSlots: options?.sharedSlots === true,
@@ -364,7 +366,8 @@ export function generateHydrateLinked(
   }
   let body = ctx.setup.join('');
   if (ctx.reactive.length > 0) {
-    body += `_w(function(){${ctx.reactive.join('')}});`;
+    const guard = ctx.flags.length > 0 ? `if(${ctx.flags.join('||')})` : '';
+    body += `${guard}_w(function(){${ctx.reactive.join('')}});`;
   }
   body += 'return _r;';
 
@@ -544,6 +547,7 @@ function emitHydrate(node: ASTNode, ctx: HydrateCtx, cursor: string): void {
           `${cursor}=${close}.nextSibling;`,
         );
         ctx.reactive.push(`if(${fl}){`, slotUpdate(xv, tn, true), `}`);
+        ctx.flags.push(fl);
         return;
       }
 
@@ -594,6 +598,7 @@ function emitHydrate(node: ASTNode, ctx: HydrateCtx, cursor: string): void {
       );
 
       ctx.reactive.push(`if(${fl}){`, slotUpdate(xv, tn, true), `}`);
+      ctx.flags.push(fl);
 
       // Advance cursor past the close marker.
       ctx.setup.push(`${cursor}=${close}.nextSibling;`);
@@ -613,7 +618,7 @@ function emitHydrate(node: ASTNode, ctx: HydrateCtx, cursor: string): void {
       // attribute is a no-op; props weren't set by SSR and need to be).
       for (const attr of node.attributes) {
         if (attr.kind !== 'static') {
-          const { setup, reactive } = genAttrBinding(el, attr, node.tag);
+          const { setup, reactive, flag } = genAttrBinding(el, attr, node.tag);
           if (attr.kind === 'bind' && attr.name === 'group') {
             ctx.groups.push({
               position: ctx.setup.length,
@@ -621,7 +626,10 @@ function emitHydrate(node: ASTNode, ctx: HydrateCtx, cursor: string): void {
             });
           }
           if (setup) ctx.setup.push(setup);
-          if (reactive) ctx.reactive.push(reactive);
+          if (reactive) {
+            ctx.reactive.push(reactive);
+            if (flag) ctx.flags.push(flag);
+          }
         }
       }
 
@@ -691,6 +699,7 @@ function genSimpleTemplate(tpl: SimpleTemplate): string {
   assertSafeName(tpl.tag, 'tag');
   const setupParts: string[] = [];
   const reactiveParts: string[] = [];
+  const reactiveFlags: string[] = [];
 
   setupParts.push(`var _e=document.createElement(${jsString(tpl.tag)});`);
 
@@ -706,9 +715,12 @@ function genSimpleTemplate(tpl: SimpleTemplate): string {
 
   // Dynamic attributes — folded into the shared watch where possible
   for (const a of tpl.dynamicAttrs) {
-    const { setup, reactive } = genAttrBinding('_e', a, tpl.tag);
+    const { setup, reactive, flag } = genAttrBinding('_e', a, tpl.tag);
     if (setup) setupParts.push(setup);
-    if (reactive) reactiveParts.push(reactive);
+    if (reactive) {
+      reactiveParts.push(reactive);
+      if (flag) reactiveFlags.push(flag);
+    }
   }
 
   for (const ch of tpl.children) {
@@ -717,18 +729,22 @@ function genSimpleTemplate(tpl: SimpleTemplate): string {
         setupParts.push(`_e.appendChild(document.createTextNode(${jsString(ch.value)}));`);
       }
     } else if (ch.type === 'expression') {
-      const { setup, reactive } = genExprBinding(
+      const { setup, reactive, flag } = genExprBinding(
         "_e.appendChild(document.createTextNode(''))",
         ch.index,
       );
       setupParts.push(setup);
-      if (reactive) reactiveParts.push(reactive);
+      if (reactive) {
+        reactiveParts.push(reactive);
+        if (flag) reactiveFlags.push(flag);
+      }
     }
   }
 
   let body = setupParts.join('');
   if (reactiveParts.length > 0) {
-    body += `_w(function(){${reactiveParts.join('')}});`;
+    const guard = reactiveFlags.length > 0 ? `if(${reactiveFlags.join('||')})` : '';
+    body += `${guard}_w(function(){${reactiveParts.join('')}});`;
   }
   body += 'return _e;';
   // codeql[js/code-injection] — see "Codegen safety contract" comment near
@@ -992,6 +1008,7 @@ let bindVarCounter = 0;
 interface BindingParts {
   setup: string; // synchronous code: typeof checks, text-node creation, static assignments
   reactive: string; // body for the shared watch — guarded by per-binding _f* flags
+  flag?: string; // boolean runtime flag variable name gating whether reactive runs
 }
 
 function groupBinding(el: string, value: string, watch: string): string {
@@ -1020,6 +1037,7 @@ function genPositionalBindings(slots: Slot[], sharedGroup = false): string {
   const sharedPaths = new Map<string, string>();
   const setupParts: string[] = [];
   const reactiveParts: string[] = [];
+  const reactiveFlags: string[] = [];
 
   for (const slot of slots) {
     let prefix = '';
@@ -1046,9 +1064,12 @@ function genPositionalBindings(slots: Slot[], sharedGroup = false): string {
     }
 
     if (slot.type === 'expr') {
-      const { setup, reactive } = genExprBinding(nodeVar, slot.index);
+      const { setup, reactive, flag } = genExprBinding(nodeVar, slot.index);
       setupParts.push(setup);
-      if (reactive) reactiveParts.push(reactive);
+      if (reactive) {
+        reactiveParts.push(reactive);
+        if (flag) reactiveFlags.push(flag);
+      }
     } else if (slot.type === 'raw') {
       setupParts.push(
         rawContentBinding(nodeVar, slot.children, (i) => `_d?_d(_v[${i}]):_v[${i}]`, false),
@@ -1056,9 +1077,12 @@ function genPositionalBindings(slots: Slot[], sharedGroup = false): string {
     } else {
       for (const attr of slot.attrs) {
         if (attr.kind !== 'static') {
-          const { setup, reactive } = genAttrBinding(nodeVar, attr, slot.tag, sharedGroup);
+          const { setup, reactive, flag } = genAttrBinding(nodeVar, attr, slot.tag, sharedGroup);
           setupParts.push(setup);
-          if (reactive) reactiveParts.push(reactive);
+          if (reactive) {
+            reactiveParts.push(reactive);
+            if (flag) reactiveFlags.push(flag);
+          }
         }
       }
     }
@@ -1066,7 +1090,8 @@ function genPositionalBindings(slots: Slot[], sharedGroup = false): string {
 
   let result = navigationParts.join('') + setupParts.join('');
   if (reactiveParts.length > 0) {
-    result += `_w(function(){${reactiveParts.join('')}});`;
+    const guard = reactiveFlags.length > 0 ? `if(${reactiveFlags.join('||')})` : '';
+    result += `${guard}_w(function(){${reactiveParts.join('')}});`;
   }
   return result;
 }
@@ -1104,7 +1129,7 @@ function genExprBinding(slotVar: string, index: number): BindingParts {
 
   const reactive = `if(${fl}){${slotUpdate(xv, tn)}}`;
 
-  return { setup, reactive };
+  return { setup, reactive, flag: fl };
 }
 
 // ---------------------------------------------------------------------------
@@ -1156,6 +1181,7 @@ function genAttrBinding(
       return {
         setup: `${head}0/0;if(!${fl}&&${av}!=null&&${av}!==false)${set(av)}`,
         reactive: `if(${fl}){${memo(`v${id}`, `if(v${id}==null||v${id}===false)${el}.removeAttribute(${qname});else ${set(`v${id}`)}${last}=v${id};`)}}`,
+        flag: fl,
       };
     }
 
@@ -1163,6 +1189,7 @@ function genAttrBinding(
       return {
         setup: `${head}_v;if(!${fl}&&${av})${el}.setAttribute(${qname},'');`,
         reactive: `if(${fl}){var v${id}=!!${av}();if(v${id}!==${last}){if(v${id})${el}.setAttribute(${qname},'');else ${el}.removeAttribute(${qname});${last}=v${id};}}`,
+        flag: fl,
       };
 
     case 'prop':
@@ -1170,6 +1197,7 @@ function genAttrBinding(
       return {
         setup: `${head}0/0;if(!${fl})${el}[${qname}]=${propertyValue(av)};`,
         reactive: `if(${fl}){${memo(`v${id}`, `${el}[${qname}]=${propertyValue(`v${id}`)};${last}=v${id};`)}}`,
+        flag: fl,
       };
 
     case 'bind': {

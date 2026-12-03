@@ -360,6 +360,8 @@ export interface EachEntry<T = unknown> extends Scope {
   /** Current position (SV2-008); `p` is its signal, created on first read. */
   i?: number;
   p?: ItemSignal<number>;
+  /** Non-zero when nodes are registered in `nodeOwners` (CQ-05 slice 2). */
+  t?: 1;
 }
 
 /** Each row renderer: `item` is reactive, `index` is the creation index, `position` the current one. */
@@ -371,13 +373,14 @@ export type EachMapFn<T, R = Node | DocumentFragment | string> = (
 
 /** @internal */
 export function trackEntry<T>(entry: EachEntry<T>): void {
+  entry.t = 1;
   trackOwnedNodes(entry, entry.nodes);
   setSlotNodesReplaced(replaceOwnedNodes);
 }
 
 /** @internal */
 export function disposeEntry<T>(entry: EachEntry<T>): void {
-  untrackOwnedNodes(entry, entry.nodes);
+  if (entry.t) untrackOwnedNodes(entry, entry.nodes);
   disposeScope(entry);
 }
 
@@ -412,8 +415,12 @@ export function eachRowOps<T>(mapFn: EachMapFn<T>): RowOps<T, EachEntry<T>> {
         disposeScope(entry);
         throw error;
       }
-      entry.nodes = extractNodes(content);
-      trackEntry(entry);
+      if (content instanceof Element) {
+        entry.nodes = [content];
+      } else {
+        entry.nodes = extractNodes(content);
+        trackEntry(entry);
+      }
       return entry;
     },
     update(entry, item, index) {
@@ -450,17 +457,14 @@ function bulkClear<E extends KeyedEntry>(
   endMarker: Node,
   release: (entry: E) => void,
 ): void {
-  const prevLen = prevKeys.length;
-  if (prevLen === 0) return;
+  if (prevKeys.length === 0) return;
 
   const canReplaceChildren = canReplaceOwnedRange(parent, prevKeys, keyToEntry, endMarker);
   if (canReplaceChildren) {
     (parent as ParentNode).replaceChildren(endMarker);
   }
 
-  for (let i = 0; i < prevLen; i++) {
-    const entry = keyToEntry.get(prevKeys[i]);
-    if (!entry) continue;
+  for (const entry of keyToEntry.values()) {
     if (!canReplaceChildren) detachNodes(entry.nodes);
     release(entry);
   }
@@ -560,7 +564,15 @@ function reconcileKeys<T, E extends KeyedEntry>(
   const prevKeys = eachState.keys;
   const prevLen = prevKeys.length;
 
+  if (len === 0) {
+    bulkClear(parent, prevKeys, keyToEntry, endMarker, ops.release);
+    keyToEntry.clear();
+    eachState.keys = [];
+    return;
+  }
+
   const newKeys: unknown[] = [];
+  const entries: E[] = [];
   const newEntries = new Map<unknown, E>();
   const initialFragment = prevLen === 0 ? document.createDocumentFragment() : null;
   const sourceIndices: number[] = [];
@@ -573,28 +585,28 @@ function reconcileKeys<T, E extends KeyedEntry>(
         warnDuplicateKey(key, i, ops.api);
         continue;
       }
-      sourceIndices.push(i);
-      newKeys.push(key);
-
-      const existing = keyToEntry.get(key);
+      const existing = prevLen > 0 ? keyToEntry.get(key) : undefined;
+      let entry: E;
       if (existing) {
-        newEntries.set(key, existing);
+        entry = existing;
         reuseCount++;
+        sourceIndices.push(i);
       } else {
-        const entry = ops.create(items[i], i);
+        entry = ops.create(items[i], i);
         if (initialFragment) {
-          for (let j = 0; j < entry.nodes.length; j++) initialFragment.appendChild(entry.nodes[j]);
+          const rn = entry.nodes;
+          for (let j = 0; j < rn.length; j++) initialFragment.appendChild(rn[j]);
         }
-        newEntries.set(key, entry);
+        sourceIndices.push(-1);
       }
+      newKeys.push(key);
+      entries.push(entry);
+      newEntries.set(key, entry);
     }
     if (reuseCount > 0) {
-      for (let i = 0; i < newKeys.length; i++) {
-        const existing = keyToEntry.get(newKeys[i]);
-        if (existing) {
-          const index = sourceIndices[i];
-          ops.update(existing, items[index], index);
-        }
+      for (let i = 0; i < sourceIndices.length; i++) {
+        const index = sourceIndices[i];
+        if (index >= 0) ops.update(entries[i], items[index], index);
       }
     }
   } catch (error) {
@@ -613,8 +625,8 @@ function reconcileKeys<T, E extends KeyedEntry>(
     const frag = initialFragment ?? document.createDocumentFragment();
     if (!initialFragment) {
       for (let i = 0; i < newLen; i++) {
-        const entry = newEntries.get(newKeys[i])!;
-        for (let j = 0; j < entry.nodes.length; j++) frag.appendChild(entry.nodes[j]);
+        const rn = entries[i].nodes;
+        for (let j = 0; j < rn.length; j++) frag.appendChild(rn[j]);
       }
     }
     parent.insertBefore(frag, endMarker);
@@ -643,25 +655,40 @@ function reconcileKeys<T, E extends KeyedEntry>(
     }
   }
 
-  const sources = newKeys.slice(start, newEnd).map((key) => oldKeyIndex.get(key) ?? -1);
-  const stay = lis(sources);
-  let s = stay.length - 1;
+  const winLen = newEnd - start;
+  const sources = new Array<number>(winLen);
+  let maxOld = -1;
+  let moved = false;
+  let hasNew = false;
+  for (let j = 0; j < winLen; j++) {
+    const oldIdx = oldKeyIndex.get(newKeys[start + j]);
+    if (oldIdx === undefined) {
+      sources[j] = -1;
+      hasNew = true;
+    } else {
+      sources[j] = oldIdx;
+      if (oldIdx < maxOld) moved = true;
+      else maxOld = oldIdx;
+    }
+  }
+  if (!moved && !hasNew) return;
+
+  const stay = moved ? lis(sources) : null;
+  let s = stay ? stay.length - 1 : -1;
 
   // The anchor is the first node of the retained tail. Rows may render no
   // nodes (an empty fragment), so walk the tail back to its first real node.
   let nextSibling: Node = endMarker;
-  for (let i = newLen; i-- > newEnd;)
-    nextSibling = newEntries.get(newKeys[i])!.nodes[0] || nextSibling;
+  for (let i = newLen; i-- > newEnd;) nextSibling = entries[i].nodes[0] || nextSibling;
   let batch: DocumentFragment | null = null;
   let batchTarget = nextSibling;
 
   // Walk the window backwards. LIS rows stay; existing rows move with
   // moveBefore where available; new rows and the fallback batch into one
   // fragment per run.
-  for (let j = newEnd - start - 1; j >= 0; j--) {
-    const nodes = newEntries.get(newKeys[start + j])!.nodes;
-    const stays = s >= 0 && stay[s] === j;
-    if (stays) s--;
+  for (let j = winLen - 1; j >= 0; j--) {
+    const nodes = entries[start + j].nodes;
+    const stays = stay ? s >= 0 && stay[s] === j && (s--, true) : sources[j] >= 0;
     if (!stays && (!hasMoveBefore || sources[j] < 0)) {
       if (!batch) {
         batch = document.createDocumentFragment();

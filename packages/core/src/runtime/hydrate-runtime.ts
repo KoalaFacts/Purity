@@ -225,6 +225,22 @@ function materializeDeferredValue(value: unknown, seen: WeakSet<object> | null =
 
 type InflateDeferredFn = (deferred: unknown, contNodes: Node[], closeMarker: Node) => void;
 
+export type CustomHydrator = (
+  contNodes: Node[],
+  closeMarker: Node,
+  inflate: typeof inflateDeferred,
+  checkDeferred: typeof isDeferred,
+  enter: typeof enterHydration,
+  exit: typeof exitHydration,
+  inflateMatch: InflateDeferredFn,
+  inflateEach: InflateDeferredFn,
+) => void;
+
+export interface CustomDeferredHydration {
+  __purity_deferred_match__: true;
+  _h: CustomHydrator;
+}
+
 let _inflateDeferredEach: InflateDeferredFn | null = null;
 let _inflateDeferredMatch: InflateDeferredFn | null = null;
 
@@ -247,7 +263,26 @@ function inflateDeferredEachThunk(deferred: unknown, contNodes: Node[], closeMar
   _inflateDeferredEach(deferred, contNodes, closeMarker);
 }
 
-function inflateDeferredMatchThunk(deferred: unknown, contNodes: Node[], closeMarker: Node): void {
+/** @internal */
+export function inflateDeferredMatchThunk(
+  deferred: unknown,
+  contNodes: Node[],
+  closeMarker: Node,
+): void {
+  const h = (deferred as { _h?: CustomHydrator })._h;
+  if (h) {
+    h(
+      contNodes,
+      closeMarker,
+      inflateDeferred,
+      isDeferred,
+      enterHydration,
+      exitHydration,
+      inflateDeferredMatchThunk,
+      inflateDeferredEachThunk,
+    );
+    return;
+  }
   /* v8 ignore start */
   if (!_inflateDeferredMatch) {
     throw new Error('[Purity] inflateDeferredMatch not registered');

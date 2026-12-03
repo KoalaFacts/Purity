@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Added
+
+- `errorBoundary(view, fallback)` SSR boundary markers (`<!--eb:v-->` /
+  `<!--eb:f-->`) and client `hydrate()` adoption
+  ([ADR 0056](./docs/decisions/0056-error-boundary.md) slice 2): adopts
+  whichever branch rendered on the server (view or fallback, including
+  `@click=${reset}` handlers), cleanly reconciles server/client drift,
+  supports root `hydrate()` and streaming `suspense()` chunks, and guards
+  hydrated subtrees against later reactive throws. Updated `core-boundary`
+  budget to 2,048 / 1,856 B gzip / Brotli (measured 2,038 / 1,844);
+  `core-runtime` stays within its unchanged `2,048 / 1,792` budget (`2,029 /
+  1,786`).
+
 ## 0.6.0
 
 ### Added

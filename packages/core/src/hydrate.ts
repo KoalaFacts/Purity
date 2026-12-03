@@ -4,6 +4,7 @@ import {
   enterHydration,
   exitHydration,
   inflateDeferred,
+  inflateDeferredMatchThunk,
   isDeferred,
 } from './runtime/hydrate-runtime.ts';
 import { hydratePendingCustomElements } from './runtime/hydrate-elements.ts';
@@ -105,6 +106,27 @@ export function hydrate(container: Element, component: ComponentFn): MountResult
       while (container.firstChild) container.removeChild(container.firstChild);
       return mountHydrated(component, container);
     }
+  }
+
+  const customDeferred =
+    !deferred && view != null && typeof view === 'object' && !!(view as { _h?: unknown })._h;
+  if (customDeferred) {
+    const closeMarker = document.createComment('');
+    const contNodes = Array.from(container.childNodes);
+    container.appendChild(closeMarker);
+    try {
+      inflateDeferredMatchThunk(view, contNodes, closeMarker);
+    } catch (err) {
+      closeMarker.remove();
+      ctx.destroyed = null;
+      try {
+        rollbackCache();
+      } finally {
+        unmountContext(ctx);
+      }
+      throw err;
+    }
+    closeMarker.remove();
   }
 
   // Existing direct children (including hydrated Custom Elements) and deferred

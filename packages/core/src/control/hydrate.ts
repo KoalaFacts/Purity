@@ -25,6 +25,7 @@ import {
   enterHydration,
   exitHydration,
   inflateDeferred,
+  inflateDeferredMatchThunk,
   isDeferred,
   setInflateDeferredEach,
   setInflateDeferredMatch,
@@ -302,11 +303,18 @@ export function inflateDeferredMatch<T extends string | number | boolean>(
       } finally {
         exitHydration();
       }
-      if (!isDeferred(view)) return view;
+      const isCustom = !!(view && typeof view === 'object' && (view as { _h?: unknown })._h);
+      if (!isDeferred(view) && !isCustom) return view;
       adopted = true;
       const frag = document.createDocumentFragment();
       for (let i = 0; i < boundary.inner.length; i++) frag.appendChild(boundary.inner[i]);
-      inflateDeferred(view as DeferredTemplate, frag);
+      if (isCustom) {
+        const close = frag.appendChild(document.createComment(''));
+        inflateDeferredMatchThunk(view, boundary.inner, close);
+        close.remove();
+      } else {
+        inflateDeferred(view as DeferredTemplate, frag);
+      }
       return frag;
     });
     if (!adopted) {

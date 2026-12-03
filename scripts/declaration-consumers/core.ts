@@ -1,5 +1,6 @@
 // Consumer of the built `@purityjs/core` declarations (SV2-014).
 import { asyncCompute, isPending } from '@purityjs/core/async';
+import { type ErrorFallback, errorBoundary } from '@purityjs/core/boundary';
 import { from } from '@purityjs/core/from';
 import { type StoreView, store } from '@purityjs/core/store';
 import { pendingTransactions, transaction } from '@purityjs/core/transaction';
@@ -141,4 +142,15 @@ from<number>((set) => set('one'));
 // @ts-expect-error the unsubscribe result must be a function
 from<number>(() => 1);
 
-void [current, loading, eager, asString, done, typedView];
+// Error boundaries (ADR 0056).
+const fb: ErrorFallback = (_err, reset) => {
+  reset();
+  return null;
+};
+const eb: DocumentFragment = errorBoundary(() => 'ok', fb);
+// @ts-expect-error reset takes no arguments
+const badFb: ErrorFallback = (_e, reset) => reset(1);
+// @ts-expect-error fallback argument is required
+errorBoundary(() => 'ok');
+
+void [current, loading, eager, asString, done, typedView, eb, badFb];

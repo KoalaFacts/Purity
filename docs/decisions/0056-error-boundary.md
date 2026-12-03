@@ -127,3 +127,59 @@ template example; SSR view and fallback output.
   every app using `when()`/`match()` and mix two responsibilities.
 - **Catching in `component()` only.** Components already have `onError`; the
   gap is replacing a part of a component's DOM without a new custom element.
+
+## Slice 2 — SSR markers and hydration adoption
+
+Added SSR boundary markers (`<!--eb:v-->...<!--/eb-->` and
+`<!--eb:f-->...<!--/eb-->`) and client `hydrate()` adoption to
+`errorBoundary()` in `@purityjs/core/boundary`, with custom-boundary dispatch in
+`hydrate-runtime.ts`, `control/hydrate.ts`, and `hydrate.ts`.
+
+### Server marker contract
+
+- During SSR (`renderToString` / `renderToStream`), `errorBoundary(view, fallback)`
+  renders `view()` inside `try`/`catch` and emits `<!--eb:v-->...<!--/eb-->`
+  with its `RawTextSpan`s when `view()` succeeds, or renders
+  `fallback(error, noop)` inside `<!--eb:f-->...<!--/eb-->` when `view()`
+  throws synchronously.
+- A throwing `fallback()` on the server propagates normally to any enclosing
+  `errorBoundary()` or SSR error handler.
+- In browser builds (`__SSR__ = false`), `ENABLE_SSR` folds to `false` so the
+  SSR branch is dead-code-eliminated from `dist/browser/boundary/index.js`.
+
+### Hydration adoption contract
+
+1. **`<!--eb:v-->`, client view succeeds:** runs `view()` in hydration mode,
+   adopts the surviving SSR nodes in place between live `<!--eb-->` and
+   `<!--/eb-->` markers, and leaves a live `errorBoundary` owner guarding future
+   reactive/watch throws and `reset()`.
+2. **`<!--eb:v-->`, client view or adoption throws:** drops the stale SSR view
+   nodes and renders a fresh non-hydrating `fallback(error, reset)` inside the
+   boundary.
+3. **`<!--eb:f-->`, client view also throws:** runs `view()` non-hydrating; when
+   it throws, runs `fallback(error, reset)` in hydration mode and adopts the
+   SSR fallback DOM (including `@click=${reset}` handlers) in place.
+4. **`<!--eb:f-->`, client view succeeds:** drops the stale SSR fallback DOM
+   cleanly (zero hydration mismatch warnings) and mounts the fresh guarded view.
+5. **Unmarked SSR DOM (`side === null`):** drops unmarked nodes cleanly and
+   mounts a fresh guarded boundary. Root-level `hydrate(container, () =>
+   errorBoundary(...))`, direct `when(..., () => errorBoundary(...))`, nested
+   boundaries, `renderToStream()` + `suspense()` chunks, and `unmount()` marker
+   cleanup are supported.
+
+### Acceptance tests and budget impact
+
+- `packages/ssr/tests/control-flow.test.ts` (3 SSR cases): `<!--eb:v-->`,
+  `<!--eb:f-->`, and throwing fallback escalation to an outer boundary.
+- `packages/ssr/tests/error-boundary-ssr.test.ts` (9 jsdom integration cases):
+  SSR view adoption + reactive throw/reset, SSR view -> client sync throw, SSR
+  fallback adoption + button reset, SSR fallback -> client recovery with zero
+  mismatch warnings, throwing fallback escalation to outer `errorBoundary()` and
+  `onError`, nested `when()`/`each()`/`errorBoundary()`, root-level `hydrate()`,
+  `renderToStream()` + `suspense()` swap + hydrate, and unmarked fallback.
+- `scripts/declaration-consumers/core.ts`: type + negative contract for
+  `errorBoundary` and `ErrorFallback`.
+- Bundle size: `core-boundary` measured `4,891` raw / `2,038` gzip / `1,844`
+  Brotli bytes (updated budget `2,048` gzip / `1,856` Brotli); `core-runtime`
+  stays within its unchanged budget (`2,029 / 2,048` gzip, `1,786 / 1,792`
+  Brotli); all other package entries remain within their existing budgets.

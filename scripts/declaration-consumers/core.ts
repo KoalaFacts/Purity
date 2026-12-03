@@ -1,5 +1,5 @@
 // Consumer of the built `@purityjs/core` declarations (SV2-014).
-import { asyncCompute, isPending } from '@purityjs/core/async';
+import { type AsyncComputeOptions, asyncCompute, isPending } from '@purityjs/core/async';
 import { type ErrorFallback, errorBoundary } from '@purityjs/core/boundary';
 import { from } from '@purityjs/core/from';
 import {
@@ -118,6 +118,13 @@ const ticks = asyncCompute(async function* () {
 expectType<Equal<ReturnType<typeof ticks>, number>>();
 const syncValue = asyncCompute(() => 'x');
 expectType<Equal<ReturnType<typeof syncValue>, string>>();
+const asyncOpts: AsyncComputeOptions = { key: 'k' };
+const keyedAsync = asyncCompute(async () => 7, asyncOpts);
+const reactiveKeyAsync = asyncCompute(async () => true, { key: () => 'flag' });
+expectType<Equal<ReturnType<typeof keyedAsync>, number>>();
+expectType<Equal<ReturnType<typeof reactiveKeyAsync>, boolean>>();
+// @ts-expect-error key option must be a string or getter returning string
+asyncCompute(async () => 1, { key: 123 });
 
 const storeOpts: StoreOptions = { key: undefined };
 const [withStrKey] = store({ a: 1 }, { key: 'k' });

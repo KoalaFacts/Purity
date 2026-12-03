@@ -202,24 +202,41 @@ function draft(target: object): object {
 }
 
 const clonePlain = (value: unknown, seen = new WeakMap<object, object>()): unknown => {
-  if (!isWrappable(value)) return value;
-  const cached = seen.get(value);
+  const raw = unwrap(value);
+  if (!isWrappable(raw)) return raw;
+  const cached = seen.get(raw);
   if (cached) return cached;
-  if (Array.isArray(value)) {
-    const out = new Array(value.length);
-    seen.set(value, out);
-    for (let i = 0; i < value.length; i++) out[i] = clonePlain(value[i], seen);
+  if (Array.isArray(raw)) {
+    const out = new Array(raw.length);
+    seen.set(raw, out);
+    for (let i = 0; i < raw.length; i++) out[i] = clonePlain(raw[i], seen);
     return out;
   }
-  const out: Record<string, unknown> = {};
-  seen.set(value, out);
-  const keys = Object.keys(value);
+  const out: Record<PropertyKey, unknown> = {};
+  seen.set(raw, out);
+  const keys = Reflect.ownKeys(raw);
   for (let i = 0; i < keys.length; i++) {
     const k = keys[i]!;
     if (k === '__proto__') continue;
-    out[k] = clonePlain((value as Record<string, unknown>)[k], seen);
+    out[k] = clonePlain((raw as Record<PropertyKey, unknown>)[k], seen);
   }
   return out;
+};
+
+const walkRaw = (value: unknown, seen: Set<object>, hit?: Set<object>): boolean => {
+  const raw = unwrap(value);
+  if (!isWrappable(raw)) return false;
+  if (hit?.has(raw)) return true;
+  if (seen.has(raw)) return false;
+  seen.add(raw);
+  if (Array.isArray(raw)) {
+    for (let i = 0; i < raw.length; i++) if (walkRaw(raw[i], seen, hit)) return true;
+  } else {
+    for (const k of Reflect.ownKeys(raw)) {
+      if (walkRaw((raw as Record<PropertyKey, unknown>)[k], seen, hit)) return true;
+    }
+  }
+  return false;
 };
 
 type ReconcileKey = PropertyKey | ((item: unknown) => unknown) | null;
@@ -280,16 +297,19 @@ function reconcileArray(
     const nk = extractKey(nextItem, key);
     if (nk !== undefined) {
       const bucket = byKey!.get(nk);
-      if (bucket && bucket.length > 0) {
-        const matched = bucket.shift()!;
-        claimed.add(matched);
-        if (!Object.isFrozen(matched)) {
-          reconcileNode(draft(matched), nextItem as object, key, merge, active);
-          targetDraft[i] = matched;
-        } else {
-          targetDraft[i] = nextItem;
+      if (bucket) {
+        while (bucket.length > 0 && claimed.has(bucket[0]!)) bucket.shift();
+        if (bucket.length > 0) {
+          const matched = bucket.shift()!;
+          claimed.add(matched);
+          if (!Object.isFrozen(matched)) {
+            reconcileNode(draft(matched), nextItem as object, key, merge, active);
+            targetDraft[i] = matched;
+          } else {
+            targetDraft[i] = nextItem;
+          }
+          continue;
         }
-        continue;
       }
       targetDraft[i] = nextItem;
       continue;
@@ -339,18 +359,16 @@ function reconcileNode(
       }
     }
     for (const k of Reflect.ownKeys(nextRaw)) {
+      const had = Object.prototype.hasOwnProperty.call(targetRaw, k);
+      const desc = had ? Object.getOwnPropertyDescriptor(targetRaw, k) : undefined;
+      if (desc && desc.writable === false && !desc.configurable && !desc.set) continue;
       const nextVal = unwrap(nRec[k]);
       if (isWrappable(nextVal) && active.has(nextVal)) {
         tRec[k] = active.get(nextVal);
         continue;
       }
-      const had = Object.prototype.hasOwnProperty.call(targetRaw, k);
       const prevVal = had ? unwrap((targetRaw as Record<PropertyKey, unknown>)[k]) : undefined;
       if (had && Object.is(prevVal, nextVal)) continue;
-      if (had) {
-        const desc = Object.getOwnPropertyDescriptor(targetRaw, k);
-        if (desc && desc.writable === false && !desc.configurable && !desc.set) continue;
-      }
       if (had && canReconcileInPlace(prevVal, nextVal, key)) {
         reconcileNode(draft(prevVal as object), nextVal as object, key, merge, active);
       } else {
@@ -384,7 +402,17 @@ export function reconcile<T extends object>(
   }
   const key = options?.key === undefined ? 'id' : options.key;
   const merge = options?.merge === true;
-  batch(() => untracked(() => reconcileNode(draft(targetRaw), nextRaw, key, merge, new Map())));
+  batch(() =>
+    untracked(() => {
+      if (Object.is(targetRaw, nextRaw)) return;
+      const targets = new Set<object>();
+      walkRaw(targetRaw, targets);
+      const nextSource = walkRaw(nextRaw, new Set(), targets)
+        ? (clonePlain(nextRaw) as object)
+        : nextRaw;
+      reconcileNode(draft(targetRaw), nextSource, key, merge, new Map());
+    }),
+  );
   return target;
 }
 

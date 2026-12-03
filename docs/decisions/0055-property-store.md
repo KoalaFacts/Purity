@@ -141,7 +141,7 @@ type-only widening of `eachSSR()`'s `listAccessor` parameter to accept
 
 ### Acceptance tests and budget impact
 
-- `packages/core/tests/store-reconcile.test.ts` (8 tests): keyed entity adoption
+- `packages/core/tests/store-reconcile.test.ts` (9 tests): keyed entity adoption
   by `'id'` across reorders/removals/partial updates, `each()` DOM row & edited
   `<input>` preservation, custom string/symbol/function/`0`/`''`/`null` keys,
   nested entity ID replacement vs in-place update, `merge` modes, untracked
@@ -153,6 +153,6 @@ type-only widening of `eachSSR()`'s `listAccessor` parameter to accept
   `hydrate()` in-place DOM adoption + `reconcile()` + detached clone rollback,
   `renderToStream` shell + streaming `suspense()` swap + hydration, and shape
   mismatch fallback.
-- Bundle size: `core-store` measured `4,733` raw / `1,826` gzip / `1,686` Brotli
+- Bundle size: `core-store` measured `5,102` raw / `1,920` gzip / `1,768` Brotli
   bytes (updated budget `1,920` gzip / `1,792` Brotli; all 29 other package
   entries and all 17 app profiles unchanged).

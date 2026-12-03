@@ -11,7 +11,7 @@
   positional mode, plus `merge`) without breaking view proxy identity or
   unrelated property subscriptions, and serializes/adopts `{ key }` stores across
   `renderToString`, `renderToStream`, and `hydrate()`. Updated `core-store`
-  budget to 1,920 / 1,792 B gzip / Brotli (measured 1,826 / 1,686).
+  budget to 1,920 / 1,792 B gzip / Brotli (measured 1,920 / 1,768).
 
 ## 0.6.0
 

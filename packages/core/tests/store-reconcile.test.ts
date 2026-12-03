@@ -379,4 +379,40 @@ describe('reconcile()', () => {
     expect(removedScore()).toBe(2);
     expect(removedRuns).toHaveBeenCalledTimes(1);
   });
+
+  it('handles aliased existing rows, overlapping view swaps, and cyclic locked properties (PR #447 review)', () => {
+    // 1. Existing array with the same object reference twice does not alias across duplicate incoming keys.
+    const shared = { id: 1, v: 0 };
+    const [aliased, updateAliased] = store({ rows: [shared, shared] });
+    updateAliased((d) =>
+      reconcile(d.rows, [
+        { id: 1, v: 1 },
+        { id: 1, v: 2 },
+      ]),
+    );
+    expect(aliased.rows.map((r) => r.v)).toEqual([1, 2]);
+    expect(aliased.rows[0]).not.toBe(aliased.rows[1]);
+
+    // 2. Overlapping views in `next` swap cleanly without clobbering source objects mid-reconcile.
+    const [pair, updatePair] = store({ a: { v: 1 }, b: { v: 2 } });
+    const aProxy = pair.a;
+    const bProxy = pair.b;
+    updatePair((d) => reconcile(d, { a: pair.b, b: pair.a }));
+    expect([pair.a.v, pair.b.v]).toEqual([2, 1]);
+    expect(pair.a).toBe(aProxy);
+    expect(pair.b).toBe(bProxy);
+
+    // 3. Cyclic snapshot referencing a non-writable, non-configurable target property skips it without throwing.
+    const lockedTarget: { a: number; fixed?: { v: number } } = { a: 1 };
+    Object.defineProperty(lockedTarget, 'fixed', {
+      value: { v: 1 },
+      writable: false,
+      configurable: false,
+    });
+    const cyclicSnap: { a: number; fixed?: unknown } = { a: 2 };
+    cyclicSnap.fixed = cyclicSnap;
+    reconcile(lockedTarget as Record<string, unknown>, cyclicSnap);
+    expect(lockedTarget.a).toBe(2);
+    expect(lockedTarget.fixed!.v).toBe(1);
+  });
 });

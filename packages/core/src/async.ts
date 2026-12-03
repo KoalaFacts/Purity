@@ -46,7 +46,14 @@ export interface AsyncComputeOptions {
   /**
    * Stable hydration key (static string or reactive getter). When provided,
    * SSR awaits the value across render passes, serializes it under
-   * `__purity_async__:<key>`, and `hydrate()` adopts it synchronously.
+   * `__purity_async__:<key>`, and `hydrate()` adopts it synchronously with
+   * zero client refetches.
+   *
+   * Static string keys are for computations without reactive dependencies:
+   * during hydration, adopting the primed value skips the initial `fn` run
+   * so no client fetch fires. Computations that read reactive signals must
+   * pass a reactive key getter (`() => ...`) covering those dependencies so
+   * SSR keys stay unique per input and key changes trigger client refetches.
    */
   key?: string | (() => string);
 }

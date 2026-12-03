@@ -15,7 +15,13 @@
 
 import { popSSRRenderContext, pushSSRRenderContext } from '@purityjs/core/ssr-bridge';
 import { valueToHtml } from './runtime.ts';
-import { createRenderContext, createRenderSession, isSSRPending } from './render-session.ts';
+import {
+  createRenderContext,
+  createRenderSession,
+  hadSSRPendingUnwind,
+  isSSRPending,
+  MAX_PENDING_UNWINDS,
+} from './render-session.ts';
 import { boundaryDeadline } from './boundary-deadline.ts';
 import { ensureSSRComponentRendererInstalled } from './component.ts';
 import { buildResourceScript } from './resource-script.ts';
@@ -170,7 +176,9 @@ async function renderString(
   let lastHead: string[] | undefined;
 
   let html = '';
-  for (let pass = 0; pass < MAX_PASSES; pass++) {
+  let pass = 0;
+  let pendingUnwinds = 0;
+  while (pass < MAX_PASSES && pendingUnwinds < MAX_PENDING_UNWINDS) {
     signal.throwIfAborted();
     const ctx = createRenderContext(session, request, signal);
     ctx.boundaryAborts = session.boundaryAborts;
@@ -239,6 +247,7 @@ async function renderString(
     let clearDeadline: (() => void) | undefined;
     let onAbort: (() => void) | undefined;
     let raceResult: RaceResult;
+    const prevResolvedKeys = Object.keys(resolvedDataByKey).length;
     try {
       // Defensive `.catch`: resource()'s SSR branch wraps the user fetcher
       // in a Promise.resolve(...).then(ok, err) handler that *never*
@@ -306,10 +315,15 @@ async function renderString(
       );
     }
     // A boundary timer cancels its resources before the next fallback pass.
+    if (hadSSRPendingUnwind(ctx) && Object.keys(resolvedDataByKey).length > prevResolvedKeys) {
+      pendingUnwinds++;
+    } else {
+      pass++;
+    }
   }
 
   throw new Error(
-    `[Purity] renderToString did not converge within ${MAX_PASSES} passes — ` +
+    `[Purity] renderToString did not converge within ${pass >= MAX_PASSES ? MAX_PASSES : MAX_PENDING_UNWINDS} passes — ` +
       'a resource is likely creating new resources on every pass.',
   );
 }

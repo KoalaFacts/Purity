@@ -374,4 +374,58 @@ describe('asyncCompute() — SSR priming & hydration continuity (SV2-003 slice 3
     expect(clientCalls).toBe(0);
     expect(host.textContent).toBe('res-val|store-val|async-val|0||false|sync-item');
   });
+
+  it('converges across more than MAX_PASSES independent keyed asyncCompute reads in string and stream SSR', async () => {
+    const stripComments = (s: string): string => s.replace(/<!--[\s\S]*?-->/g, '');
+    const out = await renderToString(() => {
+      const items = Array.from({ length: 12 }, (_, i) =>
+        asyncCompute(async () => `v${i}`, { key: `many-${i}` }),
+      );
+      return ssrHtml`<ul>${() => items.map((item) => ssrHtml`<li>${item()}</li>`)}</ul>`;
+    });
+    const cleanOut = stripComments(out);
+    for (let i = 0; i < 12; i++) expect(cleanOut).toContain(`<li>v${i}</li>`);
+
+    const inSuspense = await renderToString(() => {
+      const items = Array.from({ length: 12 }, (_, i) =>
+        asyncCompute(async () => `s${i}`, { key: `many-susp-${i}` }),
+      );
+      return ssrHtml`<div>${suspense(
+        () => ssrHtml`<p>${() => items.map((item) => item()).join(',')}</p>`,
+        () => ssrHtml`<span>loading</span>`,
+      )}</div>`;
+    });
+    expect(stripComments(inSuspense)).toContain(
+      `<p>${Array.from({ length: 12 }, (_, i) => `s${i}`).join(',')}</p>`,
+    );
+
+    const streamShellOut = await new Response(
+      renderToStream(() => {
+        const items = Array.from({ length: 12 }, (_, i) =>
+          asyncCompute(async () => `t${i}`, { key: `many-shell-${i}` }),
+        );
+        return ssrHtml`<main>${() => items.map((item) => item()).join(',')}</main>`;
+      }),
+    ).text();
+    expect(stripComments(streamShellOut)).toContain(
+      `<main>${Array.from({ length: 12 }, (_, i) => `t${i}`).join(',')}</main>`,
+    );
+
+    const streamBoundaryOut = await new Response(
+      renderToStream(() =>
+        suspense<unknown>(
+          () => {
+            const items = Array.from({ length: 12 }, (_, i) =>
+              asyncCompute(async () => `b${i}`, { key: `many-bnd-${i}` }),
+            );
+            return ssrHtml`<p class="many">${() => items.map((item) => item()).join(',')}</p>`;
+          },
+          () => ssrHtml`<p>wait</p>`,
+        ),
+      ),
+    ).text();
+    expect(stripComments(streamBoundaryOut)).toContain(
+      `<p class="many">${Array.from({ length: 12 }, (_, i) => `b${i}`).join(',')}</p>`,
+    );
+  });
 });

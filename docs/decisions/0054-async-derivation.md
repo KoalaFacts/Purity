@@ -173,7 +173,11 @@ and `suspense()`).
   primed value (including `0`, `false`, `""`, and `null`), the initial run
   settles synchronously with `pending() === false` and zero client fetches,
   preserving live SSR DOM. Subsequent reactive key changes trigger normal
-  refetches while retaining the primed value.
+  refetches while retaining the primed value. Because skipping the initial
+  `fn` run prevents reactive tracking inside an unexecuted async computation,
+  computations with reactive inputs must pass a reactive `key: () => ...`
+  getter covering those dependencies (which also keeps SSR cache keys distinct
+  per input), while static string keys apply to dependency-free fetches.
 - **Zero browser SSR overhead:** In `"browser"` builds (`__SSR__ = false`),
   `ENABLE_SSR` dead-code-eliminates the server priming branch cleanly.
 

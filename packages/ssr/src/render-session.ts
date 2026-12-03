@@ -60,12 +60,23 @@ export function createRenderContext(
   };
 }
 
+/** Maximum retry budget for sequential PendingError discovery passes during SSR. */
+export const MAX_PENDING_UNWINDS = 256;
+
+const pendingUnwoundContexts = new WeakSet<SSRRenderContext>();
+
 /** True when `PendingError` should pause only for an SSR pass retry. */
 export function isSSRPending(err: unknown, ctx: SSRRenderContext, before = 0): boolean {
-  return (
+  const pending =
     err != null &&
     typeof err === 'object' &&
     (err as { name?: unknown }).name === 'PendingError' &&
-    ctx.pendingPromises.length > before
-  );
+    ctx.pendingPromises.length > before;
+  if (pending) pendingUnwoundContexts.add(ctx);
+  return pending;
+}
+
+/** True when the given pass context caught and ignored a `PendingError` unwind. */
+export function hadSSRPendingUnwind(ctx: SSRRenderContext): boolean {
+  return pendingUnwoundContexts.has(ctx);
 }

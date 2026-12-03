@@ -1,0 +1,2856 @@
+{
+  "schemaVersion": 1,
+  "capturedAtUTC": "2026-12-03T02:04:47.708Z",
+  "purpose": "Historical production benchmark; not a matched Solid v2 rc.18 comparison",
+  "provenance": {
+    "sourceRevision": "668e62af998b4e6c8eb420e8580be35360ffe14b",
+    "sourceDirty": false,
+    "rootLockfileSHA256": "5698cd3def9538949900f1d836574d9a705ef078790cc6df0fe56d3463492f50",
+    "targetMetadataSHA256": "c6eedc3eba172b19507926a5ff4aab6c12509af5c0204feba8e6216b8c5cb306",
+    "lockedVersions": {
+      "solid-js": "2.0.4",
+      "@solidjs/signals": "2.0.4",
+      "@solidjs/web": "2.0.4",
+      "@solidjs/vite-plugin": "3.0.1",
+      "@purityjs/core": "0.6.0",
+      "@purityjs/vite-plugin": "0.6.0",
+      "vite-plus": "1.8.0",
+      "vite": "8.3.8001"
+    }
+  },
+  "environment": {
+    "node": "v24.22.1",
+    "v8": "13.6.233.17-node.58",
+    "platform": "win32",
+    "arch": "x64",
+    "cpuModel": "AMD Ryzen AI 9 HX PRO 370 w/ Radeon 890M        ",
+    "logicalCpus": 24,
+    "totalMemoryBytes": 94108303360,
+    "chromiumVersion": "159.0.8154.6"
+  },
+  "settings": {
+    "warmup": 3,
+    "iterations": 5,
+    "memoryIterations": 3,
+    "dropOutliers": 1,
+    "port": 4173
+  },
+  "rawSettings": {
+    "PORT": "4173",
+    "WARMUP": "3",
+    "ITERATIONS": "5",
+    "MEM_ITERATIONS": "3",
+    "FRAMEWORKS": "purity,solid"
+  },
+  "frameworks": ["purity", "solid"],
+  "scenarioPages": [
+    "index",
+    "filter",
+    "sort",
+    "computed-chain",
+    "diamond",
+    "cart",
+    "conditional",
+    "lifecycle",
+    "tree",
+    "master-detail",
+    "binding",
+    "selection",
+    "ticker"
+  ],
+  "executionOrder": [
+    {
+      "phase": "timing",
+      "scenario": "index",
+      "operation": "Create 10 rows",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "index",
+      "operation": "Create 100 rows",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "index",
+      "operation": "Create 1,000 rows",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "index",
+      "operation": "Create 10,000 rows",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "index",
+      "operation": "Append 10 rows",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "index",
+      "operation": "Append 100 rows",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "index",
+      "operation": "Append 1,000 rows",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "index",
+      "operation": "Append 10,000 rows",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "index",
+      "operation": "Replace 10 rows",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "index",
+      "operation": "Replace 100 rows",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "index",
+      "operation": "Replace 1,000 rows",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "index",
+      "operation": "Replace 10,000 rows",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "index",
+      "operation": "Update every 10th (10)",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "index",
+      "operation": "Update every 10th (100)",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "index",
+      "operation": "Update every 10th (1k)",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "index",
+      "operation": "Update every 10th (10k)",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "index",
+      "operation": "Swap rows (1k)",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "index",
+      "operation": "Swap rows (10k)",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "index",
+      "operation": "Clear 10 rows",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "index",
+      "operation": "Clear 100 rows",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "index",
+      "operation": "Clear 1,000 rows",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "index",
+      "operation": "Clear 10,000 rows",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "filter",
+      "operation": "Filter 10 (type \"e\")",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "filter",
+      "operation": "Filter 100 (type \"e\")",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "filter",
+      "operation": "Filter 1k (type \"e\")",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "filter",
+      "operation": "Filter 10k (type \"e\")",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "filter",
+      "operation": "Clear filter (10)",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "filter",
+      "operation": "Clear filter (100)",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "filter",
+      "operation": "Clear filter (1k)",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "filter",
+      "operation": "Clear filter (10k)",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "sort",
+      "operation": "Sort 100 by ID ↑",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "sort",
+      "operation": "Sort 1k by ID ↑",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "sort",
+      "operation": "Sort 10k by ID ↑",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "sort",
+      "operation": "Sort 100 by ID ↓",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "sort",
+      "operation": "Sort 1k by ID ↓",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "sort",
+      "operation": "Sort 10k by ID ↓",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "sort",
+      "operation": "Sort 100 by label",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "sort",
+      "operation": "Sort 1k by label",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "sort",
+      "operation": "Sort 10k by label",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "computed-chain",
+      "operation": "Computed chain (10 levels)",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "computed-chain",
+      "operation": "Computed chain (100 levels)",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "computed-chain",
+      "operation": "Computed chain (1,000 levels)",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "computed-chain",
+      "operation": "Computed chain (10,000 levels)",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "diamond",
+      "operation": "Diamond (10) update all",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "diamond",
+      "operation": "Diamond (100) update all",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "diamond",
+      "operation": "Diamond (1,000) update all",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "diamond",
+      "operation": "Diamond (10,000) update all",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "cart",
+      "operation": "Add 10 cart items",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "cart",
+      "operation": "Add 100 cart items",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "cart",
+      "operation": "Add 1,000 cart items",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "cart",
+      "operation": "Add 10,000 cart items",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "cart",
+      "operation": "Increment all (10)",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "cart",
+      "operation": "Increment all (100)",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "cart",
+      "operation": "Increment all (1k)",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "cart",
+      "operation": "Increment all (10k)",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "cart",
+      "operation": "Clear cart (10)",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "cart",
+      "operation": "Clear cart (100)",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "cart",
+      "operation": "Clear cart (1k)",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "cart",
+      "operation": "Clear cart (10k)",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "conditional",
+      "operation": "Toggle 10 section (show)",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "conditional",
+      "operation": "Toggle 100 section (show)",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "conditional",
+      "operation": "Toggle 1k section (show)",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "conditional",
+      "operation": "Toggle 10k section (show)",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "conditional",
+      "operation": "Toggle 1k section (hide)",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "conditional",
+      "operation": "Toggle 10x",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "lifecycle",
+      "operation": "Create 10 components",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "lifecycle",
+      "operation": "Create 100 components",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "lifecycle",
+      "operation": "Create 1k components",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "lifecycle",
+      "operation": "Create 10k components",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "lifecycle",
+      "operation": "Destroy 10 components",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "lifecycle",
+      "operation": "Destroy 100 components",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "lifecycle",
+      "operation": "Destroy 1k components",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "lifecycle",
+      "operation": "Destroy 10k components",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "lifecycle",
+      "operation": "Replace 10 components",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "lifecycle",
+      "operation": "Replace 100 components",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "lifecycle",
+      "operation": "Replace 1k components",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "lifecycle",
+      "operation": "Replace 10k components",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "tree",
+      "operation": "Expand all tree nodes",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "tree",
+      "operation": "Collapse all tree nodes",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "master-detail",
+      "operation": "Select detail (first)",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "master-detail",
+      "operation": "Select detail (last)",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "master-detail",
+      "operation": "Cycle 10 selections",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "binding",
+      "operation": "Create 10 bound inputs",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "binding",
+      "operation": "Create 100 bound inputs",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "binding",
+      "operation": "Create 1,000 bound inputs",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "binding",
+      "operation": "Create 10,000 bound inputs",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "binding",
+      "operation": "Update all (10)",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "binding",
+      "operation": "Update all (100)",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "binding",
+      "operation": "Update all (1k)",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "binding",
+      "operation": "Update all (10k)",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "binding",
+      "operation": "Clear all (10)",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "binding",
+      "operation": "Clear all (100)",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "binding",
+      "operation": "Clear all (1k)",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "binding",
+      "operation": "Clear all (10k)",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "selection",
+      "operation": "Select all (10)",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "selection",
+      "operation": "Select all (100)",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "selection",
+      "operation": "Select all (1k)",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "selection",
+      "operation": "Select all (10k)",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "selection",
+      "operation": "Deselect all (10)",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "selection",
+      "operation": "Deselect all (100)",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "selection",
+      "operation": "Deselect all (1k)",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "selection",
+      "operation": "Deselect all (10k)",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "selection",
+      "operation": "Toggle all (10)",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "selection",
+      "operation": "Toggle all (100)",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "selection",
+      "operation": "Toggle all (1k)",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "selection",
+      "operation": "Toggle all (10k)",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "ticker",
+      "operation": "Stock ticker (10 frames)",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "ticker",
+      "operation": "Stock ticker (100 frames)",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "ticker",
+      "operation": "Stock ticker (500 frames)",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "ticker",
+      "operation": "Stock ticker (1,000 frames)",
+      "frameworks": ["solid", "purity"]
+    },
+    {
+      "phase": "timing",
+      "scenario": "ticker",
+      "operation": "Stock ticker (10,000 frames)",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "memory",
+      "scenario": "index",
+      "operation": "Create 1k rows",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "memory",
+      "scenario": "index",
+      "operation": "Create 10k rows",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "memory",
+      "scenario": "lifecycle",
+      "operation": "Create 1k components",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "memory",
+      "scenario": "lifecycle",
+      "operation": "Create 10k components",
+      "frameworks": ["purity", "solid"]
+    },
+    {
+      "phase": "memory",
+      "scenario": "filter",
+      "operation": "Populate 10k filtered",
+      "frameworks": ["purity", "solid"]
+    }
+  ],
+  "timings": [
+    {
+      "scenario": "index",
+      "category": "Rendering",
+      "op": "Create 10 rows",
+      "framework": "purity",
+      "median": 1.3000000715255737,
+      "raw": [
+        1.399999976158142, 1.3000000715255737, 0.8999999761581421, 1.6999999284744263,
+        0.8999999761581421
+      ]
+    },
+    {
+      "scenario": "index",
+      "category": "Rendering",
+      "op": "Create 10 rows",
+      "framework": "solid",
+      "median": 1.2999999523162842,
+      "raw": [
+        1.7000000476837158, 1.3000000715255737, 1.1999999284744263, 1.2999999523162842,
+        0.8999999761581421
+      ]
+    },
+    {
+      "scenario": "index",
+      "category": "Rendering",
+      "op": "Create 100 rows",
+      "framework": "solid",
+      "median": 8.5,
+      "raw": [8.5, 8.800000071525574, 9.5, 8.400000095367432, 8]
+    },
+    {
+      "scenario": "index",
+      "category": "Rendering",
+      "op": "Create 100 rows",
+      "framework": "purity",
+      "median": 8,
+      "raw": [7.399999976158142, 8.100000023841858, 9, 7.800000071525574, 8]
+    },
+    {
+      "scenario": "index",
+      "category": "Rendering",
+      "op": "Create 1,000 rows",
+      "framework": "purity",
+      "median": 62.299999952316284,
+      "raw": [77.89999997615814, 70.29999995231628, 55, 62.299999952316284, 61.699999928474426]
+    },
+    {
+      "scenario": "index",
+      "category": "Rendering",
+      "op": "Create 1,000 rows",
+      "framework": "solid",
+      "median": 49.200000047683716,
+      "raw": [85.40000009536743, 36.60000002384186, 44, 57.700000047683716, 49.200000047683716]
+    },
+    {
+      "scenario": "index",
+      "category": "Rendering",
+      "op": "Create 10,000 rows",
+      "framework": "purity",
+      "median": 701.8000000715256,
+      "raw": [726, 612.7000000476837, 701.8000000715256, 633.8999999761581, 709.6000000238419]
+    },
+    {
+      "scenario": "index",
+      "category": "Rendering",
+      "op": "Create 10,000 rows",
+      "framework": "solid",
+      "median": 751.1000000238419,
+      "raw": [
+        712.1000000238419, 627.6000000238419, 810.1000000238419, 789.4000000953674,
+        751.1000000238419
+      ]
+    },
+    {
+      "scenario": "index",
+      "category": "Rendering",
+      "op": "Append 10 rows",
+      "framework": "solid",
+      "median": 2.100000023841858,
+      "raw": [
+        2.100000023841858, 2.799999952316284, 1.9000000953674316, 2.100000023841858,
+        1.6999999284744263
+      ]
+    },
+    {
+      "scenario": "index",
+      "category": "Rendering",
+      "op": "Append 10 rows",
+      "framework": "purity",
+      "median": 1.899999976158142,
+      "raw": [
+        1.6999999284744263, 2.200000047683716, 2.100000023841858, 1.7000000476837158,
+        1.899999976158142
+      ]
+    },
+    {
+      "scenario": "index",
+      "category": "Rendering",
+      "op": "Append 100 rows",
+      "framework": "solid",
+      "median": 16,
+      "raw": [16.700000047683716, 16, 15.400000095367432, 21.100000023841858, 16]
+    },
+    {
+      "scenario": "index",
+      "category": "Rendering",
+      "op": "Append 100 rows",
+      "framework": "purity",
+      "median": 16,
+      "raw": [16, 16.200000047683716, 15.600000023841858, 17.399999976158142, 12.800000071525574]
+    },
+    {
+      "scenario": "index",
+      "category": "Rendering",
+      "op": "Append 1,000 rows",
+      "framework": "solid",
+      "median": 116.89999997615814,
+      "raw": [
+        93.39999997615814, 143.60000002384186, 140.10000002384186, 116.89999997615814,
+        86.39999997615814
+      ]
+    },
+    {
+      "scenario": "index",
+      "category": "Rendering",
+      "op": "Append 1,000 rows",
+      "framework": "purity",
+      "median": 121.89999997615814,
+      "raw": [
+        101.89999997615814, 214.39999997615814, 150.70000004768372, 121.89999997615814,
+        108.39999997615814
+      ]
+    },
+    {
+      "scenario": "index",
+      "category": "Rendering",
+      "op": "Append 10,000 rows",
+      "framework": "solid",
+      "median": 692.3999999761581,
+      "raw": [
+        542.3999999761581, 603.8000000715256, 779.3999999761581, 739.2000000476837,
+        692.3999999761581
+      ]
+    },
+    {
+      "scenario": "index",
+      "category": "Rendering",
+      "op": "Append 10,000 rows",
+      "framework": "purity",
+      "median": 570.7000000476837,
+      "raw": [
+        900.2000000476837, 806.6000000238419, 570.7000000476837, 500.7000000476837,
+        543.7999999523163
+      ]
+    },
+    {
+      "scenario": "index",
+      "category": "Rendering",
+      "op": "Replace 10 rows",
+      "framework": "solid",
+      "median": 1.5999999046325684,
+      "raw": [
+        1.7000000476837158, 1.2999999523162842, 1.5999999046325684, 2.299999952316284,
+        1.399999976158142
+      ]
+    },
+    {
+      "scenario": "index",
+      "category": "Rendering",
+      "op": "Replace 10 rows",
+      "framework": "purity",
+      "median": 1.3000000715255737,
+      "raw": [1.3000000715255737, 1.5, 1.1999999284744263, 1.5, 0.8999999761581421]
+    },
+    {
+      "scenario": "index",
+      "category": "Rendering",
+      "op": "Replace 100 rows",
+      "framework": "purity",
+      "median": 5.699999928474426,
+      "raw": [10, 5.699999928474426, 6, 4.600000023841858, 3.799999952316284]
+    },
+    {
+      "scenario": "index",
+      "category": "Rendering",
+      "op": "Replace 100 rows",
+      "framework": "solid",
+      "median": 9.899999976158142,
+      "raw": [
+        9.899999976158142, 17.399999976158142, 9.699999928474426, 11.700000047683716,
+        5.700000047683716
+      ]
+    },
+    {
+      "scenario": "index",
+      "category": "Rendering",
+      "op": "Replace 1,000 rows",
+      "framework": "purity",
+      "median": 88.10000002384186,
+      "raw": [88.10000002384186, 67.10000002384186, 98.39999997615814, 104.70000004768372, 61]
+    },
+    {
+      "scenario": "index",
+      "category": "Rendering",
+      "op": "Replace 1,000 rows",
+      "framework": "solid",
+      "median": 70.29999995231628,
+      "raw": [57.5, 70.29999995231628, 76.79999995231628, 84.5, 69]
+    },
+    {
+      "scenario": "index",
+      "category": "Rendering",
+      "op": "Replace 10,000 rows",
+      "framework": "solid",
+      "median": 971.4000000953674,
+      "raw": [971.4000000953674, 999.5, 741.6000000238419, 1073.5, 769.8999999761581]
+    },
+    {
+      "scenario": "index",
+      "category": "Rendering",
+      "op": "Replace 10,000 rows",
+      "framework": "purity",
+      "median": 622.6000000238419,
+      "raw": [
+        627.6000000238419, 623.7000000476837, 537.8000000715256, 522.4000000953674,
+        622.6000000238419
+      ]
+    },
+    {
+      "scenario": "index",
+      "category": "Rendering",
+      "op": "Update every 10th (10)",
+      "framework": "solid",
+      "median": 0.5,
+      "raw": [0.6000000238418579, 0.5, 0.5, 0.5, 0.7000000476837158]
+    },
+    {
+      "scenario": "index",
+      "category": "Rendering",
+      "op": "Update every 10th (10)",
+      "framework": "purity",
+      "median": 0.5,
+      "raw": [0.5, 0.6999999284744263, 0.5, 0.5, 0.40000009536743164]
+    },
+    {
+      "scenario": "index",
+      "category": "Rendering",
+      "op": "Update every 10th (100)",
+      "framework": "purity",
+      "median": 1,
+      "raw": [1.100000023841858, 1, 0.9000000953674316, 1.100000023841858, 1]
+    },
+    {
+      "scenario": "index",
+      "category": "Rendering",
+      "op": "Update every 10th (100)",
+      "framework": "solid",
+      "median": 0.8000000715255737,
+      "raw": [0.7000000476837158, 1, 0.8000000715255737, 2.100000023841858, 0.8000000715255737]
+    },
+    {
+      "scenario": "index",
+      "category": "Rendering",
+      "op": "Update every 10th (1k)",
+      "framework": "solid",
+      "median": 21.299999952316284,
+      "raw": [19.899999976158142, 21.299999952316284, 23.699999928474426, 23, 16.100000023841858]
+    },
+    {
+      "scenario": "index",
+      "category": "Rendering",
+      "op": "Update every 10th (1k)",
+      "framework": "purity",
+      "median": 23.100000023841858,
+      "raw": [22.399999976158142, 23.100000023841858, 23.399999976158142, 22.199999928474426, 24.5]
+    },
+    {
+      "scenario": "index",
+      "category": "Rendering",
+      "op": "Update every 10th (10k)",
+      "framework": "solid",
+      "median": 217.39999997615814,
+      "raw": [257.1999999284744, 227, 217.39999997615814, 169.79999995231628, 168.10000002384186]
+    },
+    {
+      "scenario": "index",
+      "category": "Rendering",
+      "op": "Update every 10th (10k)",
+      "framework": "purity",
+      "median": 194.60000002384186,
+      "raw": [158.40000009536743, 194.60000002384186, 175.29999995231628, 195, 225.10000002384186]
+    },
+    {
+      "scenario": "index",
+      "category": "Rendering",
+      "op": "Swap rows (1k)",
+      "framework": "solid",
+      "median": 8.5,
+      "raw": [8.299999952316284, 10, 7.299999952316284, 9.799999952316284, 8.5]
+    },
+    {
+      "scenario": "index",
+      "category": "Rendering",
+      "op": "Swap rows (1k)",
+      "framework": "purity",
+      "median": 7.100000023841858,
+      "raw": [7.100000023841858, 8.899999976158142, 6.799999952316284, 9.899999976158142, 7]
+    },
+    {
+      "scenario": "index",
+      "category": "Rendering",
+      "op": "Swap rows (10k)",
+      "framework": "solid",
+      "median": 96.39999997615814,
+      "raw": [
+        93.59999990463257, 110.70000004768372, 107.59999990463257, 90.20000004768372,
+        96.39999997615814
+      ]
+    },
+    {
+      "scenario": "index",
+      "category": "Rendering",
+      "op": "Swap rows (10k)",
+      "framework": "purity",
+      "median": 109.80000007152557,
+      "raw": [89.5, 107.39999997615814, 111, 109.80000007152557, 125.60000002384186]
+    },
+    {
+      "scenario": "index",
+      "category": "Rendering",
+      "op": "Clear 10 rows",
+      "framework": "purity",
+      "median": 0.5999999046325684,
+      "raw": [0.5999999046325684, 0.6000000238418579, 0.5, 0.6000000238418579, 0.5]
+    },
+    {
+      "scenario": "index",
+      "category": "Rendering",
+      "op": "Clear 10 rows",
+      "framework": "solid",
+      "median": 1.4000000953674316,
+      "raw": [0.8999999761581421, 1.5, 0.6000000238418579, 1.4000000953674316, 1.7999999523162842]
+    },
+    {
+      "scenario": "index",
+      "category": "Rendering",
+      "op": "Clear 100 rows",
+      "framework": "purity",
+      "median": 2.100000023841858,
+      "raw": [1.4000000953674316, 4.100000023841858, 2.100000023841858, 1.5, 2.8000000715255737]
+    },
+    {
+      "scenario": "index",
+      "category": "Rendering",
+      "op": "Clear 100 rows",
+      "framework": "solid",
+      "median": 1.399999976158142,
+      "raw": [4.700000047683716, 1.100000023841858, 1.399999976158142, 3, 1.3000000715255737]
+    },
+    {
+      "scenario": "index",
+      "category": "Rendering",
+      "op": "Clear 1,000 rows",
+      "framework": "purity",
+      "median": 14.900000095367432,
+      "raw": [
+        13.399999976158142, 17.799999952316284, 14.900000095367432, 18.299999952316284,
+        13.100000023841858
+      ]
+    },
+    {
+      "scenario": "index",
+      "category": "Rendering",
+      "op": "Clear 1,000 rows",
+      "framework": "solid",
+      "median": 13.100000023841858,
+      "raw": [13.100000023841858, 19.5, 10.300000071525574, 7.600000023841858, 14.099999904632568]
+    },
+    {
+      "scenario": "index",
+      "category": "Rendering",
+      "op": "Clear 10,000 rows",
+      "framework": "solid",
+      "median": 112.5,
+      "raw": [114.79999995231628, 100.60000002384186, 112.5, 106.19999992847443, 127.39999997615814]
+    },
+    {
+      "scenario": "index",
+      "category": "Rendering",
+      "op": "Clear 10,000 rows",
+      "framework": "purity",
+      "median": 132.20000004768372,
+      "raw": [140.60000002384186, 96, 139.60000002384186, 132.20000004768372, 122.70000004768372]
+    },
+    {
+      "scenario": "filter",
+      "category": "Computed",
+      "op": "Filter 10 (type \"e\")",
+      "framework": "purity",
+      "median": 1.2000000476837158,
+      "raw": [
+        2.100000023841858, 1.2000000476837158, 0.9000000953674316, 1.2000000476837158,
+        0.7000000476837158
+      ]
+    },
+    {
+      "scenario": "filter",
+      "category": "Computed",
+      "op": "Filter 10 (type \"e\")",
+      "framework": "solid",
+      "median": 0.9000000953674316,
+      "raw": [0.6999999284744263, 1.5, 0.6999999284744263, 2.600000023841858, 0.9000000953674316]
+    },
+    {
+      "scenario": "filter",
+      "category": "Computed",
+      "op": "Filter 100 (type \"e\")",
+      "framework": "purity",
+      "median": 1.3000000715255737,
+      "raw": [
+        1.7000000476837158, 1.399999976158142, 1.1999999284744263, 1.1999999284744263,
+        1.3000000715255737
+      ]
+    },
+    {
+      "scenario": "filter",
+      "category": "Computed",
+      "op": "Filter 100 (type \"e\")",
+      "framework": "solid",
+      "median": 2.399999976158142,
+      "raw": [2.399999976158142, 2.100000023841858, 2.5, 1.2999999523162842, 5.199999928474426]
+    },
+    {
+      "scenario": "filter",
+      "category": "Computed",
+      "op": "Filter 1k (type \"e\")",
+      "framework": "solid",
+      "median": 5,
+      "raw": [4.799999952316284, 5, 5, 5.600000023841858, 6.100000023841858]
+    },
+    {
+      "scenario": "filter",
+      "category": "Computed",
+      "op": "Filter 1k (type \"e\")",
+      "framework": "purity",
+      "median": 7.699999928474426,
+      "raw": [
+        21.199999928474426, 12.200000047683716, 7.699999928474426, 3.399999976158142,
+        7.300000071525574
+      ]
+    },
+    {
+      "scenario": "filter",
+      "category": "Computed",
+      "op": "Filter 10k (type \"e\")",
+      "framework": "solid",
+      "median": 46.09999990463257,
+      "raw": [61.89999997615814, 47.5, 39.60000002384186, 35.799999952316284, 46.09999990463257]
+    },
+    {
+      "scenario": "filter",
+      "category": "Computed",
+      "op": "Filter 10k (type \"e\")",
+      "framework": "purity",
+      "median": 65.30000007152557,
+      "raw": [
+        65.30000007152557, 66.30000007152557, 38.10000002384186, 63.10000002384186,
+        66.89999997615814
+      ]
+    },
+    {
+      "scenario": "filter",
+      "category": "Computed",
+      "op": "Clear filter (10)",
+      "framework": "purity",
+      "median": 1.2999999523162842,
+      "raw": [
+        1.2000000476837158, 1.2999999523162842, 1.399999976158142, 1.100000023841858,
+        1.2999999523162842
+      ]
+    },
+    {
+      "scenario": "filter",
+      "category": "Computed",
+      "op": "Clear filter (10)",
+      "framework": "solid",
+      "median": 1.4000000953674316,
+      "raw": [
+        1.899999976158142, 1.4000000953674316, 1.2000000476837158, 1.2999999523162842,
+        1.899999976158142
+      ]
+    },
+    {
+      "scenario": "filter",
+      "category": "Computed",
+      "op": "Clear filter (100)",
+      "framework": "solid",
+      "median": 5.299999952316284,
+      "raw": [5.299999952316284, 5.699999928474426, 6.5, 5.200000047683716, 4.899999976158142]
+    },
+    {
+      "scenario": "filter",
+      "category": "Computed",
+      "op": "Clear filter (100)",
+      "framework": "purity",
+      "median": 4.600000023841858,
+      "raw": [
+        5.799999952316284, 4.399999976158142, 4.600000023841858, 5.100000023841858,
+        3.8000000715255737
+      ]
+    },
+    {
+      "scenario": "filter",
+      "category": "Computed",
+      "op": "Clear filter (1k)",
+      "framework": "purity",
+      "median": 40,
+      "raw": [40, 39.89999997615814, 40.5, 39.799999952316284, 40.799999952316284]
+    },
+    {
+      "scenario": "filter",
+      "category": "Computed",
+      "op": "Clear filter (1k)",
+      "framework": "solid",
+      "median": 41.39999997615814,
+      "raw": [33.199999928474426, 41.39999997615814, 41.40000009536743, 44, 40.199999928474426]
+    },
+    {
+      "scenario": "filter",
+      "category": "Computed",
+      "op": "Clear filter (10k)",
+      "framework": "solid",
+      "median": 404.5,
+      "raw": [404.5, 369.7999999523163, 402.90000009536743, 438.6999999284744, 493.2999999523163]
+    },
+    {
+      "scenario": "filter",
+      "category": "Computed",
+      "op": "Clear filter (10k)",
+      "framework": "purity",
+      "median": 606.8999999761581,
+      "raw": [606.8999999761581, 573.1000000238419, 675.5999999046326, 651, 550.8999999761581]
+    },
+    {
+      "scenario": "sort",
+      "category": "Computed",
+      "op": "Sort 100 by ID ↑",
+      "framework": "solid",
+      "median": 0.5,
+      "raw": [0.5, 0.30000007152557373, 1.2000000476837158, 0.20000004768371582, 1.4000000953674316]
+    },
+    {
+      "scenario": "sort",
+      "category": "Computed",
+      "op": "Sort 100 by ID ↑",
+      "framework": "purity",
+      "median": 0.2999999523162842,
+      "raw": [0.3999999761581421, 0.2999999523162842, 0.2999999523162842, 0.5, 0.20000004768371582]
+    },
+    {
+      "scenario": "sort",
+      "category": "Computed",
+      "op": "Sort 1k by ID ↑",
+      "framework": "solid",
+      "median": 1,
+      "raw": [1, 0.2999999523162842, 1.6999999284744263, 1.399999976158142, 0.6000000238418579]
+    },
+    {
+      "scenario": "sort",
+      "category": "Computed",
+      "op": "Sort 1k by ID ↑",
+      "framework": "purity",
+      "median": 0.2999999523162842,
+      "raw": [
+        0.6000000238418579, 0.20000004768371582, 0.2999999523162842, 0.40000009536743164,
+        0.20000004768371582
+      ]
+    },
+    {
+      "scenario": "sort",
+      "category": "Computed",
+      "op": "Sort 10k by ID ↑",
+      "framework": "purity",
+      "median": 0.7000000476837158,
+      "raw": [1.100000023841858, 0.7000000476837158, 1.100000023841858, 0.5, 0.3999999761581421]
+    },
+    {
+      "scenario": "sort",
+      "category": "Computed",
+      "op": "Sort 10k by ID ↑",
+      "framework": "solid",
+      "median": 1.399999976158142,
+      "raw": [
+        0.7999999523162842, 0.7000000476837158, 2.600000023841858, 1.7999999523162842,
+        1.399999976158142
+      ]
+    },
+    {
+      "scenario": "sort",
+      "category": "Computed",
+      "op": "Sort 100 by ID ↓",
+      "framework": "solid",
+      "median": 8.100000023841858,
+      "raw": [
+        6.399999976158142, 7.700000047683716, 8.200000047683716, 9.100000023841858,
+        8.100000023841858
+      ]
+    },
+    {
+      "scenario": "sort",
+      "category": "Computed",
+      "op": "Sort 100 by ID ↓",
+      "framework": "purity",
+      "median": 6.600000023841858,
+      "raw": [6.100000023841858, 6.599999904632568, 7.100000023841858, 7, 6.600000023841858]
+    },
+    {
+      "scenario": "sort",
+      "category": "Computed",
+      "op": "Sort 1k by ID ↓",
+      "framework": "solid",
+      "median": 49.799999952316284,
+      "raw": [49.300000071525574, 50.60000002384186, 49.799999952316284, 48.60000002384186, 50]
+    },
+    {
+      "scenario": "sort",
+      "category": "Computed",
+      "op": "Sort 1k by ID ↓",
+      "framework": "purity",
+      "median": 61.800000071525574,
+      "raw": [68, 57.5, 63.10000002384186, 54.60000002384186, 61.800000071525574]
+    },
+    {
+      "scenario": "sort",
+      "category": "Computed",
+      "op": "Sort 10k by ID ↓",
+      "framework": "solid",
+      "median": 614.3999999761581,
+      "raw": [614.1999999284744, 614.3999999761581, 625.7000000476837, 501.10000002384186, 623]
+    },
+    {
+      "scenario": "sort",
+      "category": "Computed",
+      "op": "Sort 10k by ID ↓",
+      "framework": "purity",
+      "median": 474.39999997615814,
+      "raw": [424.5, 468.2000000476837, 668.8000000715256, 474.39999997615814, 494.39999997615814]
+    },
+    {
+      "scenario": "sort",
+      "category": "Computed",
+      "op": "Sort 100 by label",
+      "framework": "solid",
+      "median": 5.299999952316284,
+      "raw": [
+        5.399999976158142, 5.299999952316284, 6.200000047683716, 4.799999952316284,
+        4.899999976158142
+      ]
+    },
+    {
+      "scenario": "sort",
+      "category": "Computed",
+      "op": "Sort 100 by label",
+      "framework": "purity",
+      "median": 6.100000023841858,
+      "raw": [6.300000071525574, 5.700000047683716, 6.899999976158142, 6, 6.100000023841858]
+    },
+    {
+      "scenario": "sort",
+      "category": "Computed",
+      "op": "Sort 1k by label",
+      "framework": "solid",
+      "median": 71.60000002384186,
+      "raw": [74.29999995231628, 64.10000002384186, 69.29999995231628, 84, 71.60000002384186]
+    },
+    {
+      "scenario": "sort",
+      "category": "Computed",
+      "op": "Sort 1k by label",
+      "framework": "purity",
+      "median": 65.20000004768372,
+      "raw": [
+        44.60000002384186, 63.60000002384186, 67.89999997615814, 73.30000007152557,
+        65.20000004768372
+      ]
+    },
+    {
+      "scenario": "sort",
+      "category": "Computed",
+      "op": "Sort 10k by label",
+      "framework": "purity",
+      "median": 507.2000000476837,
+      "raw": [490, 507.2000000476837, 423.7000000476837, 516.5999999046326, 536.8999999761581]
+    },
+    {
+      "scenario": "sort",
+      "category": "Computed",
+      "op": "Sort 10k by label",
+      "framework": "solid",
+      "median": 379.10000002384186,
+      "raw": [
+        328.3000000715256, 266.09999990463257, 379.10000002384186, 445.90000009536743,
+        508.3000000715256
+      ]
+    },
+    {
+      "scenario": "computed-chain",
+      "category": "Computed",
+      "op": "Computed chain (10 levels)",
+      "framework": "solid",
+      "median": 0.6999999284744263,
+      "raw": [0.7000000476837158, 0.6999999284744263, 0.5999999046325684, 0.7000000476837158, 0.5]
+    },
+    {
+      "scenario": "computed-chain",
+      "category": "Computed",
+      "op": "Computed chain (10 levels)",
+      "framework": "purity",
+      "median": 0.2999999523162842,
+      "raw": [
+        0.7000000476837158, 0.3999999761581421, 0.2999999523162842, 0.2999999523162842,
+        0.19999992847442627
+      ]
+    },
+    {
+      "scenario": "computed-chain",
+      "category": "Computed",
+      "op": "Computed chain (100 levels)",
+      "framework": "solid",
+      "median": 0.5,
+      "raw": [0.5999999046325684, 0.6000000238418579, 0, 0.5, 0.5]
+    },
+    {
+      "scenario": "computed-chain",
+      "category": "Computed",
+      "op": "Computed chain (100 levels)",
+      "framework": "purity",
+      "median": 0.6000000238418579,
+      "raw": [0.9000000953674316, 0.6999999284744263, 0.40000009536743164, 0.5, 0.6000000238418579]
+    },
+    {
+      "scenario": "computed-chain",
+      "category": "Computed",
+      "op": "Computed chain (1,000 levels)",
+      "framework": "purity",
+      "median": 0.6999999284744263,
+      "raw": [0.7999999523162842, 0.5, 0.6999999284744263, 0.7000000476837158, 0.5]
+    },
+    {
+      "scenario": "computed-chain",
+      "category": "Computed",
+      "op": "Computed chain (1,000 levels)",
+      "framework": "solid",
+      "median": 0.8000000715255737,
+      "raw": [1.100000023841858, 0.8000000715255737, 0.5, 0.5, 1.100000023841858]
+    },
+    {
+      "scenario": "computed-chain",
+      "category": "Computed",
+      "op": "Computed chain (10,000 levels)",
+      "framework": "solid",
+      "median": 2.6999999284744263,
+      "raw": [1.899999976158142, 2.6999999284744263, 2, 5.100000023841858, 6.099999904632568]
+    },
+    {
+      "scenario": "computed-chain",
+      "category": "Computed",
+      "op": "Computed chain (10,000 levels)",
+      "framework": "purity",
+      "median": 0.10000002384185791,
+      "raw": [
+        0.19999992847442627, 0.10000002384185791, 0.10000002384185791, 0.09999990463256836,
+        0.09999990463256836
+      ]
+    },
+    {
+      "scenario": "diamond",
+      "category": "Computed",
+      "op": "Diamond (10) update all",
+      "framework": "purity",
+      "median": 0.5,
+      "raw": [0.5, 0.3999999761581421, 0.5999999046325684, 0.6000000238418579, 0.5]
+    },
+    {
+      "scenario": "diamond",
+      "category": "Computed",
+      "op": "Diamond (10) update all",
+      "framework": "solid",
+      "median": 0.5,
+      "raw": [1, 0.8999999761581421, 0.5, 0.5, 0.5]
+    },
+    {
+      "scenario": "diamond",
+      "category": "Computed",
+      "op": "Diamond (100) update all",
+      "framework": "purity",
+      "median": 0.5,
+      "raw": [0.5, 0.5999999046325684, 0.6000000238418579, 0.3999999761581421, 0.5]
+    },
+    {
+      "scenario": "diamond",
+      "category": "Computed",
+      "op": "Diamond (100) update all",
+      "framework": "solid",
+      "median": 0.8000000715255737,
+      "raw": [1, 0.6999999284744263, 0.8000000715255737, 0.7000000476837158, 3.399999976158142]
+    },
+    {
+      "scenario": "diamond",
+      "category": "Computed",
+      "op": "Diamond (1,000) update all",
+      "framework": "solid",
+      "median": 1.2999999523162842,
+      "raw": [1.6999999284744263, 1.2999999523162842, 1.5, 1.2000000476837158, 1.2000000476837158]
+    },
+    {
+      "scenario": "diamond",
+      "category": "Computed",
+      "op": "Diamond (1,000) update all",
+      "framework": "purity",
+      "median": 0.8999999761581421,
+      "raw": [0.7999999523162842, 4.5, 0.8999999761581421, 1.2000000476837158, 0.8999999761581421]
+    },
+    {
+      "scenario": "diamond",
+      "category": "Computed",
+      "op": "Diamond (10,000) update all",
+      "framework": "solid",
+      "median": 18.200000047683716,
+      "raw": [14.899999976158142, 18.200000047683716, 18.5, 18.600000023841858, 16.40000009536743]
+    },
+    {
+      "scenario": "diamond",
+      "category": "Computed",
+      "op": "Diamond (10,000) update all",
+      "framework": "purity",
+      "median": 9.399999976158142,
+      "raw": [6.5, 10.299999952316284, 11.100000023841858, 8.599999904632568, 9.399999976158142]
+    },
+    {
+      "scenario": "cart",
+      "category": "Components",
+      "op": "Add 10 cart items",
+      "framework": "purity",
+      "median": 1.5,
+      "raw": [1.899999976158142, 1.2000000476837158, 1.100000023841858, 1.600000023841858, 1.5]
+    },
+    {
+      "scenario": "cart",
+      "category": "Components",
+      "op": "Add 10 cart items",
+      "framework": "solid",
+      "median": 2.100000023841858,
+      "raw": [
+        2.100000023841858, 2.399999976158142, 1.899999976158142, 1.399999976158142,
+        2.100000023841858
+      ]
+    },
+    {
+      "scenario": "cart",
+      "category": "Components",
+      "op": "Add 100 cart items",
+      "framework": "solid",
+      "median": 5.099999904632568,
+      "raw": [
+        5.699999928474426, 4.100000023841858, 7.099999904632568, 4.900000095367432,
+        5.099999904632568
+      ]
+    },
+    {
+      "scenario": "cart",
+      "category": "Components",
+      "op": "Add 100 cart items",
+      "framework": "purity",
+      "median": 5.399999976158142,
+      "raw": [5.399999976158142, 4, 4.299999952316284, 5.700000047683716, 5.5]
+    },
+    {
+      "scenario": "cart",
+      "category": "Components",
+      "op": "Add 1,000 cart items",
+      "framework": "purity",
+      "median": 52.89999997615814,
+      "raw": [
+        52.89999997615814, 30.800000071525574, 31.199999928474426, 78.89999997615814,
+        86.39999997615814
+      ]
+    },
+    {
+      "scenario": "cart",
+      "category": "Components",
+      "op": "Add 1,000 cart items",
+      "framework": "solid",
+      "median": 89.70000004768372,
+      "raw": [
+        117.80000007152557, 89.70000004768372, 104.79999995231628, 80.39999997615814,
+        81.29999995231628
+      ]
+    },
+    {
+      "scenario": "cart",
+      "category": "Components",
+      "op": "Add 10,000 cart items",
+      "framework": "purity",
+      "median": 460.2999999523163,
+      "raw": [
+        600.1999999284744, 368.59999990463257, 489.8000000715256, 460.2999999523163,
+        418.7999999523163
+      ]
+    },
+    {
+      "scenario": "cart",
+      "category": "Components",
+      "op": "Add 10,000 cart items",
+      "framework": "solid",
+      "median": 462.1999999284744,
+      "raw": [
+        516.7999999523163, 494.2999999523163, 462.1999999284744, 346.3000000715256,
+        425.10000002384186
+      ]
+    },
+    {
+      "scenario": "cart",
+      "category": "Components",
+      "op": "Increment all (10)",
+      "framework": "solid",
+      "median": 1.600000023841858,
+      "raw": [2, 1.8000000715255737, 1.600000023841858, 1.3000000715255737, 1.5]
+    },
+    {
+      "scenario": "cart",
+      "category": "Components",
+      "op": "Increment all (10)",
+      "framework": "purity",
+      "median": 1.2999999523162842,
+      "raw": [1, 1.600000023841858, 2.5, 1.2000000476837158, 1.2999999523162842]
+    },
+    {
+      "scenario": "cart",
+      "category": "Components",
+      "op": "Increment all (100)",
+      "framework": "solid",
+      "median": 5.5,
+      "raw": [4.299999952316284, 6.5, 6.5, 4.700000047683716, 5.5]
+    },
+    {
+      "scenario": "cart",
+      "category": "Components",
+      "op": "Increment all (100)",
+      "framework": "purity",
+      "median": 3.5,
+      "raw": [4.199999928474426, 3.5, 3.100000023841858, 3.899999976158142, 3]
+    },
+    {
+      "scenario": "cart",
+      "category": "Components",
+      "op": "Increment all (1k)",
+      "framework": "solid",
+      "median": 52.59999990463257,
+      "raw": [57.5, 57.40000009536743, 45.10000002384186, 42.800000071525574, 52.59999990463257]
+    },
+    {
+      "scenario": "cart",
+      "category": "Components",
+      "op": "Increment all (1k)",
+      "framework": "purity",
+      "median": 23.899999976158142,
+      "raw": [20, 26.799999952316284, 22.5, 34.299999952316284, 23.899999976158142]
+    },
+    {
+      "scenario": "cart",
+      "category": "Components",
+      "op": "Increment all (10k)",
+      "framework": "purity",
+      "median": 325.60000002384186,
+      "raw": [
+        368.1999999284744, 295.7000000476837, 263.7999999523163, 347.60000002384186,
+        325.60000002384186
+      ]
+    },
+    {
+      "scenario": "cart",
+      "category": "Components",
+      "op": "Increment all (10k)",
+      "framework": "solid",
+      "median": 432.6999999284744,
+      "raw": [389.2000000476837, 407.7999999523163, 432.6999999284744, 517, 520.1999999284744]
+    },
+    {
+      "scenario": "cart",
+      "category": "Components",
+      "op": "Clear cart (10)",
+      "framework": "purity",
+      "median": 0.8999999761581421,
+      "raw": [0.7000000476837158, 1, 0.8999999761581421, 1.5, 0.7999999523162842]
+    },
+    {
+      "scenario": "cart",
+      "category": "Components",
+      "op": "Clear cart (10)",
+      "framework": "solid",
+      "median": 0.6000000238418579,
+      "raw": [0.6000000238418579, 1.7000000476837158, 0.5, 0.8999999761581421, 0.6000000238418579]
+    },
+    {
+      "scenario": "cart",
+      "category": "Components",
+      "op": "Clear cart (100)",
+      "framework": "solid",
+      "median": 1.5,
+      "raw": [1.5, 1.4000000953674316, 2.799999952316284, 1.5, 1.399999976158142]
+    },
+    {
+      "scenario": "cart",
+      "category": "Components",
+      "op": "Clear cart (100)",
+      "framework": "purity",
+      "median": 1.600000023841858,
+      "raw": [1.7999999523162842, 1.5, 4.899999976158142, 1.5, 1.600000023841858]
+    },
+    {
+      "scenario": "cart",
+      "category": "Components",
+      "op": "Clear cart (1k)",
+      "framework": "solid",
+      "median": 9.099999904632568,
+      "raw": [
+        10.299999952316284, 10.700000047683716, 8.200000047683716, 9.099999904632568,
+        6.899999976158142
+      ]
+    },
+    {
+      "scenario": "cart",
+      "category": "Components",
+      "op": "Clear cart (1k)",
+      "framework": "purity",
+      "median": 8.799999952316284,
+      "raw": [
+        8.100000023841858, 9.600000023841858, 10.800000071525574, 8.799999952316284,
+        8.600000023841858
+      ]
+    },
+    {
+      "scenario": "cart",
+      "category": "Components",
+      "op": "Clear cart (10k)",
+      "framework": "solid",
+      "median": 97,
+      "raw": [93, 97, 105.70000004768372, 120.10000002384186, 74.10000002384186]
+    },
+    {
+      "scenario": "cart",
+      "category": "Components",
+      "op": "Clear cart (10k)",
+      "framework": "purity",
+      "median": 70.80000007152557,
+      "raw": [132.89999997615814, 77.60000002384186, 70.80000007152557, 62.5, 60]
+    },
+    {
+      "scenario": "conditional",
+      "category": "Components",
+      "op": "Toggle 10 section (show)",
+      "framework": "purity",
+      "median": 0.5,
+      "raw": [0.5, 0.5, 2.100000023841858, 1.1999999284744263, 0.3999999761581421]
+    },
+    {
+      "scenario": "conditional",
+      "category": "Components",
+      "op": "Toggle 10 section (show)",
+      "framework": "solid",
+      "median": 1,
+      "raw": [1, 0.5, 0.6999999284744263, 1.2000000476837158, 1.2000000476837158]
+    },
+    {
+      "scenario": "conditional",
+      "category": "Components",
+      "op": "Toggle 100 section (show)",
+      "framework": "solid",
+      "median": 0.6999999284744263,
+      "raw": [1.399999976158142, 1.100000023841858, 0.6000000238418579, 0.6999999284744263, 0.5]
+    },
+    {
+      "scenario": "conditional",
+      "category": "Components",
+      "op": "Toggle 100 section (show)",
+      "framework": "purity",
+      "median": 1.0999999046325684,
+      "raw": [1, 1.7999999523162842, 0.8000000715255737, 1.0999999046325684, 1.100000023841858]
+    },
+    {
+      "scenario": "conditional",
+      "category": "Components",
+      "op": "Toggle 1k section (show)",
+      "framework": "purity",
+      "median": 2.899999976158142,
+      "raw": [3, 2.899999976158142, 2, 4.100000023841858, 2.5]
+    },
+    {
+      "scenario": "conditional",
+      "category": "Components",
+      "op": "Toggle 1k section (show)",
+      "framework": "solid",
+      "median": 3.399999976158142,
+      "raw": [
+        2.3000000715255737, 3.399999976158142, 2.6999999284744263, 3.600000023841858,
+        3.6999999284744263
+      ]
+    },
+    {
+      "scenario": "conditional",
+      "category": "Components",
+      "op": "Toggle 10k section (show)",
+      "framework": "solid",
+      "median": 29.299999952316284,
+      "raw": [25, 32.5, 29.299999952316284, 27.5, 39.5]
+    },
+    {
+      "scenario": "conditional",
+      "category": "Components",
+      "op": "Toggle 10k section (show)",
+      "framework": "purity",
+      "median": 32.60000002384186,
+      "raw": [
+        25.100000023841858, 26.699999928474426, 33.699999928474426, 32.60000002384186,
+        40.199999928474426
+      ]
+    },
+    {
+      "scenario": "conditional",
+      "category": "Components",
+      "op": "Toggle 1k section (hide)",
+      "framework": "purity",
+      "median": 28.100000023841858,
+      "raw": [
+        26.100000023841858, 32.59999990463257, 25.799999952316284, 28.100000023841858,
+        34.10000002384186
+      ]
+    },
+    {
+      "scenario": "conditional",
+      "category": "Components",
+      "op": "Toggle 1k section (hide)",
+      "framework": "solid",
+      "median": 28,
+      "raw": [30.600000023841858, 28, 28.700000047683716, 23.699999928474426, 23.899999976158142]
+    },
+    {
+      "scenario": "conditional",
+      "category": "Components",
+      "op": "Toggle 10x",
+      "framework": "purity",
+      "median": 0.19999992847442627,
+      "raw": [
+        0.19999992847442627, 0.19999992847442627, 0.20000004768371582, 0.2999999523162842,
+        0.10000002384185791
+      ]
+    },
+    {
+      "scenario": "conditional",
+      "category": "Components",
+      "op": "Toggle 10x",
+      "framework": "solid",
+      "median": 0.2999999523162842,
+      "raw": [0.5, 0.2999999523162842, 0.19999992847442627, 0.2999999523162842, 0.09999990463256836]
+    },
+    {
+      "scenario": "lifecycle",
+      "category": "Components",
+      "op": "Create 10 components",
+      "framework": "solid",
+      "median": 1,
+      "raw": [1, 1, 1.399999976158142, 1.5, 0.7999999523162842]
+    },
+    {
+      "scenario": "lifecycle",
+      "category": "Components",
+      "op": "Create 10 components",
+      "framework": "purity",
+      "median": 0.8000000715255737,
+      "raw": [2.1999999284744263, 1, 0.8000000715255737, 0.6000000238418579, 0.6999999284744263]
+    },
+    {
+      "scenario": "lifecycle",
+      "category": "Components",
+      "op": "Create 100 components",
+      "framework": "purity",
+      "median": 5,
+      "raw": [2.799999952316284, 6.700000047683716, 5.5, 5, 4.600000023841858]
+    },
+    {
+      "scenario": "lifecycle",
+      "category": "Components",
+      "op": "Create 100 components",
+      "framework": "solid",
+      "median": 5,
+      "raw": [9.5, 5, 5, 7.200000047683716, 3.399999976158142]
+    },
+    {
+      "scenario": "lifecycle",
+      "category": "Components",
+      "op": "Create 1k components",
+      "framework": "solid",
+      "median": 34.5,
+      "raw": [38.299999952316284, 34.5, 33, 33.800000071525574, 36.299999952316284]
+    },
+    {
+      "scenario": "lifecycle",
+      "category": "Components",
+      "op": "Create 1k components",
+      "framework": "purity",
+      "median": 29.399999976158142,
+      "raw": [29.399999976158142, 31.899999976158142, 25.800000071525574, 30, 28]
+    },
+    {
+      "scenario": "lifecycle",
+      "category": "Components",
+      "op": "Create 10k components",
+      "framework": "purity",
+      "median": 210.5,
+      "raw": [251.69999992847443, 204.5, 212.60000002384186, 185.60000002384186, 210.5]
+    },
+    {
+      "scenario": "lifecycle",
+      "category": "Components",
+      "op": "Create 10k components",
+      "framework": "solid",
+      "median": 227.20000004768372,
+      "raw": [
+        328.2000000476837, 227.69999992847443, 209.69999992847443, 202.39999997615814,
+        227.20000004768372
+      ]
+    },
+    {
+      "scenario": "lifecycle",
+      "category": "Components",
+      "op": "Destroy 10 components",
+      "framework": "purity",
+      "median": 0.40000009536743164,
+      "raw": [0.40000009536743164, 0.5, 0.6000000238418579, 0.3999999761581421, 0.3999999761581421]
+    },
+    {
+      "scenario": "lifecycle",
+      "category": "Components",
+      "op": "Destroy 10 components",
+      "framework": "solid",
+      "median": 0.8999999761581421,
+      "raw": [1.899999976158142, 0.5, 1.600000023841858, 0.8999999761581421, 0.5]
+    },
+    {
+      "scenario": "lifecycle",
+      "category": "Components",
+      "op": "Destroy 100 components",
+      "framework": "purity",
+      "median": 1.4000000953674316,
+      "raw": [2.799999952316284, 1.4000000953674316, 1.5, 0.7000000476837158, 0.6000000238418579]
+    },
+    {
+      "scenario": "lifecycle",
+      "category": "Components",
+      "op": "Destroy 100 components",
+      "framework": "solid",
+      "median": 0.8000000715255737,
+      "raw": [
+        2.899999976158142, 0.7000000476837158, 0.7999999523162842, 0.8000000715255737,
+        0.8000000715255737
+      ]
+    },
+    {
+      "scenario": "lifecycle",
+      "category": "Components",
+      "op": "Destroy 1k components",
+      "framework": "purity",
+      "median": 4.600000023841858,
+      "raw": [
+        2.3000000715255737, 4.600000023841858, 2.399999976158142, 4.700000047683716,
+        4.600000023841858
+      ]
+    },
+    {
+      "scenario": "lifecycle",
+      "category": "Components",
+      "op": "Destroy 1k components",
+      "framework": "solid",
+      "median": 2.5,
+      "raw": [2.5, 4.899999976158142, 2.700000047683716, 2, 2.5]
+    },
+    {
+      "scenario": "lifecycle",
+      "category": "Components",
+      "op": "Destroy 10k components",
+      "framework": "purity",
+      "median": 36.89999997615814,
+      "raw": [
+        33.89999997615814, 29.100000023841858, 46.89999997615814, 43.800000071525574,
+        36.89999997615814
+      ]
+    },
+    {
+      "scenario": "lifecycle",
+      "category": "Components",
+      "op": "Destroy 10k components",
+      "framework": "solid",
+      "median": 30,
+      "raw": [30, 36.89999997615814, 29.5, 32.700000047683716, 23.800000071525574]
+    },
+    {
+      "scenario": "lifecycle",
+      "category": "Components",
+      "op": "Replace 10 components",
+      "framework": "solid",
+      "median": 1.399999976158142,
+      "raw": [
+        1.6999999284744263, 1.2999999523162842, 1.2999999523162842, 1.399999976158142,
+        1.8000000715255737
+      ]
+    },
+    {
+      "scenario": "lifecycle",
+      "category": "Components",
+      "op": "Replace 10 components",
+      "framework": "purity",
+      "median": 1,
+      "raw": [1.100000023841858, 1, 0.9000000953674316, 0.6000000238418579, 1.2999999523162842]
+    },
+    {
+      "scenario": "lifecycle",
+      "category": "Components",
+      "op": "Replace 100 components",
+      "framework": "purity",
+      "median": 3.100000023841858,
+      "raw": [5, 2.600000023841858, 3.200000047683716, 3.100000023841858, 2.299999952316284]
+    },
+    {
+      "scenario": "lifecycle",
+      "category": "Components",
+      "op": "Replace 100 components",
+      "framework": "solid",
+      "median": 3.700000047683716,
+      "raw": [2.5999999046325684, 3.5, 3.700000047683716, 4.099999904632568, 4.299999952316284]
+    },
+    {
+      "scenario": "lifecycle",
+      "category": "Components",
+      "op": "Replace 1k components",
+      "framework": "solid",
+      "median": 25.5,
+      "raw": [27.200000047683716, 19.59999990463257, 30.5, 25.5, 24.399999976158142]
+    },
+    {
+      "scenario": "lifecycle",
+      "category": "Components",
+      "op": "Replace 1k components",
+      "framework": "purity",
+      "median": 23.5,
+      "raw": [24.200000047683716, 25.199999928474426, 23.5, 17.5, 22.200000047683716]
+    },
+    {
+      "scenario": "lifecycle",
+      "category": "Components",
+      "op": "Replace 10k components",
+      "framework": "solid",
+      "median": 211.30000007152557,
+      "raw": [265, 211.30000007152557, 222.90000009536743, 187.30000007152557, 199.80000007152557]
+    },
+    {
+      "scenario": "lifecycle",
+      "category": "Components",
+      "op": "Replace 10k components",
+      "framework": "purity",
+      "median": 225.29999995231628,
+      "raw": [
+        270.60000002384186, 225.29999995231628, 176.39999997615814, 254.39999997615814,
+        202.89999997615814
+      ]
+    },
+    {
+      "scenario": "tree",
+      "category": "Components",
+      "op": "Expand all tree nodes",
+      "framework": "solid",
+      "median": 13.199999928474426,
+      "raw": [18.59999990463257, 11.799999952316284, 19.399999976158142, 12.5, 13.199999928474426]
+    },
+    {
+      "scenario": "tree",
+      "category": "Components",
+      "op": "Expand all tree nodes",
+      "framework": "purity",
+      "median": 15.100000023841858,
+      "raw": [
+        15.299999952316284, 10.800000071525574, 16.200000047683716, 15.100000023841858,
+        12.100000023841858
+      ]
+    },
+    {
+      "scenario": "tree",
+      "category": "Components",
+      "op": "Collapse all tree nodes",
+      "framework": "solid",
+      "median": 3.799999952316284,
+      "raw": [
+        4.900000095367432, 3.299999952316284, 9.399999976158142, 3.799999952316284,
+        3.100000023841858
+      ]
+    },
+    {
+      "scenario": "tree",
+      "category": "Components",
+      "op": "Collapse all tree nodes",
+      "framework": "purity",
+      "median": 3.700000047683716,
+      "raw": [3.700000047683716, 4.300000071525574, 2.5, 6.799999952316284, 2.600000023841858]
+    },
+    {
+      "scenario": "master-detail",
+      "category": "Components",
+      "op": "Select detail (first)",
+      "framework": "purity",
+      "median": 0.7000000476837158,
+      "raw": [
+        1.7999999523162842, 0.7999999523162842, 0.7000000476837158, 0.7000000476837158,
+        0.6000000238418579
+      ]
+    },
+    {
+      "scenario": "master-detail",
+      "category": "Components",
+      "op": "Select detail (first)",
+      "framework": "solid",
+      "median": 0.7000000476837158,
+      "raw": [1, 0.6000000238418579, 0.7000000476837158, 0.5999999046325684, 0.8000000715255737]
+    },
+    {
+      "scenario": "master-detail",
+      "category": "Components",
+      "op": "Select detail (last)",
+      "framework": "purity",
+      "median": 1,
+      "raw": [1, 1, 0.7000000476837158, 1.8000000715255737, 0.7999999523162842]
+    },
+    {
+      "scenario": "master-detail",
+      "category": "Components",
+      "op": "Select detail (last)",
+      "framework": "solid",
+      "median": 0.8000000715255737,
+      "raw": [1.399999976158142, 0.7000000476837158, 0.6999999284744263, 0.8000000715255737, 1]
+    },
+    {
+      "scenario": "master-detail",
+      "category": "Components",
+      "op": "Cycle 10 selections",
+      "framework": "solid",
+      "median": 0.3999999761581421,
+      "raw": [0.5, 0.3999999761581421, 0.6999999284744263, 0.3999999761581421, 0.2999999523162842]
+    },
+    {
+      "scenario": "master-detail",
+      "category": "Components",
+      "op": "Cycle 10 selections",
+      "framework": "purity",
+      "median": 0.20000004768371582,
+      "raw": [
+        0.20000004768371582, 0.20000004768371582, 0.20000004768371582, 0.10000002384185791,
+        0.20000004768371582
+      ]
+    },
+    {
+      "scenario": "binding",
+      "category": "Interaction",
+      "op": "Create 10 bound inputs",
+      "framework": "purity",
+      "median": 1.3000000715255737,
+      "raw": [
+        1.100000023841858, 1.600000023841858, 1.3000000715255737, 1.100000023841858,
+        1.399999976158142
+      ]
+    },
+    {
+      "scenario": "binding",
+      "category": "Interaction",
+      "op": "Create 10 bound inputs",
+      "framework": "solid",
+      "median": 2.600000023841858,
+      "raw": [2.100000023841858, 3.200000047683716, 2.0999999046325684, 4, 2.600000023841858]
+    },
+    {
+      "scenario": "binding",
+      "category": "Interaction",
+      "op": "Create 100 bound inputs",
+      "framework": "solid",
+      "median": 6.600000023841858,
+      "raw": [
+        9.699999928474426, 6.600000023841858, 8.199999928474426, 6.100000023841858,
+        5.200000047683716
+      ]
+    },
+    {
+      "scenario": "binding",
+      "category": "Interaction",
+      "op": "Create 100 bound inputs",
+      "framework": "purity",
+      "median": 5.299999952316284,
+      "raw": [5.299999952316284, 6.399999976158142, 6, 5.099999904632568, 4.299999952316284]
+    },
+    {
+      "scenario": "binding",
+      "category": "Interaction",
+      "op": "Create 1,000 bound inputs",
+      "framework": "solid",
+      "median": 37.10000002384186,
+      "raw": [45.60000002384186, 29.799999952316284, 37.10000002384186, 39.300000071525574, 37]
+    },
+    {
+      "scenario": "binding",
+      "category": "Interaction",
+      "op": "Create 1,000 bound inputs",
+      "framework": "purity",
+      "median": 48.799999952316284,
+      "raw": [51.200000047683716, 40.300000071525574, 47.299999952316284, 85, 48.799999952316284]
+    },
+    {
+      "scenario": "binding",
+      "category": "Interaction",
+      "op": "Create 10,000 bound inputs",
+      "framework": "purity",
+      "median": 547.5,
+      "raw": [593.2000000476837, 434.1999999284744, 419.7000000476837, 588.8999999761581, 547.5]
+    },
+    {
+      "scenario": "binding",
+      "category": "Interaction",
+      "op": "Create 10,000 bound inputs",
+      "framework": "solid",
+      "median": 525.7999999523163,
+      "raw": [880.6999999284744, 525.7999999523163, 498.39999997615814, 441.89999997615814, 718]
+    },
+    {
+      "scenario": "binding",
+      "category": "Interaction",
+      "op": "Update all (10)",
+      "framework": "purity",
+      "median": 0.8999999761581421,
+      "raw": [
+        0.9000000953674316, 0.7999999523162842, 0.7999999523162842, 1.6999999284744263,
+        0.8999999761581421
+      ]
+    },
+    {
+      "scenario": "binding",
+      "category": "Interaction",
+      "op": "Update all (10)",
+      "framework": "solid",
+      "median": 0.8999999761581421,
+      "raw": [0.8999999761581421, 0.8000000715255737, 1.100000023841858, 1, 0.8999999761581421]
+    },
+    {
+      "scenario": "binding",
+      "category": "Interaction",
+      "op": "Update all (100)",
+      "framework": "purity",
+      "median": 5.700000047683716,
+      "raw": [8.699999928474426, 5.700000047683716, 3.600000023841858, 10.099999904632568, 2.5]
+    },
+    {
+      "scenario": "binding",
+      "category": "Interaction",
+      "op": "Update all (100)",
+      "framework": "solid",
+      "median": 3.8000000715255737,
+      "raw": [3.5, 3.5, 3.8000000715255737, 5, 6.100000023841858]
+    },
+    {
+      "scenario": "binding",
+      "category": "Interaction",
+      "op": "Update all (1k)",
+      "framework": "purity",
+      "median": 47.5,
+      "raw": [66.89999997615814, 47.5, 50.299999952316284, 30.5, 28.600000023841858]
+    },
+    {
+      "scenario": "binding",
+      "category": "Interaction",
+      "op": "Update all (1k)",
+      "framework": "solid",
+      "median": 40.5,
+      "raw": [40.5, 71, 32.699999928474426, 43.699999928474426, 37]
+    },
+    {
+      "scenario": "binding",
+      "category": "Interaction",
+      "op": "Update all (10k)",
+      "framework": "purity",
+      "median": 322.8000000715256,
+      "raw": [322.8000000715256, 253.89999997615814, 510.5, 270.2999999523163, 467.7999999523163]
+    },
+    {
+      "scenario": "binding",
+      "category": "Interaction",
+      "op": "Update all (10k)",
+      "framework": "solid",
+      "median": 366.5,
+      "raw": [397.60000002384186, 318.09999990463257, 366.5, 481.2999999523163, 324.89999997615814]
+    },
+    {
+      "scenario": "binding",
+      "category": "Interaction",
+      "op": "Clear all (10)",
+      "framework": "solid",
+      "median": 0.5,
+      "raw": [0.5, 0.3999999761581421, 0.6000000238418579, 1.2000000476837158, 0.3999999761581421]
+    },
+    {
+      "scenario": "binding",
+      "category": "Interaction",
+      "op": "Clear all (10)",
+      "framework": "purity",
+      "median": 0.3999999761581421,
+      "raw": [0.3999999761581421, 1.7999999523162842, 0.5, 0.30000007152557373, 0.3999999761581421]
+    },
+    {
+      "scenario": "binding",
+      "category": "Interaction",
+      "op": "Clear all (100)",
+      "framework": "purity",
+      "median": 0.30000007152557373,
+      "raw": [0.5, 0.19999992847442627, 1, 0.30000007152557373, 0.30000007152557373]
+    },
+    {
+      "scenario": "binding",
+      "category": "Interaction",
+      "op": "Clear all (100)",
+      "framework": "solid",
+      "median": 0.3999999761581421,
+      "raw": [0.5, 0.3999999761581421, 0.3999999761581421, 0.2999999523162842, 0.3999999761581421]
+    },
+    {
+      "scenario": "binding",
+      "category": "Interaction",
+      "op": "Clear all (1k)",
+      "framework": "solid",
+      "median": 0.5,
+      "raw": [0.5, 0.5, 0.6000000238418579, 1.5, 0.5]
+    },
+    {
+      "scenario": "binding",
+      "category": "Interaction",
+      "op": "Clear all (1k)",
+      "framework": "purity",
+      "median": 0.6000000238418579,
+      "raw": [1.3000000715255737, 0.5, 0.3999999761581421, 0.6000000238418579, 0.8000000715255737]
+    },
+    {
+      "scenario": "binding",
+      "category": "Interaction",
+      "op": "Clear all (10k)",
+      "framework": "purity",
+      "median": 1.3000000715255737,
+      "raw": [1.100000023841858, 3.200000047683716, 1, 1.3000000715255737, 1.5]
+    },
+    {
+      "scenario": "binding",
+      "category": "Interaction",
+      "op": "Clear all (10k)",
+      "framework": "solid",
+      "median": 1.2000000476837158,
+      "raw": [1.899999976158142, 1, 1.2000000476837158, 1.5, 0.7000000476837158]
+    },
+    {
+      "scenario": "selection",
+      "category": "Interaction",
+      "op": "Select all (10)",
+      "framework": "purity",
+      "median": 0.7999999523162842,
+      "raw": [
+        0.7999999523162842, 0.6999999284744263, 0.6000000238418579, 0.8999999761581421,
+        0.8000000715255737
+      ]
+    },
+    {
+      "scenario": "selection",
+      "category": "Interaction",
+      "op": "Select all (10)",
+      "framework": "solid",
+      "median": 1.399999976158142,
+      "raw": [
+        1.2999999523162842, 1.399999976158142, 1.3000000715255737, 1.399999976158142,
+        1.399999976158142
+      ]
+    },
+    {
+      "scenario": "selection",
+      "category": "Interaction",
+      "op": "Select all (100)",
+      "framework": "purity",
+      "median": 1.100000023841858,
+      "raw": [
+        1.100000023841858, 1.100000023841858, 1.3000000715255737, 1.100000023841858,
+        1.2999999523162842
+      ]
+    },
+    {
+      "scenario": "selection",
+      "category": "Interaction",
+      "op": "Select all (100)",
+      "framework": "solid",
+      "median": 3.899999976158142,
+      "raw": [2.5, 3.899999976158142, 6.399999976158142, 5, 2.200000047683716]
+    },
+    {
+      "scenario": "selection",
+      "category": "Interaction",
+      "op": "Select all (1k)",
+      "framework": "solid",
+      "median": 24.09999990463257,
+      "raw": [
+        22.799999952316284, 25.200000047683716, 24.59999990463257, 19.600000023841858,
+        24.09999990463257
+      ]
+    },
+    {
+      "scenario": "selection",
+      "category": "Interaction",
+      "op": "Select all (1k)",
+      "framework": "purity",
+      "median": 9.899999976158142,
+      "raw": [
+        20.59999990463257, 11.100000023841858, 9.899999976158142, 8.700000047683716,
+        8.899999976158142
+      ]
+    },
+    {
+      "scenario": "selection",
+      "category": "Interaction",
+      "op": "Select all (10k)",
+      "framework": "purity",
+      "median": 61.39999997615814,
+      "raw": [66.10000002384186, 57.199999928474426, 71.09999990463257, 61.39999997615814, 52]
+    },
+    {
+      "scenario": "selection",
+      "category": "Interaction",
+      "op": "Select all (10k)",
+      "framework": "solid",
+      "median": 190.5,
+      "raw": [190.5, 156.30000007152557, 193.89999997615814, 233.69999992847443, 156.79999995231628]
+    },
+    {
+      "scenario": "selection",
+      "category": "Interaction",
+      "op": "Deselect all (10)",
+      "framework": "solid",
+      "median": 1,
+      "raw": [1.100000023841858, 1.0999999046325684, 0.8999999761581421, 1, 0.9000000953674316]
+    },
+    {
+      "scenario": "selection",
+      "category": "Interaction",
+      "op": "Deselect all (10)",
+      "framework": "purity",
+      "median": 0.5999999046325684,
+      "raw": [0.7000000476837158, 0.5999999046325684, 0.3999999761581421, 0.6000000238418579, 0.5]
+    },
+    {
+      "scenario": "selection",
+      "category": "Interaction",
+      "op": "Deselect all (100)",
+      "framework": "purity",
+      "median": 1,
+      "raw": [1, 1.2999999523162842, 0.8999999761581421, 0.7999999523162842, 1.1999999284744263]
+    },
+    {
+      "scenario": "selection",
+      "category": "Interaction",
+      "op": "Deselect all (100)",
+      "framework": "solid",
+      "median": 2.4000000953674316,
+      "raw": [
+        2.600000023841858, 2.799999952316284, 1.899999976158142, 2.200000047683716,
+        2.4000000953674316
+      ]
+    },
+    {
+      "scenario": "selection",
+      "category": "Interaction",
+      "op": "Deselect all (1k)",
+      "framework": "purity",
+      "median": 8,
+      "raw": [8.799999952316284, 8, 10.100000023841858, 5.100000023841858, 6.100000023841858]
+    },
+    {
+      "scenario": "selection",
+      "category": "Interaction",
+      "op": "Deselect all (1k)",
+      "framework": "solid",
+      "median": 22.799999952316284,
+      "raw": [22.799999952316284, 27.399999976158142, 24.799999952316284, 18.5, 17.100000023841858]
+    },
+    {
+      "scenario": "selection",
+      "category": "Interaction",
+      "op": "Deselect all (10k)",
+      "framework": "purity",
+      "median": 42.10000002384186,
+      "raw": [33.699999928474426, 53.89999997615814, 48.10000002384186, 41.5, 42.10000002384186]
+    },
+    {
+      "scenario": "selection",
+      "category": "Interaction",
+      "op": "Deselect all (10k)",
+      "framework": "solid",
+      "median": 175.80000007152557,
+      "raw": [173.30000007152557, 219.10000002384186, 175.80000007152557, 134.5, 203]
+    },
+    {
+      "scenario": "selection",
+      "category": "Interaction",
+      "op": "Toggle all (10)",
+      "framework": "purity",
+      "median": 0.6999999284744263,
+      "raw": [1.1999999284744263, 0.5999999046325684, 1, 0.5, 0.6999999284744263]
+    },
+    {
+      "scenario": "selection",
+      "category": "Interaction",
+      "op": "Toggle all (10)",
+      "framework": "solid",
+      "median": 1.600000023841858,
+      "raw": [2.200000047683716, 1.600000023841858, 2, 1, 1.100000023841858]
+    },
+    {
+      "scenario": "selection",
+      "category": "Interaction",
+      "op": "Toggle all (100)",
+      "framework": "solid",
+      "median": 2,
+      "raw": [3, 1.5999999046325684, 2, 2.700000047683716, 2]
+    },
+    {
+      "scenario": "selection",
+      "category": "Interaction",
+      "op": "Toggle all (100)",
+      "framework": "purity",
+      "median": 1.899999976158142,
+      "raw": [1.600000023841858, 2, 1.899999976158142, 1.899999976158142, 1.399999976158142]
+    },
+    {
+      "scenario": "selection",
+      "category": "Interaction",
+      "op": "Toggle all (1k)",
+      "framework": "solid",
+      "median": 20,
+      "raw": [21, 16.40000009536743, 20, 13.100000023841858, 21.200000047683716]
+    },
+    {
+      "scenario": "selection",
+      "category": "Interaction",
+      "op": "Toggle all (1k)",
+      "framework": "purity",
+      "median": 10.299999952316284,
+      "raw": [10.299999952316284, 11.899999976158142, 6, 7.700000047683716, 11.100000023841858]
+    },
+    {
+      "scenario": "selection",
+      "category": "Interaction",
+      "op": "Toggle all (10k)",
+      "framework": "solid",
+      "median": 241.10000002384186,
+      "raw": [250.20000004768372, 179, 171.5, 305.5, 241.10000002384186]
+    },
+    {
+      "scenario": "selection",
+      "category": "Interaction",
+      "op": "Toggle all (10k)",
+      "framework": "purity",
+      "median": 65.19999992847443,
+      "raw": [
+        113.89999997615814, 68.09999990463257, 48.39999997615814, 65.19999992847443,
+        55.700000047683716
+      ]
+    },
+    {
+      "scenario": "ticker",
+      "category": "Interaction",
+      "op": "Stock ticker (10 frames)",
+      "framework": "solid",
+      "median": 2.5999999046325684,
+      "raw": [1.899999976158142, 3.9000000953674316, 2.5, 2.899999976158142, 2.5999999046325684]
+    },
+    {
+      "scenario": "ticker",
+      "category": "Interaction",
+      "op": "Stock ticker (10 frames)",
+      "framework": "purity",
+      "median": 0.20000004768371582,
+      "raw": [
+        0.3999999761581421, 0.19999992847442627, 0.09999990463256836, 0.30000007152557373,
+        0.20000004768371582
+      ]
+    },
+    {
+      "scenario": "ticker",
+      "category": "Interaction",
+      "op": "Stock ticker (100 frames)",
+      "framework": "purity",
+      "median": 0.20000004768371582,
+      "raw": [
+        0.20000004768371582, 0.30000007152557373, 0.19999992847442627, 0.20000004768371582,
+        0.2999999523162842
+      ]
+    },
+    {
+      "scenario": "ticker",
+      "category": "Interaction",
+      "op": "Stock ticker (100 frames)",
+      "framework": "solid",
+      "median": 3.5999999046325684,
+      "raw": [
+        3.299999952316284, 2.299999952316284, 4.200000047683716, 3.5999999046325684,
+        3.700000047683716
+      ]
+    },
+    {
+      "scenario": "ticker",
+      "category": "Interaction",
+      "op": "Stock ticker (500 frames)",
+      "framework": "purity",
+      "median": 0.10000002384185791,
+      "raw": [
+        0.19999992847442627, 0.10000002384185791, 0.09999990463256836, 0.10000002384185791,
+        0.10000002384185791
+      ]
+    },
+    {
+      "scenario": "ticker",
+      "category": "Interaction",
+      "op": "Stock ticker (500 frames)",
+      "framework": "solid",
+      "median": 0.2999999523162842,
+      "raw": [
+        0.2999999523162842, 0.19999992847442627, 0.8000000715255737, 0.19999992847442627,
+        0.3999999761581421
+      ]
+    },
+    {
+      "scenario": "ticker",
+      "category": "Interaction",
+      "op": "Stock ticker (1,000 frames)",
+      "framework": "solid",
+      "median": 4.300000071525574,
+      "raw": [4.5, 4.700000047683716, 3.5999999046325684, 4.300000071525574, 3.399999976158142]
+    },
+    {
+      "scenario": "ticker",
+      "category": "Interaction",
+      "op": "Stock ticker (1,000 frames)",
+      "framework": "purity",
+      "median": 0.20000004768371582,
+      "raw": [
+        0.20000004768371582, 0.09999990463256836, 0.3999999761581421, 0.3999999761581421,
+        0.10000002384185791
+      ]
+    },
+    {
+      "scenario": "ticker",
+      "category": "Interaction",
+      "op": "Stock ticker (10,000 frames)",
+      "framework": "purity",
+      "median": 0.19999992847442627,
+      "raw": [
+        1.399999976158142, 0.19999992847442627, 0.2999999523162842, 0.10000002384185791,
+        0.19999992847442627
+      ]
+    },
+    {
+      "scenario": "ticker",
+      "category": "Interaction",
+      "op": "Stock ticker (10,000 frames)",
+      "framework": "solid",
+      "median": 15.600000023841858,
+      "raw": [18.100000023841858, 16.800000071525574, 14, 15.600000023841858, 13.600000023841858]
+    }
+  ],
+  "memory": [
+    {
+      "scenario": "index",
+      "category": "Memory",
+      "op": "Create 1k rows",
+      "framework": "purity",
+      "createKB": 1309.01953125,
+      "retainedKB": 36.95703125,
+      "createSamplesKB": [1432.2314453125, 1269.58203125, 1309.01953125],
+      "retainedSamplesKB": [205.2158203125, 36.95703125, 27.48828125]
+    },
+    {
+      "scenario": "index",
+      "category": "Memory",
+      "op": "Create 1k rows",
+      "framework": "solid",
+      "createKB": 1308.8115234375,
+      "retainedKB": 82.21875,
+      "createSamplesKB": [1308.8115234375, 1309.68359375, 1213.2265625],
+      "retainedSamplesKB": [146.861328125, 82.21875, 23.22265625]
+    },
+    {
+      "scenario": "index",
+      "category": "Memory",
+      "op": "Create 10k rows",
+      "framework": "purity",
+      "createKB": 12587.84375,
+      "retainedKB": 51.8515625,
+      "createSamplesKB": [12628.4599609375, 12587.84375, 12276.22265625],
+      "retainedSamplesKB": [208.9541015625, 51.8515625, 49.43359375]
+    },
+    {
+      "scenario": "index",
+      "category": "Memory",
+      "op": "Create 10k rows",
+      "framework": "solid",
+      "createKB": 12213.00390625,
+      "retainedKB": 50.265625,
+      "createSamplesKB": [12103.18359375, 12213.00390625, 12375.859375],
+      "retainedSamplesKB": [167.287109375, 50.265625, 36.31640625]
+    },
+    {
+      "scenario": "lifecycle",
+      "category": "Memory",
+      "op": "Create 1k components",
+      "framework": "purity",
+      "createKB": 666.25390625,
+      "retainedKB": 29.62890625,
+      "createSamplesKB": [774.005859375, 666.25390625, 665.81640625],
+      "retainedSamplesKB": [179.9443359375, 29.62890625, 26.58203125]
+    },
+    {
+      "scenario": "lifecycle",
+      "category": "Memory",
+      "op": "Create 1k components",
+      "framework": "solid",
+      "createKB": 767.73828125,
+      "retainedKB": 39.4921875,
+      "createSamplesKB": [867.576171875, 742.1328125, 767.73828125],
+      "retainedSamplesKB": [202.552734375, 36.1796875, 39.4921875]
+    },
+    {
+      "scenario": "lifecycle",
+      "category": "Memory",
+      "op": "Create 10k components",
+      "framework": "purity",
+      "createKB": 6406.177734375,
+      "retainedKB": 52.03125,
+      "createSamplesKB": [6406.177734375, 6231.5703125, 6504.24609375],
+      "retainedSamplesKB": [182.4140625, 52.03125, 40.69140625]
+    },
+    {
+      "scenario": "lifecycle",
+      "category": "Memory",
+      "op": "Create 10k components",
+      "framework": "solid",
+      "createKB": 7327.576171875,
+      "retainedKB": 79.55859375,
+      "createSamplesKB": [7456.4306640625, 7327.576171875, 7287.1171875],
+      "retainedSamplesKB": [182.2333984375, 79.55859375, 20.8515625]
+    },
+    {
+      "scenario": "filter",
+      "category": "Memory",
+      "op": "Populate 10k filtered",
+      "framework": "purity",
+      "createKB": 731.96484375,
+      "retainedKB": 732.1015625,
+      "createSamplesKB": [6985.1669921875, -89.2783203125, 731.96484375],
+      "retainedSamplesKB": [6998.9287109375, -89.5439453125, 732.1015625]
+    },
+    {
+      "scenario": "filter",
+      "category": "Memory",
+      "op": "Populate 10k filtered",
+      "framework": "solid",
+      "createKB": 424.748046875,
+      "retainedKB": 425.041015625,
+      "createSamplesKB": [7931.41015625, 99.7421875, 424.748046875],
+      "retainedSamplesKB": [7945.20703125, 99.99609375, 425.041015625]
+    }
+  ],
+  "errors": [],
+  "validationErrors": [],
+  "complete": true,
+  "memoryCoverage": "measured-or-failed",
+  "solidV2Rc18Installed": false,
+  "measurementNotes": {
+    "timing": "Each raw value is page-side click(s) + microtask flush + forced layout in ms.",
+    "memory": "Raw values are usedJSHeapSize KB deltas after forced GC, not allocation sampling.",
+    "comparability": "A version tag alone does not prove same-workload or application parity."
+  }
+}

@@ -2,6 +2,8 @@
 
 **Audit date:** 2026-10-25, Australia/Sydney. **Purity source:** [`58ff714`](https://github.com/KoalaFacts/Purity/tree/58ff714a336ee1fb34a3d9f77f4e0601e64a2d8f), unreleased 0.5.0. **Primary comparator:** Solid **2.0.0-rc.18**, upstream [`225014b`](https://github.com/solidjs/solid/tree/225014bf8757421a2ea0a9c6ddc148b965eed000).
 
+**2026-12-03 status refresh (Purity [`668e62a`](https://github.com/KoalaFacts/Purity/tree/668e62af998b4e6c8eb420e8580be35360ffe14b), `0.6.0`):** `solid-v2-gaps.json` and the table below were synced to reflect slices merged through `0.6.0` (`SV2-001`–`SV2-009`, `SV2-013`–`SV2-015`, `SV2-017` now `in_progress`, with `SV2-010`–`SV2-012`, `SV2-016` still `open`), plus the [2026-12-03 exploratory Purity 0.6.0 vs Solid 2.0.4 benchmark snapshot](../benchmark/solid-v2/exploratory/2026-12-03/README.md). No row is marked accepted without all acceptance items verified.
+
 The main competitive capability gaps are async derivation and coherent client boundaries, property-granular structured state, async mutation coordination, and independent streaming/interactivity. The highest-priority evidence gap is a current, reproducible comparison against the selected v2 inputs. A series of correct watcher fixes improves the foundation, but does not by itself close those application contracts.
 
 This is a source-and-contract audit with explicitly attached observations. It is **not** a complete framework conformance run, a new performance ranking, or a parity percentage. Existing Purity tests and CI runs retain their own scopes. The [machine-readable ledger](./solid-v2-gaps.json) is the status source; the [roadmap](./solid-competitor-roadmap.md) selects the sequence.
@@ -37,25 +39,25 @@ Priorities reflect application impact, prerequisites and regression risk. They a
 
 `dependsOn` names prerequisites for **whole-row acceptance**, not a ban on starting a bounded slice. A correctness or evidence slice may run earlier when its own inputs are sufficient. In particular, finish the already active #294 before taking another implementation slice; SV2-001 remaining open does not block that repair.
 
-| ID                  | Work to close                                                       | Classification                              | Priority | Acceptance workload |
-| ------------------- | ------------------------------------------------------------------- | ------------------------------------------- | -------- | ------------------- |
-| [SV2-001](#sv2-001) | Frozen comparator and reproducible comparison inputs                | Evidence gap                                | P0       | W0                  |
-| [SV2-002](#sv2-002) | Reactive correctness, scheduling and effect observations            | Partial / contract work — active slice #294 | P0       | W0                  |
-| [SV2-003](#sv2-003) | Async derivation through the reactive graph                         | Missing compositional capability            | P1       | W1                  |
-| [SV2-004](#sv2-004) | Client loading, retained content and coordinated reveal             | Missing compositional capability            | P1       | W1                  |
-| [SV2-005](#sv2-005) | Property-granular structured state and keyed adoption               | Missing compositional capability            | P1       | W2                  |
-| [SV2-006](#sv2-006) | Reactive error fallback and retry/reset boundaries                  | Partial / contract work                     | P1       | W1                  |
-| [SV2-007](#sv2-007) | Async transaction visibility and optimistic overlays                | Partial / contract work                     | P1       | W2                  |
-| [SV2-008](#sv2-008) | Current keyed position and editing-state preservation               | Partial / contract work                     | P1       | W2                  |
-| [SV2-009](#sv2-009) | Independent SSR boundary progress                                   | Partial / contract work                     | P1       | W3                  |
-| [SV2-010](#sv2-010) | Interactivity during streaming and hydration source policies        | Partial / contract work                     | P1       | W3                  |
-| [SV2-011](#sv2-011) | Router, server functions and application composition                | Partial / contract work                     | P2       | W4                  |
-| [SV2-012](#sv2-012) | Compiler-free client builds and complete CSP application evidence   | Evidence gap                                | P1       | W4                  |
-| [SV2-013](#sv2-013) | Source/owner diagnostics and predictable HMR                        | Partial / contract work                     | P2       | W4                  |
-| [SV2-014](#sv2-014) | Enforced public declaration and negative typing contracts           | Evidence gap                                | P1       | W0                  |
-| [SV2-015](#sv2-015) | Matched current runtime, allocation, retention and payload evidence | Evidence gap                                | P0       | W5                  |
-| [SV2-016](#sv2-016) | Published consumer, host and accessibility acceptance               | Evidence gap                                | P2       | W4                  |
-| [SV2-017](#sv2-017) | Public owner composition and external-source lifetime               | Partial / contract work                     | P2       | W1                  |
+| ID                  | Work to close                                                       | Classification                                        | Priority | Acceptance workload |
+| ------------------- | ------------------------------------------------------------------- | ----------------------------------------------------- | -------- | ------------------- |
+| [SV2-001](#sv2-001) | Frozen comparator and reproducible comparison inputs                | Evidence gap — in progress (`app-fixture`, `#430`)    | P0       | W0                  |
+| [SV2-002](#sv2-002) | Reactive correctness, scheduling and effect observations            | Partial / contract work — in progress (`#294`/`#299`) | P0       | W0                  |
+| [SV2-003](#sv2-003) | Async derivation through the reactive graph                         | Partial / contract work — in progress (slices 1–2)    | P1       | W1                  |
+| [SV2-004](#sv2-004) | Client loading, retained content and coordinated reveal             | Partial / contract work — in progress (slice 1)       | P1       | W1                  |
+| [SV2-005](#sv2-005) | Property-granular structured state and keyed adoption               | Partial / contract work — in progress (slice 1)       | P1       | W2                  |
+| [SV2-006](#sv2-006) | Reactive error fallback and retry/reset boundaries                  | Partial / contract work — in progress (slice 1)       | P1       | W1                  |
+| [SV2-007](#sv2-007) | Async transaction visibility and optimistic overlays                | Partial / contract work — in progress (slices 1–2)    | P1       | W2                  |
+| [SV2-008](#sv2-008) | Current keyed position and editing-state preservation               | Partial / contract work — in progress (slices 1–2)    | P1       | W2                  |
+| [SV2-009](#sv2-009) | Independent SSR boundary progress                                   | Partial / contract work — in progress (slice 1)       | P1       | W3                  |
+| [SV2-010](#sv2-010) | Interactivity during streaming and hydration source policies        | Partial / contract work — open                        | P1       | W3                  |
+| [SV2-011](#sv2-011) | Router, server functions and application composition                | Partial / contract work — open                        | P2       | W4                  |
+| [SV2-012](#sv2-012) | Compiler-free client builds and complete CSP application evidence   | Evidence gap — open (`strictAot` default `#312`)      | P1       | W4                  |
+| [SV2-013](#sv2-013) | Source/owner diagnostics and predictable HMR                        | Partial / contract work — in progress (slice 1)       | P2       | W4                  |
+| [SV2-014](#sv2-014) | Enforced public declaration and negative typing contracts           | Evidence gap — in progress (slices 1–5)               | P1       | W0                  |
+| [SV2-015](#sv2-015) | Matched current runtime, allocation, retention and payload evidence | Evidence gap — in progress (`2026-12-03` snapshot)    | P0       | W5                  |
+| [SV2-016](#sv2-016) | Published consumer, host and accessibility acceptance               | Evidence gap — open                                   | P2       | W4                  |
+| [SV2-017](#sv2-017) | Public owner composition and external-source lifetime               | Partial / contract work — in progress (slices 1–2)    | P2       | W1                  |
 
 All rows remain open at the broad acceptance level. That does **not** mean Purity has no implementation in those areas. The detailed rows credit existing behavior and the bounded fixes already delivered.
 
@@ -90,7 +92,7 @@ The cleanup case compares source-free Purity watches with nested Solid roots. It
 
 **Solid v2 target:** The selected target is rc.18 for core, signals and web, with separately versioned build and router packages.
 
-**Comparator drift (recorded 2026-11-05, kept current since):** the general benchmark workspace does not use the frozen rc.18 target; it resolves the Solid versions recorded under `benchmarkWorkspaceComparator` in [`target.json`](../benchmark/solid-v2/target.json), which `benchmark/tools/comparator-record.test.ts` checks against `package-lock.json` (rc.20 from #345, rc.21 from #390/#392). `benchmark/run-bench.ts` results against it are exploratory, not baseline evidence; the frozen rc.18 target is unchanged.
+**Comparator drift (recorded 2026-11-05, kept current since):** the general benchmark workspace does not use the frozen rc.18 target; it resolves the Solid versions recorded under `benchmarkWorkspaceComparator` in [`target.json`](../benchmark/solid-v2/target.json), which `benchmark/tools/comparator-record.test.ts` checks against `package-lock.json` (rc.20 from #345, rc.21 from #390/#392, stable 2.0.4 from #430). `benchmark/run-bench.ts` results against it are exploratory, not baseline evidence; the frozen rc.18 target is unchanged.
 
 **Purity at the audited source:** Existing benchmark resolves core/signals rc.15, web/compiler/babel-plugin rc.14 and Vite plugin next.50. Its historical results remain valid only for those inputs.
 
@@ -434,11 +436,13 @@ Solid / comparison references: [1](https://v2.solidjs.com/reference/solid-js) ·
 
 ### SV2-015 — Matched current runtime, allocation, retention and payload evidence
 
-**P0; Evidence gap; open.** Prerequisites: SV2-001. Workload: W5.
+**P0; Evidence gap; in_progress.** Prerequisites: SV2-001. Workload: W5.
 
 **Solid v2 target:** Performance must be measured for the exact rc.18 application and workload; no release-level universal speed/size claim is used.
 
 **Purity at the audited source:** Historical #280 measurements show mixed outcomes at older versions. Row/binding semantic parity and internal bundle/memory gates exist. The normal timing runner does not persist its raw arrays, and no new matched rc.18 result was produced by this audit.
+
+**Purity now (2026-12-03):** Raw sample archival (`benchmark/tools/run-evidence.ts`) and per-entry Brotli/gzip budgets (`benchmark/bundle-size/measure.ts`) are active. After Chromium DOM/binding parity checks passed, an exploratory full 13-page / 111-op timing + 5-op memory run comparing Purity `0.6.0` (`668e62a`) against `benchmarkWorkspaceComparator` stable **Solid `2.0.4`** was archived in [the 2026-12-03 exploratory snapshot](../benchmark/solid-v2/exploratory/2026-12-03/README.md) (Purity faster on 69 ops, Solid faster on 36, 6 ties). Frozen `rc.18` `app-fixture` timing/allocation runs and lazy-route full-app payloads remain open.
 
 **Application consequence:** Without current comparable samples, the next performance optimization has no defensible bottleneck or regression baseline.
 

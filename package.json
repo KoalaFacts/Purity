@@ -36,21 +36,22 @@
     "build:packages": "npm run build -w @purityjs/compiler && npm run build -w @purityjs/signals && npm run build -w @purityjs/core && npm run build -w @purityjs/ssr && npm run build -w @purityjs/router && npm run build -w @purityjs/platform && npm run build -w @purityjs/vite-plugin && npm run build -w @purityjs/cli"
   },
   "devDependencies": {
-    "@types/node": "^26.6.6",
-    "@vitest/coverage-v8": "5.1.0",
+    "@types/node": "^26.6.11",
+    "@vitest/coverage-v8": "5.1.1",
     "cross-env": "10.1.0",
     "fast-check": "4.11.0",
     "jsdom": "^31.0.1",
     "playwright": "^1.65.1",
     "source-map-js": "1.2.4",
     "typescript": "^7.0.2",
-    "vite": "npm:@voidzero-dev/vite-plus-core@1.5.1",
-    "vite-plus": "1.5.1",
-    "vitest": "5.1.0"
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001",
+    "vite-plus": "1.8.0",
+    "vitest": "5.1.1"
   },
   "overrides": {
     "@tootallnate/once": "^2.0.1",
     "ajv": "^8.20.0",
+    "cross-spawn": "^7.1.2",
     "deepmerge": "npm:@stackline/deepmerge@1.1.0",
     "fast-uri": "^3.1.9",
     "minimatch": "^11.0.4",
@@ -59,17 +60,11 @@
     "seroval-plugins": "1.7.0",
     "smol-toml": "^1.6.1",
     "srvx": "^0.11.16",
-    "tar": "^7.5.22",
+    "tar": "^8.1.0",
     "undici": "^7.30.1",
-    "vercel": {
-      "esbuild": "^0.28.2",
-      "js-yaml": "^4.3.2",
-      "ts-morph": "28.0.0",
-      "zod": "4.6.6",
-      "glob": "^14.0.3"
-    },
-    "vite": "npm:@voidzero-dev/vite-plus-core@1.5.1",
-    "vitest": "5.1.0"
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001",
+    "vitest": "5.1.1",
+    "ws": "^8.23.1"
   },
   "devEngines": {
     "packageManager": {

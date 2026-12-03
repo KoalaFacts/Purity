@@ -4,10 +4,12 @@
 import { spawnSync } from 'node:child_process';
 import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join, relative, resolve } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { describe, expect, it } from 'vite-plus/test';
 
 const root = resolve(import.meta.dirname, '../..');
 const engines = resolve(import.meta.dirname, 'browser-engines.ts');
+const enginesUrl = pathToFileURL(engines).href;
 // The a11y scanners take a page URL as their argument, which browser-engines.ts
 // would reject; they always scan every engine (README: Accessibility fixtures).
 const allEngineScanners = new Set([
@@ -16,7 +18,7 @@ const allEngineScanners = new Set([
 ]);
 
 function select(args: string[], env: Record<string, string | undefined> = {}) {
-  const probe = `const { browserEngines } = await import(${JSON.stringify(engines)}); console.log(browserEngines.map(([n]) => n).join(','));`;
+  const probe = `const { browserEngines } = await import(${JSON.stringify(enginesUrl)}); console.log(browserEngines.map(([n]) => n).join(','));`;
   const childEnv = { ...process.env, ...env };
   if (env.CI === undefined) delete childEnv.CI;
   return spawnSync(process.execPath, ['--input-type=module', '-e', probe, 'probe', ...args], {
@@ -26,7 +28,7 @@ function select(args: string[], env: Record<string, string | undefined> = {}) {
 }
 
 function launchChromium(env: Record<string, string>, launchOptions = '') {
-  const probe = `const { browserEngines } = await import(${JSON.stringify(engines)}); try { await browserEngines[0][1].launch(${launchOptions}); console.log('launched'); } catch (error) { console.log(String(error.message)); }`;
+  const probe = `const { browserEngines } = await import(${JSON.stringify(enginesUrl)}); try { await browserEngines[0][1].launch(${launchOptions}); console.log('launched'); } catch (error) { console.log(String(error.message)); }`;
   const childEnv = { ...process.env, ...env };
   delete childEnv.CI;
   return spawnSync(process.execPath, ['--input-type=module', '-e', probe, 'probe', 'chromium'], {
@@ -104,13 +106,14 @@ describe('browser engine selection', () => {
     const offenders: string[] = [];
     for (const dir of checkDirs()) {
       for (const file of scripts(join(root, dir))) {
-        if (allEngineScanners.has(relative(root, file))) continue;
+        const rel = relative(root, file).replaceAll('\\', '/');
+        if (allEngineScanners.has(rel)) continue;
         if (
           /\bof\s+(?:Object\.entries\(\s*)?[[{]\s*chromium\s*,\s*firefox\s*,\s*webkit\s*[\]}]/.test(
             readFileSync(file, 'utf8'),
           )
         )
-          offenders.push(relative(root, file));
+          offenders.push(rel);
       }
     }
     expect(offenders).toEqual([]);

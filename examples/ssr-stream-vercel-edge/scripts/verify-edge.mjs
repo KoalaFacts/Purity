@@ -7,10 +7,9 @@ import { dirname, join, resolve } from 'node:path';
 
 const exampleRoot = resolve(import.meta.dirname, '..');
 const exampleRequire = createRequire(join(exampleRoot, 'package.json'));
-const vercelRequire = createRequire(exampleRequire.resolve('vercel/package.json'));
-const builderRequire = createRequire(vercelRequire.resolve('@vercel/node/package.json'));
-const { build } = vercelRequire('@vercel/node');
-const { EdgeFunction, glob } = builderRequire('@vercel/build-utils');
+const builderRequire = createRequire(exampleRequire.resolve('@vercel/node/package.json'));
+const { build } = exampleRequire('@vercel/node');
+const { EdgeFunction, glob } = exampleRequire('@vercel/build-utils');
 const { EdgeRuntime } = builderRequire('edge-runtime');
 const esbuild = builderRequire('esbuild');
 const scratch = await mkdtemp(join(tmpdir(), 'purity-vercel-edge-'));
@@ -103,7 +102,7 @@ try {
     }
     console.log(`Edge isolate ${path}: ${chunks.length} chunks; response assertions passed`);
   }
-  const cli = JSON.parse(await readFile(vercelRequire.resolve('./package.json'), 'utf8'));
+  const cli = JSON.parse(await readFile(exampleRequire.resolve('vercel/package.json'), 'utf8'));
   console.log(`Vercel ${cli.version}: EdgeFunction builder and isolated streaming checks passed`);
 } finally {
   await rm(scratch, { recursive: true, force: true });

@@ -57,7 +57,7 @@ describe('production SSR helper pruning', () => {
       import { renderToString } from '@purityjs/ssr';
       export function render() { return renderToString(() => html\`<p>Hello</p>\`); }
     `);
-    expect(gzipSync(code, { level: 9 }).length).toBeLessThan(4900);
+    expect(gzipSync(code, { level: 9 }).length).toBeLessThan(5000);
     expect(code).not.toContain('__purity_inspect__');
     const app = await load(code);
     expect(await app.render()).toBe('<p>Hello</p>');

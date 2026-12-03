@@ -376,7 +376,8 @@ describe('asyncCompute() — SSR priming & hydration continuity (SV2-003 slice 3
   });
 
   it('converges across more than MAX_PASSES independent keyed asyncCompute reads in string and stream SSR', async () => {
-    const stripComments = (s: string): string => s.replace(/<!--[\s\S]*?-->/g, '');
+    const stripComments = (s: string): string =>
+      s.replaceAll('<!--[-->', '').replaceAll('<!--]-->', '');
     const out = await renderToString(() => {
       const items = Array.from({ length: 12 }, (_, i) =>
         asyncCompute(async () => `v${i}`, { key: `many-${i}` }),

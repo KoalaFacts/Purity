@@ -31,13 +31,7 @@ import {
   pushSSRRenderContext,
 } from '@purityjs/core/ssr-bridge';
 import { valueToHtml } from './runtime.ts';
-import {
-  createRenderContext,
-  createRenderSession,
-  hadSSRPendingUnwind,
-  isSSRPending,
-  MAX_PENDING_UNWINDS,
-} from './render-session.ts';
+import { createRenderContext, createRenderSession, isSSRPending } from './render-session.ts';
 import { boundaryDeadline } from './boundary-deadline.ts';
 import { ensureSSRComponentRendererInstalled } from './component.ts';
 import { renderCancellation } from './render-cancellation.ts';
@@ -416,9 +410,7 @@ async function renderShell(
 
   let html = '';
   // Discovery of synchronous inline boundaries does not consume async passes.
-  let pass = 0;
-  let pendingUnwinds = 0;
-  while (pass < MAX_PASSES && pendingUnwinds < MAX_PENDING_UNWINDS) {
+  for (let pass = 0, unwinds = 0; pass < MAX_PASSES && unwinds < 256;) {
     if (signal?.aborted) throw signal.reason;
     // Reset the registered boundary set on each pass — only the LAST pass's
     // suspense() registrations describe the true wire order. (Earlier-pass
@@ -518,15 +510,15 @@ async function renderShell(
           'awaiting top-level resources.',
       );
     }
-    if (hadSSRPendingUnwind(ctx) && Object.keys(resolvedDataByKey).length > prevResolvedKeys) {
-      pendingUnwinds++;
+    if (ctx.pendingUnwound && Object.keys(resolvedDataByKey).length > prevResolvedKeys) {
+      unwinds++;
     } else {
       pass++;
     }
   }
 
   throw new Error(
-    `[Purity] renderToStream shell did not converge within ${pass >= MAX_PASSES ? MAX_PASSES : MAX_PENDING_UNWINDS} passes — ` +
+    `[Purity] renderToStream shell did not converge within ${MAX_PASSES} passes — ` +
       'a top-level resource is likely creating new resources on every pass.',
   );
 }
@@ -573,9 +565,7 @@ async function renderBoundary(
 
   let html = '';
   let viewTimedOut = false;
-  let pass = 0;
-  let pendingUnwinds = 0;
-  while (pass < MAX_PASSES && pendingUnwinds < MAX_PENDING_UNWINDS) {
+  for (let pass = 0, unwinds = 0; pass < MAX_PASSES && unwinds < 256;) {
     if (signal.aborted) return null;
     const deadlineExpired = !viewTimedOut && Date.now() >= viewDeadline;
     if (deadlineExpired) {
@@ -714,8 +704,8 @@ async function renderBoundary(
       reportError(undefined, 'timeout');
       viewTimedOut = true;
     }
-    if (hadSSRPendingUnwind(ctx) && Object.keys(resolvedDataByKey).length > prevResolvedKeys) {
-      pendingUnwinds++;
+    if (ctx.pendingUnwound && Object.keys(resolvedDataByKey).length > prevResolvedKeys) {
+      unwinds++;
     } else {
       pass++;
     }
@@ -726,7 +716,7 @@ async function renderBoundary(
   // boundary's chunk entirely so the swap can't wipe what the shell
   // already rendered.
   console.error(
-    `[Purity] renderToStream: boundary ${boundaryId} did not converge within ${pass >= MAX_PASSES ? MAX_PASSES : MAX_PENDING_UNWINDS} passes; ` +
+    `[Purity] renderToStream: boundary ${boundaryId} did not converge within ${MAX_PASSES} passes; ` +
       'leaving shell fallback in place.',
   );
   return null;

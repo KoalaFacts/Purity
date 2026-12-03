@@ -4,6 +4,18 @@
 
 ### Added
 
+- `errorBoundary(view, fallback)` SSR boundary markers (`<!--eb:v-->` /
+  `<!--eb:f-->`) and client `hydrate()` adoption
+  ([ADR 0056](./docs/decisions/0056-error-boundary.md) slice 2): adopts
+  whichever branch rendered on the server (view or fallback, including
+  `@click=${reset}` handlers), cleanly reconciles server/client drift,
+  supports root `hydrate()`, `when()`, `each()` row mappers, DSD shadow
+  roots, and streaming `suspense()` chunks, and guards hydrated subtrees
+  against later reactive throws while keeping matching DOM nodes connected in
+  place. Updated `core-boundary` budget to 2,048 / 1,856 B gzip / Brotli
+  (measured 2,012 / 1,817); `core-runtime` stays within its unchanged `2,048 /
+  1,792` budget (`2,019 / 1,778`).
+
 - `reconcile(target, next, options?)` and `store(initial, { key })` SSR
   serialization / client hydration adoption in `@purityjs/core/store`
   ([ADR 0055](./docs/decisions/0055-property-store.md) slice 2): adopts keyed

@@ -57,8 +57,8 @@
       "brotliBytes": 2688
     },
     "core-boundary": {
-      "gzipBytes": 1344,
-      "brotliBytes": 1216
+      "gzipBytes": 2048,
+      "brotliBytes": 1856
     },
     "core-loading": {
       "gzipBytes": 1472,

@@ -3,7 +3,7 @@
 // ---------------------------------------------------------------------------
 
 import { watch, watchEffectInternal } from '@purityjs/signals';
-import { setDSDHydrator, setIsHydratingHook } from '../hooks.ts';
+import { setDSDHydrator, setIsHydratingHook, setWithHydrationHook } from '../hooks.ts';
 import { installControlHydration } from '../control/hydrate.ts';
 import { hydratePendingCustomElements } from './hydrate-elements.ts';
 
@@ -64,6 +64,7 @@ export function enableDomHydration(): void {
   if (domHydrationInstalled) return;
   domHydrationInstalled = true;
   setIsHydratingHook(isHydrating);
+  setWithHydrationHook(withHydration);
   installControlHydration();
   setDSDHydrator({
     hydrateShadow(shadow, renderInContext) {
@@ -107,10 +108,19 @@ export function exitHydration(): void {
 }
 
 /**
- * Run `fn` with hydration mode entered, guaranteeing the counter is restored
- * even if `fn` throws.
+ * Run `fn` with hydration mode entered (or paused when `active` is `false`),
+ * guaranteeing the counter is restored even if `fn` throws.
  */
-export function withHydration<T>(fn: () => T): T {
+export function withHydration<T>(fn: () => T, active = true): T {
+  if (!active) {
+    const prev = hydrating;
+    hydrating = 0;
+    try {
+      return fn();
+    } finally {
+      hydrating = prev;
+    }
+  }
   enterHydration();
   try {
     return fn();
@@ -188,9 +198,10 @@ export function inflateDeferred(
   target: Node,
   skipFirstNode = false,
   createIfEmpty = false,
+  startNode?: Node | null,
 ): Node {
-  stripSuspenseMarkers(target);
-  const first = target.firstChild;
+  if (startNode === undefined) stripSuspenseMarkers(target);
+  const first = startNode === undefined ? target.firstChild : startNode;
   const firstNode = skipFirstNode && first?.nodeName === 'STYLE' ? first.nextSibling : first;
   if (!firstNode && (deferred.create || createIfEmpty)) {
     target.appendChild(createDeferred(deferred));

@@ -126,6 +126,15 @@ export function isHydratingPassive(): boolean {
   return isHydratingHook !== null && isHydratingHook();
 }
 
+export type WithHydrationFn = <T>(fn: () => T, active?: boolean) => T;
+
+export let withHydrationHook: WithHydrationFn | null = null;
+
+/** @internal */
+export function setWithHydrationHook(fn: WithHydrationFn | null): void {
+  withHydrationHook = fn;
+}
+
 export type DSDShadowRenderFn = () => { result: Node | DocumentFragment };
 
 export interface DSDHydrator {

@@ -606,6 +606,12 @@ function storeSlice2Example() {
   return next;
 }
 
+function boundarySlice2Example() {
+  const next = structuredClone(storeSlice2Example());
+  next.budgets.packages['core-boundary'] = { gzipBytes: 2048, brotliBytes: 1856 };
+  return next;
+}
+
 function approvedV7Examples() {
   return [
     splitPackageExamples().base,
@@ -613,6 +619,7 @@ function approvedV7Examples() {
     latestSplitExample(),
     ...extendedSplitExamples(),
     storeSlice2Example(),
+    boundarySlice2Example(),
   ];
 }
 
@@ -674,7 +681,11 @@ it('pins current 30-entry budgets independently of historical budget contracts',
 });
 
 it('rejects missing and budget-tampered entries for every additional v7 schema', () => {
-  for (const current of [...extendedSplitExamples(), storeSlice2Example()]) {
+  for (const current of [
+    ...extendedSplitExamples(),
+    storeSlice2Example(),
+    boundarySlice2Example(),
+  ]) {
     const missing = structuredClone(current);
     missing.packages.pop();
     expect(() => compareSizeReports(missing, structuredClone(missing))).toThrow(
@@ -699,6 +710,18 @@ it('rejects missing and budget-tampered entries for every additional v7 schema',
   const missingStore = storeSlice2Example();
   missingStore.packages = missingStore.packages.filter((row) => row.entry !== 'core-store');
   expect(() => compareSizeReports(missingStore, structuredClone(missingStore))).toThrow(
+    /Incomplete v7 coverage/,
+  );
+  const tamperedBoundary = boundarySlice2Example();
+  tamperedBoundary.budgets.packages['core-boundary'].brotliBytes++;
+  expect(() => compareSizeReports(tamperedBoundary, structuredClone(tamperedBoundary))).toThrow(
+    /Missing or changed v7 budgets/,
+  );
+  const missingBoundary = boundarySlice2Example();
+  missingBoundary.packages = missingBoundary.packages.filter(
+    (row) => row.entry !== 'core-boundary',
+  );
+  expect(() => compareSizeReports(missingBoundary, structuredClone(missingBoundary))).toThrow(
     /Incomplete v7 coverage/,
   );
 });

@@ -181,7 +181,7 @@ describe('errorBoundary() on the server', () => {
           () => html`<p>failed</p>`,
         )}</div>`,
     );
-    expect(out).toBe('<div><!--[--><p>ok</p><!--]--></div>');
+    expect(out).toBe('<div><!--[--><!--eb:v--><p>ok</p><!--/eb--><!--]--></div>');
   });
 
   it('renders the fallback on a synchronous throw', async () => {
@@ -194,7 +194,30 @@ describe('errorBoundary() on the server', () => {
           (error) => html`<p>${(error as Error).message}</p>`,
         )}</div>`,
     );
-    expect(out).toBe('<div><!--[--><p><!--[-->server view<!--]--></p><!--]--></div>');
+    expect(out).toBe(
+      '<div><!--[--><!--eb:f--><p><!--[-->server view<!--]--></p><!--/eb--><!--]--></div>',
+    );
+  });
+
+  it('escalates a throwing fallback to an outer errorBoundary()', async () => {
+    const out = await renderToString(
+      () =>
+        html`<div>${errorBoundary(
+          () =>
+            errorBoundary(
+              () => {
+                throw new Error('inner view');
+              },
+              () => {
+                throw new Error('inner fallback');
+              },
+            ),
+          (error) => html`<p>${(error as Error).message}</p>`,
+        )}</div>`,
+    );
+    expect(out).toBe(
+      '<div><!--[--><!--eb:f--><p><!--[-->inner fallback<!--]--></p><!--/eb--><!--]--></div>',
+    );
   });
 });
 

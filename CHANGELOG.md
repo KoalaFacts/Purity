@@ -4,6 +4,16 @@
 
 ### Added
 
+- `asyncCompute(fn, { key })` SSR priming and client hydration continuity
+  ([ADR 0054](./docs/decisions/0054-async-derivation.md) slice 3): awaits keyed
+  Promise and `AsyncIterable` derivations across `renderToString`,
+  `renderToStream`, and `suspense()` SSR passes (isolated under
+  `__purity_async__:<key>` in the hydration payload), supports reactive key
+  getters, and adopts primed values synchronously during `hydrate()` with zero
+  initial client fetches and retained refetch continuity. Updated `core-async`
+  budget to 768 / 640 B gzip / Brotli (measured 703 / 630); `ssr` stays within
+  its unchanged `9,856 / 8,960` budget (`8,727 / 7,905`).
+
 - `errorBoundary(view, fallback)` SSR boundary markers (`<!--eb:v-->` /
   `<!--eb:f-->`) and client `hydrate()` adoption
   ([ADR 0056](./docs/decisions/0056-error-boundary.md) slice 2): adopts

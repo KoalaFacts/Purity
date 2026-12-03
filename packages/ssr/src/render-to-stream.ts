@@ -31,7 +31,7 @@ import {
   pushSSRRenderContext,
 } from '@purityjs/core/ssr-bridge';
 import { valueToHtml } from './runtime.ts';
-import { createRenderContext, createRenderSession } from './render-session.ts';
+import { createRenderContext, createRenderSession, isSSRPending } from './render-session.ts';
 import { boundaryDeadline } from './boundary-deadline.ts';
 import { ensureSSRComponentRendererInstalled } from './component.ts';
 import { renderCancellation } from './render-cancellation.ts';
@@ -428,6 +428,8 @@ async function renderShell(
     pushSSRRenderContext(ctx);
     try {
       html = valueToHtml(component());
+    } catch (err) {
+      if (!isSSRPending(err, ctx)) throw err;
     } finally {
       popSSRRenderContext();
     }
@@ -580,35 +582,40 @@ async function renderBoundary(
     try {
       html = valueToHtml(viewTimedOut ? boundary.fallback() : boundary.view());
     } catch (err) {
-      reportError(err, viewTimedOut ? 'fallback' : 'view');
-      if (viewTimedOut) {
-        cancelSSRBoundary(ctx, -1, err);
-        // Fallback also threw inside the boundary. Return null so the
-        // streaming loop skips this boundary's chunk — the shell already
-        // rendered (its own pass-1 call to) the fallback, and replacing
-        // it with empty content would wipe what the user can see.
-        console.error(
-          `[Purity] renderToStream: boundary ${boundaryId} fallback threw; ` +
-            'leaving the shell fallback in place.',
-          err,
-        );
-        viewThrewAndExhausted = true;
+      if (!viewTimedOut && isSSRPending(err, ctx)) {
+        // Keyed asyncCompute() started an SSR fetch and threw PendingError;
+        // await ctx.pendingPromises below and retry on the next pass.
       } else {
-        console.error(
-          `[Purity] renderToStream: boundary ${boundaryId} view threw; ` +
-            'rendering fallback for this boundary.',
-          err,
-        );
-        // Mark the boundary as cancelled so any resource() registered
-        // inside view() before the throw — whose fetcher is still in
-        // flight — has its `.then()` short-circuit instead of writing
-        // into the boundary-scoped `resolvedDataByKey` we'd otherwise
-        // serialize alongside the retry's fallback chunk. Mirrors the
-        // sync-SSR fix in `control.ts` so streaming and non-streaming
-        // agree on what "this boundary's resources are stale" means.
-        cancelSSRBoundary(ctx, 0, err);
-        viewTimedOut = true;
-        viewThrewNeedsRetry = true;
+        reportError(err, viewTimedOut ? 'fallback' : 'view');
+        if (viewTimedOut) {
+          cancelSSRBoundary(ctx, -1, err);
+          // Fallback also threw inside the boundary. Return null so the
+          // streaming loop skips this boundary's chunk — the shell already
+          // rendered (its own pass-1 call to) the fallback, and replacing
+          // it with empty content would wipe what the user can see.
+          console.error(
+            `[Purity] renderToStream: boundary ${boundaryId} fallback threw; ` +
+              'leaving the shell fallback in place.',
+            err,
+          );
+          viewThrewAndExhausted = true;
+        } else {
+          console.error(
+            `[Purity] renderToStream: boundary ${boundaryId} view threw; ` +
+              'rendering fallback for this boundary.',
+            err,
+          );
+          // Mark the boundary as cancelled so any resource() registered
+          // inside view() before the throw — whose fetcher is still in
+          // flight — has its `.then()` short-circuit instead of writing
+          // into the boundary-scoped `resolvedDataByKey` we'd otherwise
+          // serialize alongside the retry's fallback chunk. Mirrors the
+          // sync-SSR fix in `control.ts` so streaming and non-streaming
+          // agree on what "this boundary's resources are stale" means.
+          cancelSSRBoundary(ctx, 0, err);
+          viewTimedOut = true;
+          viewThrewNeedsRetry = true;
+        }
       }
     } finally {
       // Single pop point. The previous code popped inside the catch

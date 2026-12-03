@@ -59,3 +59,13 @@ export function createRenderContext(
     signal,
   };
 }
+
+/** True when `PendingError` should pause only for an SSR pass retry. */
+export function isSSRPending(err: unknown, ctx: SSRRenderContext, before = 0): boolean {
+  return (
+    err != null &&
+    typeof err === 'object' &&
+    (err as { name?: unknown }).name === 'PendingError' &&
+    ctx.pendingPromises.length > before
+  );
+}

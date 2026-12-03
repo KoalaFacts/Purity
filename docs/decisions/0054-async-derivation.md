@@ -143,3 +143,51 @@ view-level loading boundary, which belongs to SV2-004.
 - A new public entry and budget; the existing entries do not grow.
 - Effects and views that read async values handle `PendingError` until the
   SV2-004 boundary lands; this is documented next to the API.
+
+## Slice 3 — SSR priming and hydration continuity
+
+Added optional `{ key }` (`AsyncComputeOptions`: static string or reactive
+getter) to `asyncCompute(fn, options?)` in `@purityjs/core/async` for SSR
+priming and synchronous client hydration adoption, together with multi-pass
+`PendingError` handling in `@purityjs/ssr` (`renderToString`, `renderToStream`,
+and `suspense()`).
+
+### Server priming and hydration contract
+
+- **Key isolation:** Server-resolved values are stored under
+  `__purity_async__:<key>` in `SSRRenderContext.resolvedDataByKey` and errors in
+  `resolvedErrorsByKey`, sharing the serialized `<script id="__purity_resources__">`
+  (and per-boundary `<script id="__purity_resources_N__">`) transport without
+  colliding with `resource(..., { key })` or `store(..., { key })` keys.
+- **Multi-pass `PendingError` retry:** On pass 1, reading an uncached keyed
+  `asyncCompute` registers its SSR fetch (with request/boundary `AbortSignal`
+  and `boundaryIdStack` scoping) into `pendingPromises` and throws
+  `PendingError`. `renderToString`, `renderToStream` shells and boundaries,
+  and synchronous `suspense()` placeholders await the registered promise(s) and
+  retry on subsequent passes without logging false errors. Chained keyed
+  `asyncCompute` instances resolve iteratively across passes, `AsyncIterable`
+  sources capture their first yielded value and close the server iterator cleanly,
+  and pass-2 rejections surface to enclosing `errorBoundary()` / SSR callers.
+- **Client continuity:** On the client, `asyncCompute` evaluates its static or
+  reactive `key` before the first fetch; if `consumeHydrationValue` finds a
+  primed value (including `0`, `false`, `""`, and `null`), the initial run
+  settles synchronously with `pending() === false` and zero client fetches,
+  preserving live SSR DOM. Subsequent reactive key changes trigger normal
+  refetches while retaining the primed value.
+- **Zero browser SSR overhead:** In `"browser"` builds (`__SSR__ = false`),
+  `ENABLE_SSR` dead-code-eliminates the server priming branch cleanly.
+
+### Acceptance tests and budget impact
+
+- `packages/ssr/tests/async-compute-ssr.test.ts` (7 cases): keyed Promise
+  priming & 0-fetch hydration, reactive getter `key` refetch with retained
+  content, chained keyed `asyncCompute()` across passes, `AsyncIterable` first
+  yield priming & iterator cleanup, pass-2 rejection to `errorBoundary()` /
+  uncaught reject, `renderToStream()` + `suspense()` boundary payload, key
+  namespace isolation, falsy JSON values, and synchronous return values.
+- `scripts/declaration-consumers/core.ts`: `AsyncComputeOptions` + `@ts-expect-error`
+  negative contract.
+- Bundle size: `core-async` measured `1,217` raw / `703` gzip / `630` Brotli
+  bytes (updated budget `768` gzip / `640` Brotli); `ssr` measured `23,641` raw /
+  `8,727` gzip / `7,905` Brotli (within unchanged `9,856 / 8,960` budget); no
+  other package entry or app fixture exceeded its budget.

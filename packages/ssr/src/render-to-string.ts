@@ -15,7 +15,7 @@
 
 import { popSSRRenderContext, pushSSRRenderContext } from '@purityjs/core/ssr-bridge';
 import { valueToHtml } from './runtime.ts';
-import { createRenderContext, createRenderSession } from './render-session.ts';
+import { createRenderContext, createRenderSession, isSSRPending } from './render-session.ts';
 import { boundaryDeadline } from './boundary-deadline.ts';
 import { ensureSSRComponentRendererInstalled } from './component.ts';
 import { buildResourceScript } from './resource-script.ts';
@@ -178,6 +178,8 @@ async function renderString(
     pushSSRRenderContext(ctx);
     try {
       html = valueToHtml(component());
+    } catch (err) {
+      if (!isSSRPending(err, ctx)) throw err;
     } finally {
       // Pop in a finally so a synchronous throw inside the user component
       // doesn't escape the pass boundary with the context still on the

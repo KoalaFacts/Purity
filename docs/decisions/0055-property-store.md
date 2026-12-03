@@ -89,3 +89,70 @@ directly.
   measured 983 / 894). No existing entry changes size.
 - Numbering: first proposed as 0054; renumbered to 0055 because SV2-003's
   ADR 0054 (async derivation) merged first.
+
+## Slice 2 — Keyed snapshot adoption and SSR hydration
+
+Added `reconcile(target, next, options?)` and `store(initial, { key })` SSR
+serialization and client hydration adoption in `@purityjs/core/store`, plus a
+type-only widening of `eachSSR()`'s `listAccessor` parameter to accept
+`readonly T[]` directly.
+
+### Keyed snapshot adoption (`reconcile`)
+
+- `reconcile(draft, next, options?)` diffs a plain object/array snapshot into a
+  store draft (or plain store target) inside one `batch()` and `untracked()`
+  pass, returning `target`.
+- Array elements and nested keyed object properties match by `options.key`
+  (default `'id'`, supporting property keys, selector functions, or `null` for
+  positional element-by-element diffing). Matched objects keep their raw
+  reference and cached view proxy identity, and unchanged fields emit zero
+  notifications.
+- Falsy keys `0` and `''` count as valid keys (`null`/`undefined` mean
+  unkeyed). Duplicate keys in `next` adopt each existing object at most once
+  (no aliasing). Cycles in `next` terminate via an ancestor map. Frozen nested
+  objects replace cleanly instead of attempting in-place mutation, and
+  non-writable non-configurable properties are skipped.
+- Passing a read-only `StoreView` throws the same `TypeError` as direct writes
+  even when the snapshot is identical. `'__proto__'` keys in untrusted JSON
+  snapshots go through the draft setter and throw `TypeError`.
+- `options.merge` (default `false`) retains absent keys on plain objects when
+  `true` instead of deleting them.
+
+### SSR serialization and hydration (`store(initial, { key })`)
+
+- When `options.key` is provided during SSR (`renderToString` / `renderToStream`),
+  the store records its live plain root in `resolvedDataByKey` under the
+  namespaced `\0purity.store:<key>` prefix so it shares JSON payload escaping,
+  `nonce`, `serializeResources`, and per-boundary streaming without colliding
+  with `resource(..., { key })`.
+- Outside an SSR render pass, `store(initial, { key })` checks
+  `consumeHydrationValue('\0purity.store:' + key)` and, when the cached payload
+  matches object/array kind, adopts a detached plain copy (`clonePlain`) so
+  live store mutations never corrupt rollback/multi-root hydration cache state.
+  In browser builds (`__SSR__ = false`), `getSSRRenderContext()` is
+  dead-code-eliminated.
+
+### Intentional differences in slice 2
+
+- `reconcile()` is an explicit function taking a draft/plain target rather than
+  an argument form of `update()`, keeping `update(draft => ...)` single-shape.
+- SSR hydration is opt-in per store via `{ key }` (no unkeyed positional store
+  table), matching `resource({ key })`'s conditional-branch safety.
+
+### Acceptance tests and budget impact
+
+- `packages/core/tests/store-reconcile.test.ts` (9 tests): keyed entity adoption
+  by `'id'` across reorders/removals/partial updates, `each()` DOM row & edited
+  `<input>` preservation, custom string/symbol/function/`0`/`''`/`null` keys,
+  nested entity ID replacement vs in-place update, `merge` modes, untracked
+  single-batch execution, cycles/duplicate keys/frozen/`__proto__`/read-only
+  view guards, and detached dropped items.
+- `packages/ssr/tests/store-ssr.test.ts` (6 tests): `renderToString` + readonly
+  `each()`, multi-pass SSR serialization + escaping + `nonce` +
+  `serializeResources: false`, namespace isolation with `resource({ key })`,
+  `hydrate()` in-place DOM adoption + `reconcile()` + detached clone rollback,
+  `renderToStream` shell + streaming `suspense()` swap + hydration, and shape
+  mismatch fallback.
+- Bundle size: `core-store` measured `5,102` raw / `1,920` gzip / `1,768` Brotli
+  bytes (updated budget `1,920` gzip / `1,792` Brotli; all 29 other package
+  entries and all 17 app profiles unchanged).

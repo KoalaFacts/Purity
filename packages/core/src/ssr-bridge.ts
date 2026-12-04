@@ -8,6 +8,7 @@ export { setSSRResources } from './resource/dispatch.ts';
 export { withRetry } from './resource/retry.ts';
 export {
   type SSRRenderContext,
+  type SSRRevealGroup,
   cancelSSRBoundary,
   currentBoundaryId,
   getSSRRenderContext,

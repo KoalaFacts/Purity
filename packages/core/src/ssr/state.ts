@@ -12,6 +12,13 @@ export function setSSRMarkup(markup: SSRMarkupHooks): void {
   ssrMarkup = markup;
 }
 
+/** Streaming reveal coordination group collected during an SSR pass. @internal */
+export interface SSRRevealGroup {
+  order: 'forwards' | 'backwards' | 'together';
+  tail?: 'collapsed' | 'hidden';
+  memberIds: number[];
+}
+
 export interface SSRRenderContext {
   pendingPromises: Promise<unknown>[];
   /** True when this pass caught a `PendingError` unwind after queuing work. @internal */
@@ -60,6 +67,8 @@ export interface SSRRenderContext {
    * by position. ADR 0038 Phase 2.
    */
   islandCounter: number;
+  /** Pass-stable island IDs shared across streamed shell and boundary sessions. @internal */
+  islandIds?: Map<string, number>;
   /**
    * Wall-clock timestamp (ms) at which each boundary was first
    * encountered. Survives across passes so deadlines stay anchored to
@@ -114,6 +123,10 @@ export interface SSRRenderContext {
   inlineBoundaries?: Set<number>;
   /** Removed raw-content occurrences; a reused visible occurrence can still stream. @internal */
   hiddenBoundaries?: Set<number>;
+  /** Active stack of enclosing `reveal()` groups during streaming SSR. @internal */
+  revealGroupStack?: SSRRevealGroup[];
+  /** Completed/collected `reveal()` groups for this streaming pass. @internal */
+  revealGroups?: SSRRevealGroup[];
   /**
    * Boundaries deferred for streaming. Populated by `suspense()` when
    * `streamingMode` is on; consumed by `renderToStream` after the

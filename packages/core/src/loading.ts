@@ -18,7 +18,7 @@ import { scheduleMountCallbacks, unmountContext } from './component.ts';
 import { ENABLE_SSR, isHydratingPassive, type RawTextSpan, withHydrationHook } from './hooks.ts';
 import { HostedContext } from './hosted-context.ts';
 import type { DeferredTemplate, HydrateFactory } from './runtime/hydrate-runtime.ts';
-import { getSSRRenderContext, ssrMarkup } from './ssr/state.ts';
+import { getSSRRenderContext, type SSRRevealGroup, ssrMarkup } from './ssr/state.ts';
 
 /** Order in which sibling `loading()` boundaries under `reveal()` appear. */
 export type RevealOrder = 'forwards' | 'backwards' | 'together';
@@ -87,7 +87,25 @@ function withRevealScope<T>(scope: RevealGroup | null, fn: () => T): T {
  * own view/fallback belong only to any inner `reveal()`.
  */
 export function reveal<T>(view: () => T, options?: RevealOptions): T {
-  if (ENABLE_SSR && getSSRRenderContext()) return view();
+  if (ENABLE_SSR) {
+    const ssrCtx = getSSRRenderContext();
+    if (ssrCtx) {
+      if (!ssrCtx.streamingMode) return view();
+      const group: SSRRevealGroup = {
+        order: options?.order ?? 'forwards',
+        tail: options?.tail,
+        memberIds: [],
+      };
+      const stack = (ssrCtx.revealGroupStack ??= []);
+      (ssrCtx.revealGroups ??= []).push(group);
+      stack.push(group);
+      try {
+        return view();
+      } finally {
+        stack.pop();
+      }
+    }
+  }
 
   const order: RevealOrder = options?.order ?? 'forwards';
   const tail = options?.tail;

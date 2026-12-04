@@ -7,6 +7,7 @@ import { contextStack, type SSRRenderContext } from './ssr/state.ts';
 
 export {
   type SSRRenderContext,
+  type SSRRevealGroup,
   cancelSSRBoundary,
   currentBoundaryId,
   getSSRRenderContext,

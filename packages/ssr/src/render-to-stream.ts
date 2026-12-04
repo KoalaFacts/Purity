@@ -25,6 +25,7 @@
 
 import {
   PURITY_SWAP_SOURCE,
+  type SSRRenderContext,
   type SSRRevealGroup,
   cancelSSRBoundary,
   nextSSRBoundaryDeadline,
@@ -32,8 +33,13 @@ import {
   pushSSRRenderContext,
 } from '@purityjs/core/ssr-bridge';
 import { valueToHtml } from './runtime.ts';
-import { createRenderContext, createRenderSession, isSSRPending } from './render-session.ts';
-import { boundaryDeadline } from './boundary-deadline.ts';
+import {
+  awaitPass,
+  createRenderContext,
+  createRenderSession,
+  isSSRPending,
+  reportSuspenseError,
+} from './render-session.ts';
 import { ensureSSRComponentRendererInstalled } from './component.ts';
 import { renderCancellation } from './render-cancellation.ts';
 import { SSRTimeoutError } from './timeout-error.ts';
@@ -42,6 +48,7 @@ import { snapshotRenderOptions, validateRenderOptions } from './render-options.t
 
 const DEFAULT_TIMEOUT = 5000;
 const MAX_PASSES = 10;
+const UNSAFE_TEMPLATE = /<\/template[\s>/]/i;
 
 export interface RenderToStreamOptions {
   /**
@@ -184,6 +191,8 @@ function createStream(
   const serialize = options.serializeResources ?? true;
   const prefix = options.doctype ?? '';
   const nonce = options.nonce;
+  const nestedStreaming = schedule !== inOrder;
+  const concurrencyLimit = (schedule as { limit?: number }).limit ?? Infinity;
   const cancellation = renderCancellation(options.request, options.signal);
   const signal = cancellation.signal;
   const request = options.request;
@@ -194,16 +203,16 @@ function createStream(
   let onAbort: (() => void) | undefined;
   let pendingBoundaries: ShellResult['boundaries'] | undefined;
   let activeShell: ShellResult | undefined;
+  let inFlight = 0;
+  let heldCount = 0;
   type DeferredBoundary = NonNullable<
     ShellResult['boundaries'] extends Map<number, infer V> ? V : never
   >;
-  interface ActiveRevealGroup {
-    order: SSRRevealGroup['order'];
-    memberIds: number[];
+  interface ActiveRevealGroup extends FinalizedRevealGroup {
     settled: Map<number, BoundaryResult | null>;
     cursor: number;
   }
-  const pendingQueue: Array<[number, DeferredBoundary]> = [];
+  const nested = new Map<number, DeferredBoundary>();
   const activeRevealGroups = new Set<ActiveRevealGroup>();
   const memberToGroup = new Map<number, ActiveRevealGroup>();
   // finish() aborts the internal scope after success too; only a consumer or
@@ -215,11 +224,19 @@ function createStream(
     workAbort.abort();
     cancellation.finish();
     pendingBoundaries?.clear();
-    pendingQueue.length = 0;
+    nested.clear();
     memberToGroup.clear();
-    for (const group of activeRevealGroups) group.settled.clear();
+    for (const g of activeRevealGroups) {
+      g.settled.clear();
+      g.collapsedFallbacks?.clear();
+    }
     activeRevealGroups.clear();
-    if (activeShell) releaseShellResources(activeShell);
+    inFlight = 0;
+    heldCount = 0;
+    if (activeShell) {
+      activeShell.islandIds.clear();
+      releaseShellResources(activeShell);
+    }
   }
 
   function* encodeChunks(text: string): Generator<Uint8Array> {
@@ -275,70 +292,95 @@ function createStream(
       yield* encodeChunks(buildShellOutput(shell));
 
       // ----- Boundary chunks ----------------------------------------------
-      // Enqueue root boundaries and drain nested children + reveal groups.
-      const enqueueBoundaries = (
-        boundaries: ShellResult['boundaries'],
-        groups: SSRRevealGroup[],
-      ): void => {
-        for (let i = 0; i < groups.length; i++) {
-          const g = groups[i]!;
-          const memberIds = g.order === 'backwards' ? [...g.memberIds].reverse() : [...g.memberIds];
-          const active: ActiveRevealGroup = {
-            order: g.order,
-            memberIds,
-            settled: new Map(),
-            cursor: 0,
-          };
+      // Pull from nested children first, then live shell boundaries so
+      // shell.boundaries shrinks in place as jobs start.
+      const registerRevealGroups = (groups: FinalizedRevealGroup[]): void => {
+        for (const g of groups) {
+          const active: ActiveRevealGroup = Object.assign(g, { settled: new Map(), cursor: 0 });
           activeRevealGroups.add(active);
-          for (let j = 0; j < memberIds.length; j++) memberToGroup.set(memberIds[j]!, active);
-        }
-        if (boundaries.size > 0) {
-          pendingQueue.unshift(...boundaries);
-          boundaries.clear();
+          for (const id of g.memberIds) memberToGroup.set(id, active);
         }
       };
 
+      const take = (id: number): [number, DeferredBoundary] | undefined => {
+        const map = nested.has(id) ? nested : shell.boundaries;
+        const b = map.get(id);
+        if (!b) return undefined;
+        map.delete(id);
+        return [id, b];
+      };
+
+      const takeGroup = (g: ActiveRevealGroup): [number, DeferredBoundary] | undefined => {
+        for (let i = g.cursor; i < g.memberIds.length; i++) {
+          const mId = g.memberIds[i]!;
+          if (!g.settled.has(mId)) {
+            const hit = take(mId);
+            if (hit) return hit;
+          }
+        }
+        return undefined;
+      };
+
+      let promote: [number, string] | undefined;
       const releaseSettled = (
         id: number,
         result: BoundaryResult | null,
       ): Array<[number, BoundaryResult | null]> => {
-        const group = memberToGroup.get(id);
-        if (!group) return [[id, result]];
-        group.settled.set(id, result);
+        promote = undefined;
+        const g = memberToGroup.get(id);
+        if (!g) return [[id, result]];
+        if (!g.settled.has(id)) heldCount++;
+        g.settled.set(id, result);
         const ready: Array<[number, BoundaryResult | null]> = [];
-        if (group.order === 'together') {
-          if (group.settled.size < group.memberIds.length) return ready;
-          for (let i = 0; i < group.memberIds.length; i++) {
-            const memberId = group.memberIds[i]!;
-            ready.push([memberId, group.settled.get(memberId)!]);
-            memberToGroup.delete(memberId);
-          }
-          group.settled.clear();
-          activeRevealGroups.delete(group);
-          return ready;
-        }
-        while (group.cursor < group.memberIds.length) {
-          const nextId = group.memberIds[group.cursor]!;
-          if (!group.settled.has(nextId)) break;
-          const nextRes = group.settled.get(nextId)!;
-          group.settled.delete(nextId);
+        if (g.order === 'together' && g.settled.size < g.memberIds.length) return ready;
+        while (g.cursor < g.memberIds.length) {
+          const nextId = g.memberIds[g.cursor]!;
+          if (!g.settled.has(nextId)) break;
+          const nextRes = g.settled.get(nextId)!;
+          g.settled.delete(nextId);
+          heldCount--;
           memberToGroup.delete(nextId);
+          g.collapsedFallbacks?.delete(nextId);
           ready.push([nextId, nextRes]);
-          group.cursor++;
+          g.cursor++;
         }
-        if (group.cursor === group.memberIds.length) activeRevealGroups.delete(group);
+        if (g.cursor === g.memberIds.length) {
+          activeRevealGroups.delete(g);
+        } else if (g.collapsedFallbacks && ready.length > 0) {
+          const nextId = g.memberIds[g.cursor]!;
+          const fb = g.collapsedFallbacks.get(nextId);
+          if (fb !== undefined) {
+            g.collapsedFallbacks.delete(nextId);
+            promote = [nextId, fb];
+          }
+        }
         return ready;
       };
 
-      enqueueBoundaries(shell.boundaries, shell.revealGroups);
+      registerRevealGroups(shell.revealGroups);
 
       // Dynamic pull-driven iterator so nested child boundaries enqueued when a
-      // parent settles can be pulled within the active schedule() pass.
+      // parent settles can be pulled within the active schedule() pass while
+      // bounding inFlight + heldCount to concurrencyLimit.
       const jobs: IterableIterator<[number, () => Promise<BoundaryResult | null>]> = {
         next(): IteratorResult<[number, () => Promise<BoundaryResult | null>]> {
-          while (pendingQueue.length > 0) {
+          while (nested.size > 0 || shell.boundaries.size > 0) {
             if (isAborted()) return { value: undefined, done: true };
-            const [id, boundary] = pendingQueue.shift()!;
+            const saturated = inFlight + heldCount >= concurrencyLimit;
+            if (saturated && inFlight > 0) return { value: undefined, done: true };
+            let entry: [number, DeferredBoundary] | undefined;
+            if (saturated) {
+              for (const g of activeRevealGroups) {
+                if (g.order === 'together' && g.settled.size > 0 && (entry = takeGroup(g))) break;
+              }
+            }
+            if (!entry) {
+              const headId = (nested.size > 0 ? nested : shell.boundaries).keys().next().value!;
+              const g = memberToGroup.get(headId);
+              entry = (g?.order === 'backwards' && takeGroup(g)) || take(headId);
+            }
+            if (!entry) return { value: undefined, done: true };
+            const [id, boundary] = entry;
             // Defense-in-depth: validate integer boundary id before emitting
             // `<script>__purity_swap(N)`.
             if (!Number.isSafeInteger(id) || id < 0) {
@@ -349,6 +391,7 @@ function createStream(
               );
               continue;
             }
+            inFlight++;
             return {
               value: [
                 id,
@@ -360,6 +403,8 @@ function createStream(
                     request,
                     workAbort.signal,
                     shell.boundaryIds,
+                    shell.islandIds,
+                    nestedStreaming,
                   ),
               ],
               done: false,
@@ -372,34 +417,28 @@ function createStream(
         },
       };
 
-      while (pendingQueue.length > 0 && !isAborted()) {
+      while ((nested.size > 0 || shell.boundaries.size > 0) && !isAborted()) {
         for await (const [id, result] of schedule(jobs)) {
+          inFlight--;
           if (isAborted()) break;
           for (const [emitId, emitResult] of releaseSettled(id, result)) {
             if (isAborted()) break;
             // null signals "boundary couldn't produce content; leave fallback."
             if (emitResult === null) continue;
-            if (/<\/template[\s>/]/i.test(emitResult.html)) {
-              console.error(
-                `[Purity] renderToStream: boundary ${emitId} HTML contained </template>; ` +
-                  'refusing to emit chunk to prevent <template> breakout. Leaving shell fallback in place.',
-              );
-              continue;
-            }
-            let chunk = `<template id="purity-s-${emitId}">${emitResult.html}</template>`;
-            if (serialize) {
-              const cache = buildBoundaryResourceScript(
-                emitId,
-                emitResult.resolvedDataByKey,
-                nonce,
-              );
-              if (cache) chunk += cache;
-            }
-            chunk += scriptTag(`__purity_swap(${emitId});`, nonce);
+            const cache = serialize
+              ? buildBoundaryResourceScript(emitId, emitResult.resolvedDataByKey, nonce)
+              : '';
+            const chunk = formatSwapChunk(emitId, emitResult.html, nonce, cache);
+            if (chunk === null) continue;
             yield* encodeChunks(chunk);
-            if (emitResult.boundaries.size > 0) {
-              enqueueBoundaries(emitResult.boundaries, emitResult.revealGroups);
-            }
+            for (const child of emitResult.boundaries) nested.set(child[0], child[1]);
+            emitResult.boundaries.clear();
+            if (emitResult.revealGroups.length > 0) registerRevealGroups(emitResult.revealGroups);
+          }
+          if (promote && !isAborted()) {
+            const promoChunk = formatSwapChunk(promote[0], promote[1], nonce);
+            promote = undefined;
+            if (promoChunk !== null) yield* encodeChunks(promoChunk);
           }
         }
       }
@@ -456,41 +495,64 @@ function releaseShellResources(shell: ShellResult): void {
   for (const key of Object.keys(shell.resolvedDataByKey)) delete shell.resolvedDataByKey[key];
 }
 
-function collapseBoundaryBody(html: string, id: number): string {
-  const open = `<!--s:${id}-->`;
-  const close = `<!--/s:${id}-->`;
-  const start = html.indexOf(open);
-  if (start === -1) return html;
-  const bodyStart = start + open.length;
-  const end = html.indexOf(close, bodyStart);
-  if (end === -1) return html;
-  return `${html.slice(0, bodyStart)}${html.slice(end)}`;
+function formatSwapChunk(
+  id: number,
+  bodyHtml: string,
+  nonce: string | undefined,
+  cacheScript = '',
+): string | null {
+  if (UNSAFE_TEMPLATE.test(bodyHtml)) {
+    console.error(
+      `[Purity] renderToStream: boundary ${id} HTML contained </template>; ` +
+        'refusing to emit chunk to prevent <template> breakout. Leaving shell fallback in place.',
+    );
+    return null;
+  }
+  return `<template id="purity-s-${id}">${bodyHtml}</template>${cacheScript}${scriptTag(`__purity_swap(${id});`, nonce)}`;
 }
 
-function finalizeRevealGroups(
+interface FinalizedRevealGroup extends SSRRevealGroup {
+  collapsedFallbacks?: Map<number, string>;
+}
+
+function finalizePass(
   html: string,
-  groups: SSRRevealGroup[] | undefined,
+  ctx: SSRRenderContext,
   boundaries: ShellResult['boundaries'],
-): { html: string; groups: SSRRevealGroup[] } {
+): { html: string; groups: FinalizedRevealGroup[] } {
+  if (ctx.hiddenBoundaries) {
+    const visible = new Set(Array.from(html.matchAll(/<!--s:(\d+)-->/g), (m) => Number(m[1])));
+    for (const id of ctx.hiddenBoundaries) if (!visible.has(id)) boundaries.delete(id);
+  }
+  const groups = ctx.revealGroups;
   if (!groups?.length) return { html, groups: [] };
-  const active: SSRRevealGroup[] = [];
-  for (let i = 0; i < groups.length; i++) {
-    const g = groups[i]!;
-    const seen = new Set<number>();
+  const active: FinalizedRevealGroup[] = [];
+  for (const g of groups) {
     const memberIds: number[] = [];
-    for (let j = 0; j < g.memberIds.length; j++) {
-      const id = g.memberIds[j]!;
-      if (!seen.has(id) && boundaries.has(id)) {
-        seen.add(id);
-        memberIds.push(id);
+    for (const id of g.memberIds) {
+      if (boundaries.has(id) && !memberIds.includes(id)) memberIds.push(id);
+    }
+    let collapsedFallbacks: Map<number, string> | undefined;
+    if (memberIds.length > 1) {
+      if (g.order === 'backwards') memberIds.reverse();
+      if (g.tail === 'collapsed') {
+        for (let i = 1; i < memberIds.length; i++) {
+          const mId = memberIds[i]!;
+          const open = `<!--s:${mId}-->`;
+          const start = html.indexOf(open);
+          const bodyStart = start + open.length;
+          const end = start === -1 ? -1 : html.indexOf(`<!--/s:${mId}-->`, bodyStart);
+          if (end !== -1) {
+            const body = html.slice(bodyStart, end);
+            html = `${html.slice(0, bodyStart)}${html.slice(end)}`;
+            if (g.order !== 'together' && body && !UNSAFE_TEMPLATE.test(body)) {
+              (collapsedFallbacks ??= new Map()).set(mId, body);
+            }
+          }
+        }
       }
+      active.push({ order: g.order, tail: g.tail, memberIds, collapsedFallbacks });
     }
-    if (g.tail === 'collapsed' && memberIds.length > 1) {
-      const collapseIds = g.order === 'backwards' ? memberIds.slice(0, -1) : memberIds.slice(1);
-      for (let j = 0; j < collapseIds.length; j++)
-        html = collapseBoundaryBody(html, collapseIds[j]!);
-    }
-    if (memberIds.length > 1) active.push({ order: g.order, tail: g.tail, memberIds });
   }
   return { html, groups: active };
 }
@@ -503,6 +565,7 @@ interface ShellResult {
   resolvedData: unknown[];
   resolvedDataByKey: Record<string, unknown>;
   boundaryIds: Map<string, number>;
+  islandIds: Map<string, number>;
   boundaries: Map<
     number,
     {
@@ -512,7 +575,7 @@ interface ShellResult {
       onError?: (err: unknown, info: { boundaryId: number; phase: string }) => void;
     }
   >;
-  revealGroups: SSRRevealGroup[];
+  revealGroups: FinalizedRevealGroup[];
 }
 
 async function renderShell(
@@ -523,7 +586,8 @@ async function renderShell(
 ): Promise<ShellResult> {
   ensureSSRComponentRendererInstalled();
   const start = Date.now();
-  const session = createRenderSession();
+  const islandIds = new Map<string, number>();
+  const session = createRenderSession(undefined, islandIds);
   const { resolvedData, resolvedDataByKey, boundaryIds } = session;
   const inlineBoundaries = new Set<number>();
   const streamingBoundaries: ShellResult['boundaries'] = new Map();
@@ -561,13 +625,7 @@ async function renderShell(
           throw new SSRTimeoutError('shell', timeout, '[Purity] renderToStream shell timed out.');
         continue;
       }
-      if (ctx.hiddenBoundaries) {
-        const visible = new Set(
-          Array.from(html.matchAll(/<!--s:(\d+)-->/g), (match) => Number(match[1])),
-        );
-        for (const id of ctx.hiddenBoundaries) if (!visible.has(id)) streamingBoundaries.delete(id);
-      }
-      const finalized = finalizeRevealGroups(html, ctx.revealGroups, streamingBoundaries);
+      const finalized = finalizePass(html, ctx, streamingBoundaries);
       return {
         html: finalized.html,
         head: (ctx.head ?? []).join(''),
@@ -576,6 +634,7 @@ async function renderShell(
         resolvedData,
         resolvedDataByKey,
         boundaryIds,
+        islandIds,
         boundaries: streamingBoundaries,
         revealGroups: finalized.groups,
       };
@@ -594,36 +653,15 @@ async function renderShell(
 
     let timedOut = false;
     const prevResolvedKeys = Object.keys(resolvedDataByKey).length;
-    // Clear the loser timer so it doesn't stay armed (and keep the event
-    // loop alive) for `remaining` ms after the resources already settled.
-    // try/finally so the clear happens even when Promise.all rejects —
-    // the post-await clear was previously skipped on the throw path.
-    let clearDeadline: (() => void) | undefined;
-    let onAbort: (() => void) | undefined;
-    try {
-      const waits: Promise<unknown>[] = [
-        Promise.all(ctx.pendingPromises),
-        new Promise<void>((resolve) => {
-          clearDeadline = boundaryDeadline(ctx, start + timeout, (id) => {
-            timedOut = id === undefined;
-            resolve();
-          });
-        }),
-      ];
-      if (signal) {
-        waits.push(
-          new Promise<never>((_, reject) => {
-            onAbort = () => reject(signal.reason);
-            signal.addEventListener('abort', onAbort, { once: true });
-            if (signal.aborted) onAbort();
-          }),
-        );
-      }
-      await Promise.race(waits);
-    } finally {
-      clearDeadline?.();
-      if (signal && onAbort) signal.removeEventListener('abort', onAbort);
-    }
+    await awaitPass(
+      ctx,
+      start + timeout,
+      signal,
+      (id) => {
+        timedOut = id === undefined;
+      },
+      true,
+    );
     if (timedOut) {
       throw new SSRTimeoutError(
         'shell',
@@ -647,10 +685,9 @@ async function renderShell(
 
 interface BoundaryResult {
   html: string;
-  resolvedData: unknown[];
   resolvedDataByKey: Record<string, unknown>;
   boundaries: ShellResult['boundaries'];
-  revealGroups: SSRRevealGroup[];
+  revealGroups: FinalizedRevealGroup[];
 }
 
 async function renderBoundary(
@@ -660,10 +697,12 @@ async function renderBoundary(
   request: Request | undefined,
   signal: AbortSignal,
   boundaryIds: Map<string, number>,
+  islandIds: Map<string, number>,
+  nestedStreaming: boolean,
 ): Promise<BoundaryResult | null> {
   const start = Date.now();
-  const session = createRenderSession(boundaryIds);
-  const { resolvedData, resolvedDataByKey, boundaryDeadlines } = session;
+  const session = createRenderSession(boundaryIds, islandIds);
+  const { resolvedDataByKey, boundaryDeadlines } = session;
   const inlineBoundaries = new Set<number>();
   const childBoundaries: ShellResult['boundaries'] = new Map();
   // View deadlines retain the shell's first-encounter clock. Fallbacks
@@ -676,16 +715,7 @@ async function renderBoundary(
   boundaryDeadlines.set(-1, renderDeadline);
 
   const reportError = (err: unknown, phase: string): void => {
-    if (boundary.onError) {
-      try {
-        boundary.onError(err, { boundaryId, phase });
-      } catch (hookErr) {
-        console.error(
-          `[Purity] suspense() onError hook threw (boundary ${boundaryId}, phase ${phase}):`,
-          hookErr,
-        );
-      }
-    }
+    reportSuspenseError(boundary.onError, boundaryId, err, phase);
   };
   const timeoutErr = () => new DOMException('Suspense boundary timed out', 'TimeoutError');
 
@@ -704,7 +734,7 @@ async function renderBoundary(
     ctx.boundaryAborts = session.boundaryAborts;
     ctx.boundaryPath = `stream:${boundaryId}/${viewTimedOut ? 'fallback' : 'view'}`;
     ctx.boundaryIdStack = [viewTimedOut ? -1 : 0];
-    if (!viewTimedOut) {
+    if (nestedStreaming && !viewTimedOut) {
       ctx.streamingMode = true;
       ctx.streamingBoundaries = childBoundaries;
       ctx.inlineBoundaries = inlineBoundaries;
@@ -770,37 +800,23 @@ async function renderBoundary(
     }
 
     if (ctx.pendingPromises.length === 0) {
-      if (!viewTimedOut) {
-        if (inlineBoundaries.size !== inlineCount) {
-          if (Date.now() >= viewDeadline) {
-            cancelSSRBoundary(ctx, 0, timeoutErr());
-            reportError(undefined, 'timeout');
-            viewTimedOut = true;
-            pass++;
-          }
-          continue;
+      if (!viewTimedOut && inlineBoundaries.size !== inlineCount) {
+        if (Date.now() >= viewDeadline) {
+          cancelSSRBoundary(ctx, 0, timeoutErr());
+          reportError(undefined, 'timeout');
+          viewTimedOut = true;
+          pass++;
         }
-        if (ctx.hiddenBoundaries) {
-          const visible = new Set(
-            Array.from(html.matchAll(/<!--s:(\d+)-->/g), (match) => Number(match[1])),
-          );
-          for (const id of ctx.hiddenBoundaries) if (!visible.has(id)) childBoundaries.delete(id);
-        }
-        const finalized = finalizeRevealGroups(html, ctx.revealGroups, childBoundaries);
-        return {
-          html: finalized.html,
-          resolvedData,
-          resolvedDataByKey,
-          boundaries: childBoundaries,
-          revealGroups: finalized.groups,
-        };
+        continue;
       }
+      const finalized = viewTimedOut
+        ? { html, groups: [] }
+        : finalizePass(html, ctx, childBoundaries);
       return {
-        html,
-        resolvedData,
+        html: finalized.html,
         resolvedDataByKey,
-        boundaries: new Map(),
-        revealGroups: [],
+        boundaries: childBoundaries,
+        revealGroups: finalized.groups,
       };
     }
 
@@ -828,31 +844,18 @@ async function renderBoundary(
 
     let expiredId: number | undefined;
     let raceTimedOut = false;
-    let clearDeadline: (() => void) | undefined;
-    let onAbort: (() => void) | undefined;
     const prevResolvedKeys = Object.keys(resolvedDataByKey).length;
-    try {
-      await Promise.race([
-        Promise.all(ctx.pendingPromises),
-        new Promise<void>((resolve) => {
-          clearDeadline = boundaryDeadline(ctx, renderDeadline, (id) => {
-            raceTimedOut = true;
-            expiredId = id;
-            if (id === undefined) cancelSSRBoundary(ctx, viewTimedOut ? -1 : 0, timeoutErr());
-            resolve();
-          });
-        }),
-        new Promise<void>((resolve) => {
-          onAbort = resolve;
-          signal.addEventListener('abort', onAbort, { once: true });
-          if (signal.aborted) onAbort();
-        }),
-      ]);
-    } finally {
-      // try/finally so the clear runs even when Promise.all rejects.
-      clearDeadline?.();
-      if (onAbort) signal.removeEventListener('abort', onAbort);
-    }
+    await awaitPass(
+      ctx,
+      renderDeadline,
+      signal,
+      (id) => {
+        raceTimedOut = true;
+        expiredId = id;
+        if (id === undefined) cancelSSRBoundary(ctx, viewTimedOut ? -1 : 0, timeoutErr());
+      },
+      false,
+    );
     if (signal.aborted) return null;
     if (raceTimedOut) {
       if (expiredId !== undefined && expiredId > 0) {

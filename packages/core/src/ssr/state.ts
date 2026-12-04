@@ -67,6 +67,8 @@ export interface SSRRenderContext {
    * by position. ADR 0038 Phase 2.
    */
   islandCounter: number;
+  /** Pass-stable island IDs shared across streamed shell and boundary sessions. @internal */
+  islandIds?: Map<string, number>;
   /**
    * Wall-clock timestamp (ms) at which each boundary was first
    * encountered. Survives across passes so deadlines stay anchored to

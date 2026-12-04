@@ -21,16 +21,19 @@
 
 - Nested boundary independent streaming and streaming `reveal()` ordering groups
   ([ADR 0062](./docs/decisions/0062-independent-boundary-progress.md) `SV2-009`
-  slice 2): `renderToStream()` and `renderToStreamResponse()` now keep nested
-  `suspense()` boundaries streaming independently (depth-first queue for
-  default order, concurrent slot pulling for `boundaryConcurrency(n)`) once
-  their parent chunk swaps in, while keeping raw-content descendants inline and
-  isolating outer timeouts/throws. `reveal(view, { order, tail })` now
-  coordinates sibling streamed `suspense()` chunks across `'forwards'`,
-  `'backwards'`, and `'together'` with `'hidden'` / `'collapsed'` shell
-  fallbacks and zero browser bytes in `core-loading` (`2,568 / 2,330` B
-  unchanged); `ssr` stays within its unchanged `9,856 / 8,960` B budget
-  (`9,657 / 8,720`), `ssr-concurrency` stays `380 / 320` B.
+  slice 2): `renderToStream()` and `renderToStreamResponse()` keep default
+  inline nested boundaries when `options.boundaries` is omitted, and stream
+  nested `suspense()` boundaries independently with `boundaryConcurrency(n)` once
+  their parent chunk swaps in (keeping raw-content descendants inline, isolating
+  outer timeouts/throws, and preserving unique pass-stable `island()` IDs across
+  streamed sessions). `reveal(view, { order, tail })` coordinates sibling
+  streamed `suspense()` chunks across `'forwards'`, `'backwards'`, and
+  `'together'` with `'hidden'` / `'collapsed'` fallbacks (isolating fallback
+  children, enforcing `inFlight + held <= limit`, and promoting collapsed
+  fallbacks as the cursor advances) with zero browser bytes in `core-loading`
+  (`2,568 / 2,330` B unchanged); `ssr` stays within its unchanged `9,856 / 8,960`
+  B budget (`9,843 / 8,917`), `ssr-concurrency` measures `389 / 328` B (budget
+  `448 / 384`).
 
 - `transaction()` integration with `store()` drafts (`tx.update()` /
   `tx.optimisticUpdate()`) and `@purityjs/platform/actions` `optimistic()`

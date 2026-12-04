@@ -19,6 +19,19 @@
 
 ### Added
 
+- Nested boundary independent streaming and streaming `reveal()` ordering groups
+  ([ADR 0062](./docs/decisions/0062-independent-boundary-progress.md) `SV2-009`
+  slice 2): `renderToStream()` and `renderToStreamResponse()` now keep nested
+  `suspense()` boundaries streaming independently (depth-first queue for
+  default order, concurrent slot pulling for `boundaryConcurrency(n)`) once
+  their parent chunk swaps in, while keeping raw-content descendants inline and
+  isolating outer timeouts/throws. `reveal(view, { order, tail })` now
+  coordinates sibling streamed `suspense()` chunks across `'forwards'`,
+  `'backwards'`, and `'together'` with `'hidden'` / `'collapsed'` shell
+  fallbacks and zero browser bytes in `core-loading` (`2,568 / 2,330` B
+  unchanged); `ssr` stays within its unchanged `9,856 / 8,960` B budget
+  (`9,657 / 8,720`), `ssr-concurrency` stays `380 / 320` B.
+
 - `transaction()` integration with `store()` drafts (`tx.update()` /
   `tx.optimisticUpdate()`) and `@purityjs/platform/actions` `optimistic()`
   ([ADR 0059](./docs/decisions/0059-async-transaction.md) slice 3): stages store

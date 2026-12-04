@@ -296,6 +296,7 @@ export function suspenseSSR<T>(
   // body is the fallback rather than the resolved view.
   if (ssrCtx.streamingMode && ssrCtx.streamingBoundaries && !ssrCtx.inlineBoundaries?.has(id)) {
     let body: string;
+    const revealGroup = ssrCtx.revealGroupStack?.at(-1);
     if (isTimedOut) {
       reportError(undefined, 'timeout');
       try {
@@ -305,15 +306,20 @@ export function suspenseSSR<T>(
         body = '';
       }
     } else {
-      try {
-        body = renderFallback();
-      } catch (fallbackErr) {
-        reportError(fallbackErr, 'fallback');
-        console.error(
-          `[Purity] suspense() shell fallback threw (boundary ${id}); emitting empty fallback:`,
-          fallbackErr,
-        );
+      if (revealGroup) revealGroup.memberIds.push(id);
+      if (revealGroup?.tail === 'hidden') {
         body = '';
+      } else {
+        try {
+          body = renderFallback();
+        } catch (fallbackErr) {
+          reportError(fallbackErr, 'fallback');
+          console.error(
+            `[Purity] suspense() shell fallback threw (boundary ${id}); emitting empty fallback:`,
+            fallbackErr,
+          );
+          body = '';
+        }
       }
       // Don't queue boundaries that already timed out — the shell already
       // shows their fallback; there's nothing left to stream.

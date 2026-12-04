@@ -1,6 +1,7 @@
 # 0062: Independent progress for streamed Suspense boundaries
 
-**Status:** Accepted (SV2-009; slice 1 shipped in #372; implementation slices tracked in
+**Status:** Accepted (SV2-009; slice 1 shipped in #372, slice 2 nested streaming &
+`reveal()` ordering groups added; implementation slices tracked in
 [the surpass-Solid ledger](../plans/surpass-solid.md))
 **Date:** 2026-11-08
 
@@ -82,3 +83,52 @@ invalid values are rejected by `boundaryConcurrency()`. The existing `stream-bac
   every existing stream and the memory bound becomes implicit.
 - Render every deferred view eagerly after the shell — rejected: ignores
   consumer backpressure and buffers every chunk.
+
+## Slice 2 — Nested boundary streaming and streaming `reveal()` ordering groups
+
+Extended `renderToStream()` and `renderToStreamResponse()` (`SV2-009` slice 2)
+so nested `suspense()` boundaries stream independently after their enclosing
+parent boundary swaps into the DOM, and `reveal(view, { order, tail })`
+coordinates sibling streamed `suspense()` boundaries across both shell and
+nested deferred views.
+
+### Nested streaming and reveal contract
+
+- **Nested independent progress:** Inside `renderBoundary()`, non-timed-out
+  view passes run with `ctx.streamingMode = true`, collecting nested deferred
+  `suspense()` boundaries under `boundaryPath` (`stream:<parentId>/view/...`)
+  while still keeping raw-content nested boundaries (`<textarea>`, `<title>`,
+  `<style>`) inline via `inlineBoundaries` and pruning `hiddenBoundaries`.
+- **Dynamic parent-after-swap queueing:** `createStream()` drives `BoundaryScheduler`
+  with a live pull-based `IterableIterator` backed by `pendingQueue`. Parent
+  child boundaries enqueue (via depth-first prepend) **only after** the
+  enclosing parent's `<template>` + `__purity_swap(parentId)` chunk has been
+  emitted and passes `</template` breakout checks — preserving client swap
+  markers and working seamlessly with both default `inOrder` and
+  `boundaryConcurrency(n)` without exceeding bounded concurrency.
+- **Outer fault isolation:** If an outer boundary throws in `view()` or hits its
+  `timeout`, its fallback renders inline (`streamingMode` off) and aborted view
+  children never stream.
+- **Streaming `reveal()` coordination:** `@purityjs/core/loading`'s `reveal()`
+  registers `SSRRevealGroup` entries on `SSRRenderContext` behind `if (ENABLE_SSR)`
+  (0 bytes in browser builds). During streaming, `suspenseSSR` suppresses
+  fallbacks immediately for `tail: 'hidden'` (`<!--s:N--><!--/s:N-->`), and
+  `finalizeRevealGroups()` collapses non-leader fallbacks for `tail: 'collapsed'`
+  (first kept for `'forwards'`/`'together'`, last kept for `'backwards'`).
+  `createStream()` holds settled member chunks in `ActiveRevealGroup` and
+  releases them per `'forwards'`, `'backwards'`, or `'together'` order without
+  blocking independent outside siblings, low concurrency (`limit < members`),
+  or `null`/rejected peers.
+
+### Acceptance tests and budget impact
+
+- `packages/ssr/tests/stream-nested-reveal.test.ts` (18 cases across direct
+  `renderToStream` and `renderToStreamResponse`): independent outer/nested flush,
+  concurrent nested siblings, 3-level nested `hydrate()` with 0 refetches,
+  raw-content inline alongside streamed sibling, inner/outer throw & timeout
+  isolation, `reveal()` `'forwards'`/`'backwards'`/`'together'` + `'hidden'`/`'collapsed'`
+  (top-level and nested inside deferred boundaries), low-concurrency / skipped-peer
+  non-deadlock, and `cancel()`/`abort()` timer cleanup.
+- Zero bundle budget raises: `core-loading` unchanged at `2,568 / 2,330` B,
+  `ssr-concurrency` unchanged at `380 / 320` B, and `ssr` measured
+  `26,278` raw / `9,657` gzip / `8,720` Brotli (within unchanged `9,856 / 8,960`).

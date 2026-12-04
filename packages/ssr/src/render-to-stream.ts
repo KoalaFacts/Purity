@@ -25,6 +25,7 @@
 
 import {
   PURITY_SWAP_SOURCE,
+  type SSRRevealGroup,
   cancelSSRBoundary,
   nextSSRBoundaryDeadline,
   popSSRRenderContext,
@@ -193,6 +194,18 @@ function createStream(
   let onAbort: (() => void) | undefined;
   let pendingBoundaries: ShellResult['boundaries'] | undefined;
   let activeShell: ShellResult | undefined;
+  type DeferredBoundary = NonNullable<
+    ShellResult['boundaries'] extends Map<number, infer V> ? V : never
+  >;
+  interface ActiveRevealGroup {
+    order: SSRRevealGroup['order'];
+    memberIds: number[];
+    settled: Map<number, BoundaryResult | null>;
+    cursor: number;
+  }
+  const pendingQueue: Array<[number, DeferredBoundary]> = [];
+  const activeRevealGroups = new Set<ActiveRevealGroup>();
+  const memberToGroup = new Map<number, ActiveRevealGroup>();
   // finish() aborts the internal scope after success too; only a consumer or
   // external signal cancellation should suppress the final close or error.
   const isAborted = (): boolean => cancelled;
@@ -202,6 +215,10 @@ function createStream(
     workAbort.abort();
     cancellation.finish();
     pendingBoundaries?.clear();
+    pendingQueue.length = 0;
+    memberToGroup.clear();
+    for (const group of activeRevealGroups) group.settled.clear();
+    activeRevealGroups.clear();
     if (activeShell) releaseShellResources(activeShell);
   }
 
@@ -258,70 +275,133 @@ function createStream(
       yield* encodeChunks(buildShellOutput(shell));
 
       // ----- Boundary chunks ----------------------------------------------
-      // The scheduler pulls the next boundary only when it is ready to start
-      // its view, i.e. after the consumer took the previous chunk.
-      function* jobs(): Generator<[number, () => Promise<BoundaryResult | null>]> {
-        for (const [id, boundary] of shell.boundaries) {
-          if (isAborted()) return;
-          // The active boundary leaves the queue. Remove its callbacks so
-          // completed views do not stay pinned by later work.
-          shell.boundaries.delete(id);
-          // Defense-in-depth: even though `id` is typed as `number` from the
-          // Map, validate it's a finite non-negative integer before
-          // interpolating it into an inline `<script>__purity_swap(${id})`
-          // body. If a future refactor lets a non-numeric id slip in, this
-          // prevents code injection through the swap call site.
-          if (!Number.isSafeInteger(id) || id < 0) {
-            console.error(
-              `[Purity] renderToStream: refusing to emit chunk for non-integer boundary id ${String(
-                id,
-              )}; skipping.`,
-            );
-            continue;
+      // Enqueue root boundaries and drain nested children + reveal groups.
+      const enqueueBoundaries = (
+        boundaries: ShellResult['boundaries'],
+        groups: SSRRevealGroup[],
+      ): void => {
+        for (let i = 0; i < groups.length; i++) {
+          const g = groups[i]!;
+          const memberIds = g.order === 'backwards' ? [...g.memberIds].reverse() : [...g.memberIds];
+          const active: ActiveRevealGroup = {
+            order: g.order,
+            memberIds,
+            settled: new Map(),
+            cursor: 0,
+          };
+          activeRevealGroups.add(active);
+          for (let j = 0; j < memberIds.length; j++) memberToGroup.set(memberIds[j]!, active);
+        }
+        if (boundaries.size > 0) {
+          pendingQueue.unshift(...boundaries);
+          boundaries.clear();
+        }
+      };
+
+      const releaseSettled = (
+        id: number,
+        result: BoundaryResult | null,
+      ): Array<[number, BoundaryResult | null]> => {
+        const group = memberToGroup.get(id);
+        if (!group) return [[id, result]];
+        group.settled.set(id, result);
+        const ready: Array<[number, BoundaryResult | null]> = [];
+        if (group.order === 'together') {
+          if (group.settled.size < group.memberIds.length) return ready;
+          for (let i = 0; i < group.memberIds.length; i++) {
+            const memberId = group.memberIds[i]!;
+            ready.push([memberId, group.settled.get(memberId)!]);
+            memberToGroup.delete(memberId);
           }
-          yield [
-            id,
-            () =>
-              renderBoundary(id, boundary, timeout, request, workAbort.signal, shell.boundaryIds),
-          ];
+          group.settled.clear();
+          activeRevealGroups.delete(group);
+          return ready;
         }
-      }
-      for await (const [id, result] of schedule(jobs())) {
-        if (isAborted()) break;
-        // null signals "boundary couldn't produce content; leave the
-        // shell-rendered fallback in place." Without this skip, an
-        // empty <template> + __purity_swap(N) chunk wiped the rendered
-        // fallback DOM (the swap replaces everything between the
-        // markers with the template content — empty content = blank).
-        if (result === null) continue;
-        // Defense-in-depth: branded SSR HTML is supposed to never contain
-        // `</template>` (escHtml escapes `<` in user input, and the
-        // codegen doesn't emit raw `</template>`), but if a future
-        // compiler bug or hand-crafted markSSRHtml() value smuggled one
-        // in, it would break out of the `<template id="purity-s-N">`
-        // wrapper and execute as live markup before the swap script
-        // runs. Refuse to emit such a chunk and leave the shell
-        // fallback in place.
-        if (/<\/template[\s>/]/i.test(result.html)) {
-          console.error(
-            `[Purity] renderToStream: boundary ${id} HTML contained </template>; ` +
-              'refusing to emit chunk to prevent <template> breakout. Leaving shell fallback in place.',
-          );
-          continue;
+        while (group.cursor < group.memberIds.length) {
+          const nextId = group.memberIds[group.cursor]!;
+          if (!group.settled.has(nextId)) break;
+          const nextRes = group.settled.get(nextId)!;
+          group.settled.delete(nextId);
+          memberToGroup.delete(nextId);
+          ready.push([nextId, nextRes]);
+          group.cursor++;
         }
-        let chunk = `<template id="purity-s-${id}">${result.html}</template>`;
-        // Per-boundary resource cache prime (ADR 0006 Phase 6 second-half).
-        // Only the keyed map is meaningful across boundaries — the
-        // positional `ordered` array would collide with the shell's index
-        // space, so we drop it and document keyed resources as the
-        // recommended pattern inside `suspense(view)`. When there's
-        // nothing keyed, skip the script entirely.
-        if (serialize) {
-          const cache = buildBoundaryResourceScript(id, result.resolvedDataByKey, nonce);
-          if (cache) chunk += cache;
+        if (group.cursor === group.memberIds.length) activeRevealGroups.delete(group);
+        return ready;
+      };
+
+      enqueueBoundaries(shell.boundaries, shell.revealGroups);
+
+      // Dynamic pull-driven iterator so nested child boundaries enqueued when a
+      // parent settles can be pulled within the active schedule() pass.
+      const jobs: IterableIterator<[number, () => Promise<BoundaryResult | null>]> = {
+        next(): IteratorResult<[number, () => Promise<BoundaryResult | null>]> {
+          while (pendingQueue.length > 0) {
+            if (isAborted()) return { value: undefined, done: true };
+            const [id, boundary] = pendingQueue.shift()!;
+            // Defense-in-depth: validate integer boundary id before emitting
+            // `<script>__purity_swap(N)`.
+            if (!Number.isSafeInteger(id) || id < 0) {
+              console.error(
+                `[Purity] renderToStream: refusing to emit chunk for non-integer boundary id ${String(
+                  id,
+                )}; skipping.`,
+              );
+              continue;
+            }
+            return {
+              value: [
+                id,
+                () =>
+                  renderBoundary(
+                    id,
+                    boundary,
+                    timeout,
+                    request,
+                    workAbort.signal,
+                    shell.boundaryIds,
+                  ),
+              ],
+              done: false,
+            };
+          }
+          return { value: undefined, done: true };
+        },
+        [Symbol.iterator]() {
+          return jobs;
+        },
+      };
+
+      while (pendingQueue.length > 0 && !isAborted()) {
+        for await (const [id, result] of schedule(jobs)) {
+          if (isAborted()) break;
+          for (const [emitId, emitResult] of releaseSettled(id, result)) {
+            if (isAborted()) break;
+            // null signals "boundary couldn't produce content; leave fallback."
+            if (emitResult === null) continue;
+            if (/<\/template[\s>/]/i.test(emitResult.html)) {
+              console.error(
+                `[Purity] renderToStream: boundary ${emitId} HTML contained </template>; ` +
+                  'refusing to emit chunk to prevent <template> breakout. Leaving shell fallback in place.',
+              );
+              continue;
+            }
+            let chunk = `<template id="purity-s-${emitId}">${emitResult.html}</template>`;
+            if (serialize) {
+              const cache = buildBoundaryResourceScript(
+                emitId,
+                emitResult.resolvedDataByKey,
+                nonce,
+              );
+              if (cache) chunk += cache;
+            }
+            chunk += scriptTag(`__purity_swap(${emitId});`, nonce);
+            yield* encodeChunks(chunk);
+            if (emitResult.boundaries.size > 0) {
+              enqueueBoundaries(emitResult.boundaries, emitResult.revealGroups);
+            }
+          }
         }
-        chunk += scriptTag(`__purity_swap(${id});`, nonce);
-        yield* encodeChunks(chunk);
       }
     } catch (error) {
       workAbort.abort(error);
@@ -376,6 +456,45 @@ function releaseShellResources(shell: ShellResult): void {
   for (const key of Object.keys(shell.resolvedDataByKey)) delete shell.resolvedDataByKey[key];
 }
 
+function collapseBoundaryBody(html: string, id: number): string {
+  const open = `<!--s:${id}-->`;
+  const close = `<!--/s:${id}-->`;
+  const start = html.indexOf(open);
+  if (start === -1) return html;
+  const bodyStart = start + open.length;
+  const end = html.indexOf(close, bodyStart);
+  if (end === -1) return html;
+  return `${html.slice(0, bodyStart)}${html.slice(end)}`;
+}
+
+function finalizeRevealGroups(
+  html: string,
+  groups: SSRRevealGroup[] | undefined,
+  boundaries: ShellResult['boundaries'],
+): { html: string; groups: SSRRevealGroup[] } {
+  if (!groups?.length) return { html, groups: [] };
+  const active: SSRRevealGroup[] = [];
+  for (let i = 0; i < groups.length; i++) {
+    const g = groups[i]!;
+    const seen = new Set<number>();
+    const memberIds: number[] = [];
+    for (let j = 0; j < g.memberIds.length; j++) {
+      const id = g.memberIds[j]!;
+      if (!seen.has(id) && boundaries.has(id)) {
+        seen.add(id);
+        memberIds.push(id);
+      }
+    }
+    if (g.tail === 'collapsed' && memberIds.length > 1) {
+      const collapseIds = g.order === 'backwards' ? memberIds.slice(0, -1) : memberIds.slice(1);
+      for (let j = 0; j < collapseIds.length; j++)
+        html = collapseBoundaryBody(html, collapseIds[j]!);
+    }
+    if (memberIds.length > 1) active.push({ order: g.order, tail: g.tail, memberIds });
+  }
+  return { html, groups: active };
+}
+
 interface ShellResult {
   html: string;
   head: string;
@@ -393,6 +512,7 @@ interface ShellResult {
       onError?: (err: unknown, info: { boundaryId: number; phase: string }) => void;
     }
   >;
+  revealGroups: SSRRevealGroup[];
 }
 
 async function renderShell(
@@ -447,8 +567,9 @@ async function renderShell(
         );
         for (const id of ctx.hiddenBoundaries) if (!visible.has(id)) streamingBoundaries.delete(id);
       }
+      const finalized = finalizeRevealGroups(html, ctx.revealGroups, streamingBoundaries);
       return {
-        html,
+        html: finalized.html,
         head: (ctx.head ?? []).join(''),
         status: ctx.routeResponse?.status,
         headers: ctx.routeResponse?.headers,
@@ -456,6 +577,7 @@ async function renderShell(
         resolvedDataByKey,
         boundaryIds,
         boundaries: streamingBoundaries,
+        revealGroups: finalized.groups,
       };
     }
 
@@ -527,6 +649,8 @@ interface BoundaryResult {
   html: string;
   resolvedData: unknown[];
   resolvedDataByKey: Record<string, unknown>;
+  boundaries: ShellResult['boundaries'];
+  revealGroups: SSRRevealGroup[];
 }
 
 async function renderBoundary(
@@ -540,6 +664,8 @@ async function renderBoundary(
   const start = Date.now();
   const session = createRenderSession(boundaryIds);
   const { resolvedData, resolvedDataByKey, boundaryDeadlines } = session;
+  const inlineBoundaries = new Set<number>();
+  const childBoundaries: ShellResult['boundaries'] = new Map();
   // View deadlines retain the shell's first-encounter clock. Fallbacks
   // have the remaining renderer budget and never inherit a canceled view.
   const renderDeadline = start + timeout;
@@ -567,6 +693,8 @@ async function renderBoundary(
   let viewTimedOut = false;
   for (let pass = 0, unwinds = 0; pass < MAX_PASSES && unwinds < 256;) {
     if (signal.aborted) return null;
+    childBoundaries.clear();
+    const inlineCount = inlineBoundaries.size;
     const deadlineExpired = !viewTimedOut && Date.now() >= viewDeadline;
     if (deadlineExpired) {
       reportError(undefined, 'timeout');
@@ -576,8 +704,11 @@ async function renderBoundary(
     ctx.boundaryAborts = session.boundaryAborts;
     ctx.boundaryPath = `stream:${boundaryId}/${viewTimedOut ? 'fallback' : 'view'}`;
     ctx.boundaryIdStack = [viewTimedOut ? -1 : 0];
-    // Streaming mode stays off here: nested boundaries render inline, and
-    // boundary-local head calls remain absent from the shell's collector.
+    if (!viewTimedOut) {
+      ctx.streamingMode = true;
+      ctx.streamingBoundaries = childBoundaries;
+      ctx.inlineBoundaries = inlineBoundaries;
+    }
     if (deadlineExpired) {
       cancelSSRBoundary(ctx, 0, timeoutErr());
     }
@@ -639,7 +770,38 @@ async function renderBoundary(
     }
 
     if (ctx.pendingPromises.length === 0) {
-      return { html, resolvedData, resolvedDataByKey };
+      if (!viewTimedOut) {
+        if (inlineBoundaries.size !== inlineCount) {
+          if (Date.now() >= viewDeadline) {
+            cancelSSRBoundary(ctx, 0, timeoutErr());
+            reportError(undefined, 'timeout');
+            viewTimedOut = true;
+            pass++;
+          }
+          continue;
+        }
+        if (ctx.hiddenBoundaries) {
+          const visible = new Set(
+            Array.from(html.matchAll(/<!--s:(\d+)-->/g), (match) => Number(match[1])),
+          );
+          for (const id of ctx.hiddenBoundaries) if (!visible.has(id)) childBoundaries.delete(id);
+        }
+        const finalized = finalizeRevealGroups(html, ctx.revealGroups, childBoundaries);
+        return {
+          html: finalized.html,
+          resolvedData,
+          resolvedDataByKey,
+          boundaries: childBoundaries,
+          revealGroups: finalized.groups,
+        };
+      }
+      return {
+        html,
+        resolvedData,
+        resolvedDataByKey,
+        boundaries: new Map(),
+        revealGroups: [],
+      };
     }
 
     const nearest = nextSSRBoundaryDeadline(ctx);

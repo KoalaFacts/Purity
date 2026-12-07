@@ -757,8 +757,22 @@ function someAstNode(node: unknown, predicate: (node: AstObject) => boolean): bo
   return someAstChild(current, (child) => someAstNode(child, predicate));
 }
 
+function staticString(value: unknown): string | undefined {
+  const node = astObject(value);
+  if (!node) return undefined;
+  if (typeof node.value === 'string') return node.value;
+  if (node.type === 'TemplateLiteral' && astList(node.expressions).length === 0) {
+    const quasis = astList(node.quasis);
+    if (quasis.length === 1) {
+      const val = astObject(astObject(quasis[0])?.value);
+      if (typeof val?.cooked === 'string') return val.cooked;
+    }
+  }
+  return undefined;
+}
+
 function retainedJitImport(node: AstObject, sources: Set<string>): boolean {
-  const source = astObject(node.source)?.value;
+  const source = staticString(node.source);
   if (typeof source !== 'string' || !sources.has(source)) return false;
   if (node.type === 'ImportExpression' || node.type === 'ExportAllDeclaration') return true;
   if (node.type !== 'ImportDeclaration' && node.type !== 'ExportNamedDeclaration') return false;
@@ -781,7 +795,7 @@ function globalReference(value: unknown): string | null {
   if (node?.type !== 'MemberExpression') return null;
   const object = globalReference(node.object);
   const key = astObject(node.property);
-  const property = node.computed ? key?.value : key?.name;
+  const property = node.computed ? staticString(key) : key?.name;
   return object && typeof property === 'string' ? `${object}.${property}` : null;
 }
 
@@ -877,7 +891,7 @@ function usesCompilerNamespace(value: unknown, namespace: string, parent?: AstOb
       return false;
     if (parentType === 'MemberExpression' && parent!.object === node) {
       const key = astObject(parent!.property);
-      const member = parent!.computed ? key?.value : key?.name;
+      const member = parent!.computed ? staticString(key) : key?.name;
       return (
         typeof member !== 'string' ||
         member === 'html' ||
@@ -895,7 +909,7 @@ function usesCompilerNamespace(value: unknown, namespace: string, parent?: AstOb
 
 /** `require('<source>')` whose string argument is one of `sources`. */
 function requiresSource(node: AstObject, sources: Set<string>): boolean {
-  const source = astObject(astList(node.arguments)[0])?.value;
+  const source = staticString(astList(node.arguments)[0]);
   return typeof source === 'string' && sources.has(source);
 }
 

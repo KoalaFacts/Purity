@@ -17,7 +17,27 @@
   1,893 → 1,866 B/row; `core-virtual` 4,543 / 4,608 B Brotli; all 30 entries and
   17 fixtures pass unchanged budgets).
 
+### Fixed
+
+- `@purityjs/vite-plugin` `strictAot` output verification (`staticString`) now
+  recognizes static zero-expression template-literal module specifiers and
+  computed member names emitted by Rolldown minification (such as
+  ``import(`@purityjs/core/jit`)`` inside split lazy chunks), preventing external
+  dynamic compiler imports from bypassing strict client builds (`SV2-012`).
+
 ### Added
+
+- Installed-consumer strict-AOT & restrictive-CSP acceptance suite (`SV2-012`,
+  [packages/vite-plugin/tests/strict-aot-csp-smoke.ts](./packages/vite-plugin/tests/strict-aot-csp-smoke.ts),
+  `npm run test:browser:strict-aot-csp` in CI): packs candidate `@purityjs/*`
+  tarballs outside the monorepo, builds lazy file-system routes and lazy/streamed
+  islands with SSR (`npm ci --omit=dev` prod deploy), verifies actionable negative
+  builds, audits every emitted client chunk with `oxc-parser` (7 chunks totaling
+  `56,325` raw / `20,334` gzip / `18,208` Brotli B with 0 `Function()` / `eval()` /
+  compiler references), archives
+  [benchmark/solid-v2/sv2-012-strict-aot-csp-report.json](./benchmark/solid-v2/sv2-012-strict-aot-csp-report.json),
+  and exercises buffered/SPA hydration (`script-src 'self'`) and progressive
+  streaming (`script-src 'self' 'nonce-...'`) without `check:bundle` budget changes.
 
 - Early interactivity during SSR streaming and named/streamed islands
   ([ADR 0063](./docs/decisions/0063-streaming-early-hydration.md) `SV2-010`):

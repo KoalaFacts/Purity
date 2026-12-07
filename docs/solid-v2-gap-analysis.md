@@ -39,25 +39,25 @@ Priorities reflect application impact, prerequisites and regression risk. They a
 
 `dependsOn` names prerequisites for **whole-row acceptance**, not a ban on starting a bounded slice. A correctness or evidence slice may run earlier when its own inputs are sufficient. In particular, finish the already active #294 before taking another implementation slice; SV2-001 remaining open does not block that repair.
 
-| ID                  | Work to close                                                       | Classification                                        | Priority | Acceptance workload |
-| ------------------- | ------------------------------------------------------------------- | ----------------------------------------------------- | -------- | ------------------- |
-| [SV2-001](#sv2-001) | Frozen comparator and reproducible comparison inputs                | Evidence gap — in progress (`app-fixture`, `#430`)    | P0       | W0                  |
-| [SV2-002](#sv2-002) | Reactive correctness, scheduling and effect observations            | Partial / contract work — in progress (`#294`/`#299`) | P0       | W0                  |
-| [SV2-003](#sv2-003) | Async derivation through the reactive graph                         | Partial / contract work — in progress (slices 1–2)    | P1       | W1                  |
-| [SV2-004](#sv2-004) | Client loading, retained content and coordinated reveal             | Partial / contract work — in progress (slice 1)       | P1       | W1                  |
-| [SV2-005](#sv2-005) | Property-granular structured state and keyed adoption               | Partial / contract work — in progress (slice 1)       | P1       | W2                  |
-| [SV2-006](#sv2-006) | Reactive error fallback and retry/reset boundaries                  | Partial / contract work — in progress (slice 1)       | P1       | W1                  |
-| [SV2-007](#sv2-007) | Async transaction visibility and optimistic overlays                | Partial / contract work — in progress (slices 1–2)    | P1       | W2                  |
-| [SV2-008](#sv2-008) | Current keyed position and editing-state preservation               | Partial / contract work — in progress (slices 1–2)    | P1       | W2                  |
-| [SV2-009](#sv2-009) | Independent SSR boundary progress                                   | Partial / contract work — in progress (slice 1)       | P1       | W3                  |
-| [SV2-010](#sv2-010) | Interactivity during streaming and hydration source policies        | Partial / contract work — open                        | P1       | W3                  |
-| [SV2-011](#sv2-011) | Router, server functions and application composition                | Partial / contract work — open                        | P2       | W4                  |
-| [SV2-012](#sv2-012) | Compiler-free client builds and complete CSP application evidence   | Evidence gap — open (`strictAot` default `#312`)      | P1       | W4                  |
-| [SV2-013](#sv2-013) | Source/owner diagnostics and predictable HMR                        | Partial / contract work — in progress (slice 1)       | P2       | W4                  |
-| [SV2-014](#sv2-014) | Enforced public declaration and negative typing contracts           | Evidence gap — in progress (slices 1–5)               | P1       | W0                  |
-| [SV2-015](#sv2-015) | Matched current runtime, allocation, retention and payload evidence | Evidence gap — in progress (`2026-12-03` snapshot)    | P0       | W5                  |
-| [SV2-016](#sv2-016) | Published consumer, host and accessibility acceptance               | Evidence gap — open                                   | P2       | W4                  |
-| [SV2-017](#sv2-017) | Public owner composition and external-source lifetime               | Partial / contract work — in progress (slices 1–2)    | P2       | W1                  |
+| ID                  | Work to close                                                       | Classification                                                 | Priority | Acceptance workload |
+| ------------------- | ------------------------------------------------------------------- | -------------------------------------------------------------- | -------- | ------------------- |
+| [SV2-001](#sv2-001) | Frozen comparator and reproducible comparison inputs                | Evidence gap — in progress (`app-fixture`, `#430`)             | P0       | W0                  |
+| [SV2-002](#sv2-002) | Reactive correctness, scheduling and effect observations            | Partial / contract work — in progress (`#294`/`#299`)          | P0       | W0                  |
+| [SV2-003](#sv2-003) | Async derivation through the reactive graph                         | Partial / contract work — in progress (slices 1–2)             | P1       | W1                  |
+| [SV2-004](#sv2-004) | Client loading, retained content and coordinated reveal             | Partial / contract work — in progress (slice 1)                | P1       | W1                  |
+| [SV2-005](#sv2-005) | Property-granular structured state and keyed adoption               | Partial / contract work — in progress (slice 1)                | P1       | W2                  |
+| [SV2-006](#sv2-006) | Reactive error fallback and retry/reset boundaries                  | Partial / contract work — in progress (slice 1)                | P1       | W1                  |
+| [SV2-007](#sv2-007) | Async transaction visibility and optimistic overlays                | Partial / contract work — in progress (slices 1–2)             | P1       | W2                  |
+| [SV2-008](#sv2-008) | Current keyed position and editing-state preservation               | Partial / contract work — in progress (slices 1–2)             | P1       | W2                  |
+| [SV2-009](#sv2-009) | Independent SSR boundary progress                                   | Partial / contract work — in progress (slice 1)                | P1       | W3                  |
+| [SV2-010](#sv2-010) | Interactivity during streaming and hydration source policies        | Partial / contract work — open                                 | P1       | W3                  |
+| [SV2-011](#sv2-011) | Router, server functions and application composition                | Partial / contract work — open                                 | P2       | W4                  |
+| [SV2-012](#sv2-012) | Compiler-free client builds and complete CSP application evidence   | Evidence gap — in progress (`strictAot` + installed CSP smoke) | P1       | W4                  |
+| [SV2-013](#sv2-013) | Source/owner diagnostics and predictable HMR                        | Partial / contract work — in progress (slice 1)                | P2       | W4                  |
+| [SV2-014](#sv2-014) | Enforced public declaration and negative typing contracts           | Evidence gap — in progress (slices 1–5)                        | P1       | W0                  |
+| [SV2-015](#sv2-015) | Matched current runtime, allocation, retention and payload evidence | Evidence gap — in progress (`2026-12-03` snapshot)             | P0       | W5                  |
+| [SV2-016](#sv2-016) | Published consumer, host and accessibility acceptance               | Evidence gap — open                                            | P2       | W4                  |
+| [SV2-017](#sv2-017) | Public owner composition and external-source lifetime               | Partial / contract work — in progress (slices 1–2)             | P2       | W1                  |
 
 All rows remain open at the broad acceptance level. That does **not** mean Purity has no implementation in those areas. The detailed rows credit existing behavior and the bounded fixes already delivered.
 
@@ -362,13 +362,13 @@ Solid / comparison references: [1](https://v2.solidjs.com/reference/solid-router
 
 ### SV2-012 — Compiler-free client builds and complete CSP application evidence
 
-**P1; Evidence gap; open.** Prerequisites: SV2-001. Workload: W4.
+**P1; Evidence gap; in progress.** Prerequisites: SV2-001. Workload: W4.
 
 **Solid v2 target:** The v2 build/compiler stack is part of the selected comparison input. An application-level CSP claim still requires its emitted graph and runtime behavior.
 
-**Purity at the audited source:** strictAot is implemented and checks failed transforms plus retained Purity client compiler paths. Five paired production AOT fixtures exist; SSR compiler support is legitimate. The bundle fixture runner rejects dynamic imports.
+**Purity at the audited source / current slice:** Strict client-only AOT (`strictAot`) is the default (`#312`) and also parses static backtick template-literal module specifiers emitted by Rolldown minification across split lazy chunks (`packages/vite-plugin/src/index.ts`, `staticString`). An installed-consumer smoke (`packages/vite-plugin/tests/strict-aot-csp-smoke.ts`, `npm run test:browser:strict-aot-csp`) packs 7 candidate `@purityjs/*` tarballs outside the monorepo, builds lazy file-system routes + `'interact'`/`'load'` lazy islands + buffered/streaming SSR, deploys with `npm ci --omit=dev`, rejects two negative builds, inspects all 7 emitted client chunks via `oxc-parser` (0 `Function()`, 0 `eval()`, 0 compiler references; `56,325` raw / `20,334` gzip / `18,208` Brotli B, archived in `benchmark/solid-v2/sv2-012-strict-aot-csp-report.json`), and exercises buffered/SPA hydration (`script-src 'self'`) and streaming SSR (`script-src 'self' 'nonce-...'`) in Playwright with a positive inline-script + string-timer CSP block probe.
 
-**Application consequence:** A compiler-free positioning needs proof across real lazy routes, islands and dependencies, beyond static fixture sizes.
+**Application consequence:** Proves compiler-free multi-chunk lazy-route and lazy/streamed-island delivery outside the monorepo under restrictive CSP while preserving supported server compilation; arbitrary third-party dependencies remain outside Purity's audit claim.
 
 **Acceptance:**
 
@@ -376,9 +376,9 @@ Solid / comparison references: [1](https://v2.solidjs.com/reference/solid-router
 - Inspect all emitted chunks and exercise the application under its real restrictive CSP.
 - Keep actionable negative cases and preserve supported server compilation; do not claim to audit arbitrary third-party code.
 
-**Next bounded action:** Extend installed-consumer acceptance to one strict-AOT lazy application and archive its complete chunk inventory.
+**Next bounded action:** Run the full three-browser CI matrix (`Chromium`, `Firefox`, `WebKit`) on `npm run test:browser:strict-aot-csp` and integrate with matched full-app workflows under SV2-011.
 
-Purity evidence paths: [packages/vite-plugin/src/index.ts](https://github.com/KoalaFacts/Purity/blob/58ff714a336ee1fb34a3d9f77f4e0601e64a2d8f/packages/vite-plugin/src/index.ts) · [packages/vite-plugin/README.md](https://github.com/KoalaFacts/Purity/blob/58ff714a336ee1fb34a3d9f77f4e0601e64a2d8f/packages/vite-plugin/README.md) · [packages/vite-plugin/tests/strict-aot.test.ts](https://github.com/KoalaFacts/Purity/blob/58ff714a336ee1fb34a3d9f77f4e0601e64a2d8f/packages/vite-plugin/tests/strict-aot.test.ts) · [benchmark/bundle-size/measure.ts](https://github.com/KoalaFacts/Purity/blob/58ff714a336ee1fb34a3d9f77f4e0601e64a2d8f/benchmark/bundle-size/measure.ts) · [benchmark/bundle-size/verify.ts](https://github.com/KoalaFacts/Purity/blob/58ff714a336ee1fb34a3d9f77f4e0601e64a2d8f/benchmark/bundle-size/verify.ts).
+Purity evidence paths: [packages/vite-plugin/src/index.ts](../packages/vite-plugin/src/index.ts) · [packages/vite-plugin/README.md](../packages/vite-plugin/README.md) · [packages/vite-plugin/tests/strict-aot.test.ts](../packages/vite-plugin/tests/strict-aot.test.ts) · [packages/vite-plugin/tests/strict-aot-csp-smoke.ts](../packages/vite-plugin/tests/strict-aot-csp-smoke.ts) · [docs/client-first-aot.md](./client-first-aot.md) · [benchmark/solid-v2/sv2-012-strict-aot-csp-report.json](../benchmark/solid-v2/sv2-012-strict-aot-csp-report.json) · [benchmark/bundle-size/measure.ts](../benchmark/bundle-size/measure.ts) · [benchmark/bundle-size/verify.ts](../benchmark/bundle-size/verify.ts).
 
 Solid / comparison references: [1](https://v2.solidjs.com/reference/vite-plugin-solid) · [2](https://github.com/solidjs/solid/releases/tag/@solidjs/compiler@2.0.0-rc.18). Existing bounded/historical records: [bounded_implementation](https://github.com/KoalaFacts/Purity/pull/288).
 

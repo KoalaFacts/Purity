@@ -500,21 +500,24 @@
       "title": "Compiler-free client builds and complete CSP application evidence",
       "kind": "evidence",
       "priority": "P1",
-      "state": "open",
+      "state": "in_progress",
       "dependsOn": ["SV2-001"],
       "solid": "The v2 build/compiler stack is part of the selected comparison input. An application-level CSP claim still requires its emitted graph and runtime behavior.",
-      "purity": "Strict client-only AOT (`strictAot`) is now the default (#312), checking failed transforms and retained Purity client compiler paths. Five paired production AOT fixtures exist; SSR compiler support is legitimate. Complete chunk inventory and restrictive CSP verification across an installed lazy-route/islands app remain open.",
-      "impact": "A compiler-free positioning needs proof across real lazy routes, islands and dependencies, beyond static fixture sizes.",
+      "purity": "Strict client-only AOT (`strictAot`) is the default (#312) and now also inspects static backtick template-literal module specifiers (`staticString` for minified Rolldown `import(\`...\`)` / `require(\`...\`)` and computed property keys) across split lazy chunks. Outside-monorepo candidate tarball acceptance (`packages/vite-plugin/tests/strict-aot-csp-smoke.ts`, `npm run test:browser:strict-aot-csp`) builds file-system lazy routes + `'interact'`/`'load'` lazy islands + buffered/streaming SSR, deploys with `npm ci --omit=dev` (zero Vite/vite-plugin in prod), verifies two actionable negative builds, audits all 7 emitted client JS chunks via `oxc-parser` (0 `Function()`, 0 `eval()`, 0 compiler references), and exercises the app under `script-src 'self'` (buffered/SPA SSR) and `script-src 'self' 'nonce-...'` (`/stream`).",
+      "impact": "Proves compiler-free multi-chunk lazy-route and lazy/streamed-island delivery outside the monorepo (`7` client chunks totaling `56,325` raw / `20,334` gzip / `18,208` Brotli B, archived in `benchmark/solid-v2/sv2-012-strict-aot-csp-report.json`); CI 3-browser matrix verification completes cross-engine proof, and arbitrary third-party dependencies remain outside Purity's audit claim.",
       "acceptance": [
         "Install candidate or published packages outside the monorepo and build client/SSR/hydration with lazy routes and islands.",
         "Inspect all emitted chunks and exercise the application under its real restrictive CSP.",
         "Keep actionable negative cases and preserve supported server compilation; do not claim to audit arbitrary third-party code."
       ],
-      "nextSlice": "Extend installed-consumer acceptance to one strict-AOT lazy application and archive its complete chunk inventory.",
+      "nextSlice": "Verify all three engines on CI via `npm run test:browser:strict-aot-csp`, then compose matched full-app workflows under SV2-011.",
       "files": [
         "packages/vite-plugin/src/index.ts",
         "packages/vite-plugin/README.md",
         "packages/vite-plugin/tests/strict-aot.test.ts",
+        "packages/vite-plugin/tests/strict-aot-csp-smoke.ts",
+        "docs/client-first-aot.md",
+        "benchmark/solid-v2/sv2-012-strict-aot-csp-report.json",
         "benchmark/bundle-size/measure.ts",
         "benchmark/bundle-size/verify.ts"
       ],
@@ -531,6 +534,10 @@
         {
           "kind": "bounded_implementation",
           "url": "https://github.com/KoalaFacts/Purity/pull/312"
+        },
+        {
+          "kind": "executed_verification",
+          "summary": "packages/vite-plugin/tests/strict-aot.test.ts (35/35 incl. multi-chunk lazy route/island & SSR checks + minified backtick dynamic-import rejection), npm test -w @purityjs/vite-plugin (602/602), npm run test:browser:strict-aot-csp -- chromium (7 candidate tarballs outside monorepo, prod npm ci --omit=dev, 2 negative builds rejected, 7 client chunks 56,325 raw / 20,334 gzip / 18,208 Brotli with 0 Function/eval/compiler refs, Chromium buffered script-src 'self' + SPA + streaming script-src 'self' nonce-... journeys + CSP block probe passed with 0 violations), report archived at benchmark/solid-v2/sv2-012-strict-aot-csp-report.json"
         }
       ]
     },

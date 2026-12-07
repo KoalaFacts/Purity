@@ -1,0 +1,117 @@
+{
+  "schemaVersion": 1,
+  "gap": "SV2-012",
+  "scope": "Outside-monorepo installed candidate tarballs: strict-AOT multi-chunk lazy routes + lazy/streamed islands + SSR under restrictive CSP",
+  "sourceRef": "224c739144f38ec923b29c76a6628cfadf919502",
+  "node": "v24.22.1",
+  "candidateVersion": "0.6.0",
+  "packages": [
+    "@purityjs/core",
+    "@purityjs/platform",
+    "@purityjs/router",
+    "@purityjs/signals",
+    "@purityjs/compiler",
+    "@purityjs/ssr",
+    "@purityjs/vite-plugin"
+  ],
+  "cspPolicies": {
+    "bufferedRoutes": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'",
+    "streamingRoute": "default-src 'self'; script-src 'self' 'nonce-<per-request>'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'"
+  },
+  "negativeChecks": {
+    "retainedLazyJitRejected": true,
+    "invalidLazyTemplateRejected": true
+  },
+  "serverCompiledCheck": {
+    "serverEntry": "dist/server/entry-server.js",
+    "usesCompiledSsrRuntime": true,
+    "retainedRawHtmlTemplateLiterals": false
+  },
+  "manifestSha256": "33c26ee6919d9d606cc1dbed22dc12f86c090c0ad42a49b1131c78b87c50cbcf",
+  "chunkCount": 7,
+  "chunks": [
+    {
+      "file": "assets/_id_-Bq6YXCPX.js",
+      "sha256": "970776d99e86c3eca502e32fc97a6d047f93cae1bd4a0852aede5811c13fd31d",
+      "rawBytes": 1976,
+      "gzipBytes": 1013,
+      "brotliBytes": 872,
+      "functionCalls": 0,
+      "evalCalls": 0,
+      "compilerRefCount": 0
+    },
+    {
+      "file": "assets/about-BR9kiSXK.js",
+      "sha256": "895966a4b998529039ea6161f9afa25af7c916cb58ba57579ac56af497380723",
+      "rawBytes": 1538,
+      "gzipBytes": 794,
+      "brotliBytes": 685,
+      "functionCalls": 0,
+      "evalCalls": 0,
+      "compilerRefCount": 0
+    },
+    {
+      "file": "assets/counter-Dx-bDP58.js",
+      "sha256": "98ca2c7127a3703f96b8b11e6646751f1719f0c380ccd701229d27d1c084d1c9",
+      "rawBytes": 1365,
+      "gzipBytes": 714,
+      "brotliBytes": 612,
+      "functionCalls": 0,
+      "evalCalls": 0,
+      "compilerRefCount": 0
+    },
+    {
+      "file": "assets/format-C4yllXJM.js",
+      "sha256": "0a39df1f905708d343097a6981587b45c144eccb39a6a65ea303de87c8e2174b",
+      "rawBytes": 41,
+      "gzipBytes": 61,
+      "brotliBytes": 45,
+      "functionCalls": 0,
+      "evalCalls": 0,
+      "compilerRefCount": 0
+    },
+    {
+      "file": "assets/index-rXWo-8t5.js",
+      "sha256": "879ff6c747ee185d32b9badbc6e5286452b41036149c91b626a3167a51ac0ce9",
+      "rawBytes": 48419,
+      "gzipBytes": 16202,
+      "brotliBytes": 14662,
+      "functionCalls": 0,
+      "evalCalls": 0,
+      "compilerRefCount": 0
+    },
+    {
+      "file": "assets/pages-CNatVY8s.js",
+      "sha256": "0e0570f71de24f84eacf7e04d4692582cad4f2b5184bf70c5b0c9f11925eadba",
+      "rawBytes": 1531,
+      "gzipBytes": 794,
+      "brotliBytes": 683,
+      "functionCalls": 0,
+      "evalCalls": 0,
+      "compilerRefCount": 0
+    },
+    {
+      "file": "assets/stream-badge-stfOwUmE.js",
+      "sha256": "30fbd174b6e1f25b1a1940e1f8125f5fc08ab859cf0061e8a3150e23c8beee4a",
+      "rawBytes": 1455,
+      "gzipBytes": 756,
+      "brotliBytes": 649,
+      "functionCalls": 0,
+      "evalCalls": 0,
+      "compilerRefCount": 0
+    }
+  ],
+  "summedChunkRawBytes": 56325,
+  "summedChunkGzipBytes": 20334,
+  "summedChunkBrotliBytes": 18208,
+  "browserEngines": ["chromium"],
+  "journeys": [
+    "GET / buffered SSR (script-src self): #shell-input identity & edited value retained across hydration + SPA navigation; lazy about/item/counter chunks deferred until trigger; interact replay + inline script & string timer CSP block probe passed",
+    "GET /about direct SSR (script-src self): hydrated cleanly with 0 CSP violations",
+    "GET /stream progressive SSR (script-src self nonce-...): fast boundary + streamed lazy island hydrated with 0 client refetches while slow boundary pending, then slow boundary settled cleanly with 0 CSP violations"
+  ],
+  "notClaimed": [
+    "Does not audit or whitelist arbitrary third-party runtime dependencies added by user apps",
+    "style-src allows unsafe-inline solely for framework <purity-island style=\"display:contents\"> wrappers until CSP style hashes/classes are adopted"
+  ]
+}

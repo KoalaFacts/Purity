@@ -630,6 +630,12 @@ function transactionSlice3Example() {
   return next;
 }
 
+function ssrSlice2Example() {
+  const next = structuredClone(transactionSlice3Example());
+  next.budgets.packages.ssr = { gzipBytes: 10240, brotliBytes: 9280 };
+  return next;
+}
+
 function approvedV7Examples() {
   return [
     splitPackageExamples().base,
@@ -641,6 +647,7 @@ function approvedV7Examples() {
     loadingSlice23Example(),
     asyncSlice3Example(),
     transactionSlice3Example(),
+    ssrSlice2Example(),
   ];
 }
 
@@ -778,6 +785,16 @@ it('rejects missing and budget-tampered entries for every additional v7 schema',
     (row) => row.entry !== 'core-transaction',
   );
   expect(() => compareSizeReports(missingTransaction, structuredClone(missingTransaction))).toThrow(
+    /Incomplete v7 coverage/,
+  );
+  const tamperedSsr = ssrSlice2Example();
+  tamperedSsr.budgets.packages.ssr.brotliBytes++;
+  expect(() => compareSizeReports(tamperedSsr, structuredClone(tamperedSsr))).toThrow(
+    /Missing or changed v7 budgets/,
+  );
+  const missingSsr = ssrSlice2Example();
+  missingSsr.packages = missingSsr.packages.filter((row) => row.entry !== 'ssr');
+  expect(() => compareSizeReports(missingSsr, structuredClone(missingSsr))).toThrow(
     /Incomplete v7 coverage/,
   );
 });

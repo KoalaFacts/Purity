@@ -45,6 +45,8 @@ declare global {
  *  - missing `document.body` (TreeWalker would throw on a null root),
  *  - mid-splice exceptions (caught + console.error, never propagated).
  */
+const PI_ATTR = 'data-pi-id';
+
 export function __purity_swap(n: number): void {
   if (!Number.isSafeInteger(n) || n < 0) return;
   const body = document.body;
@@ -78,6 +80,11 @@ export function __purity_swap(n: number): void {
     }
     parent.insertBefore(tpl.content, close);
     tpl.remove();
+    const islands = body.querySelectorAll(`purity-island[${PI_ATTR}]`);
+    for (let i = 0; i < islands.length; i++) {
+      const id = String(i + 1);
+      if (islands[i]!.getAttribute(PI_ATTR) !== id) islands[i]!.setAttribute(PI_ATTR, id);
+    }
   } catch (err) {
     console.error('[Purity] __purity_swap failed for boundary', n, err);
   }
@@ -104,5 +111,7 @@ export const PURITY_SWAP_SOURCE: string =
   'if(!o||!c)return;var p=c.parentNode;if(!p)return;' +
   'var x=o.nextSibling;while(x&&x!==c){var y=x.nextSibling;p.removeChild(x);x=y;}' +
   'p.insertBefore(t.content,c);t.remove();' +
+  'var q="data-pi-id",l=d.querySelectorAll("purity-island["+q+"]");' +
+  'for(var i=0;i<l.length;i++){var v=String(i+1);if(l[i].getAttribute(q)!==v)l[i].setAttribute(q,v);}' +
   '}catch(e){console.error("[Purity] __purity_swap failed for boundary",n,e);}' +
   '};';

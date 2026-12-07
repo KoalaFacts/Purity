@@ -132,21 +132,14 @@ export function island<V extends (...args: never[]) => unknown>(
       // contiguous, stable IDs (essential for the position-based pairing
       // used by mountIslands). The error itself is rethrown unchanged —
       // higher-level boundaries (suspense, renderToString) decide policy.
-      const local = ++ctx.islandCounter;
-      let id = local;
-      if (ctx.islandIds) {
-        const key = `${ctx.boundaryPath ?? ''}#${local}`;
-        const existing = ctx.islandIds.get(key);
-        if (existing !== undefined) id = existing;
-        else ctx.islandIds.set(key, (id = ctx.islandIds.size + 1));
-      }
+      const id = ++ctx.islandCounter;
       const prefix = `<purity-island data-pi-id="${id}" data-pi-trigger="${ssrMarkup.escAttr(trigger)}" style="display:contents">`;
       const spans: RawTextSpan[] = [];
       let inner: string;
       try {
         inner = ssrMarkup.valueToHtml(view(...(args as never[])), spans, prefix.length);
       } catch (err) {
-        ctx.islandCounter = local - 1;
+        ctx.islandCounter = id - 1;
         throw err;
       }
       return ssrMarkup.markSSRHtml(`${prefix}${inner}</purity-island>`, spans);

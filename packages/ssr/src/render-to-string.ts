@@ -17,6 +17,7 @@ import { popSSRRenderContext, pushSSRRenderContext } from '@purityjs/core/ssr-br
 import { valueToHtml } from './runtime.ts';
 import {
   awaitPass,
+  copyRouteMeta,
   createRenderContext,
   createRenderSession,
   isSSRPending,
@@ -208,10 +209,7 @@ async function renderString(
         const result: RenderToStringWithResponse | RenderToStringWithHead = extractHead
           ? { body, head: (lastHead ?? []).join('') }
           : { body };
-        if (ctx.routeResponse?.status !== undefined) result.status = ctx.routeResponse.status;
-        if (ctx.routeResponse && [...ctx.routeResponse.headers].length > 0) {
-          result.headers = new Headers(ctx.routeResponse.headers);
-        }
+        copyRouteMeta(result, ctx.routeResponse);
         return result;
       }
       return body;

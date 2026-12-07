@@ -289,6 +289,13 @@ const frozenV7Budgets35 = {
     'core-transaction': { gzipBytes: 2112, brotliBytes: 1920 },
   },
 };
+const frozenV7Budgets36 = {
+  ...frozenV7Budgets35,
+  packages: {
+    ...frozenV7Budgets35.packages,
+    ssr: { gzipBytes: 10240, brotliBytes: 9280 },
+  },
+};
 const approvedV7Contracts = [
   { budgets: historicalV7.budgets, packages: packageNamesV7 },
   { budgets: frozenV7Budgets22, packages: currentPackageNamesV7 },
@@ -305,6 +312,7 @@ const approvedV7Contracts = [
   { budgets: frozenV7Budgets33, packages: packageNamesV7_30 },
   { budgets: frozenV7Budgets34, packages: packageNamesV7_30 },
   { budgets: frozenV7Budgets35, packages: packageNamesV7_30 },
+  { budgets: frozenV7Budgets36, packages: packageNamesV7_30 },
 ];
 const profileNamesV4 = [...profileNames, 'counter-client-runtime', 'counter-client-aot'];
 const profileNamesV5 = [

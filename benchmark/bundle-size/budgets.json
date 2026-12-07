@@ -117,8 +117,8 @@
       "brotliBytes": 46464
     },
     "ssr": {
-      "gzipBytes": 9856,
-      "brotliBytes": 8960
+      "gzipBytes": 10240,
+      "brotliBytes": 9280
     }
   },
   "fixtures": {

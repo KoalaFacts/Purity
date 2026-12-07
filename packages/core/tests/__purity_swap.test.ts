@@ -135,6 +135,39 @@ describe('__purity_swap — typed function', () => {
     expect(root.innerHTML).toContain('ten-fb');
     expect(root.querySelector('.one')).not.toBeNull();
   });
+
+  it('renumbers islands in document order after out-of-order swaps', () => {
+    document.body.innerHTML =
+      '<div id="root">' +
+      '<!--s:1-->fb1<!--/s:1-->' +
+      '<!--s:2-->fb2<!--/s:2-->' +
+      '</div>' +
+      '<template id="purity-s-2"><purity-island data-pi-id="1">TWO</purity-island></template>' +
+      '<template id="purity-s-1"><purity-island data-pi-id="2">ONE</purity-island></template>';
+    __purity_swap(2);
+    __purity_swap(1);
+    const ids = Array.from(document.querySelectorAll('purity-island')).map((el) => [
+      el.textContent,
+      el.getAttribute('data-pi-id'),
+    ]);
+    expect(ids).toEqual([
+      ['ONE', '1'],
+      ['TWO', '2'],
+    ]);
+  });
+
+  it('renumbers remaining islands when a swapped-out fallback contained an island', () => {
+    document.body.innerHTML =
+      '<div id="root">' +
+      '<!--s:1--><purity-island data-pi-id="1">FB-ISLAND</purity-island><!--/s:1-->' +
+      '<purity-island data-pi-id="2">KEEP</purity-island>' +
+      '</div>' +
+      '<template id="purity-s-1"><p>DONE</p></template>';
+    __purity_swap(1);
+    const keep = document.querySelector('purity-island');
+    expect(keep?.textContent).toBe('KEEP');
+    expect(keep?.getAttribute('data-pi-id')).toBe('1');
+  });
 });
 
 describe('PURITY_SWAP_SOURCE — inline string parity', () => {
@@ -187,5 +220,27 @@ describe('PURITY_SWAP_SOURCE — inline string parity', () => {
     expect(() => fn(Infinity)).not.toThrow();
     expect(() => fn(-1)).not.toThrow();
     expect(document.getElementById('root')!.textContent).toBe('fb');
+  });
+
+  it('inline source renumbers islands on out-of-order insert and fallback removal', () => {
+    const fn = loadSwapFromSource();
+    document.body.innerHTML =
+      '<div id="root">' +
+      '<!--s:1--><purity-island data-pi-id="1">FB</purity-island><!--/s:1-->' +
+      '<!--s:2-->fb2<!--/s:2-->' +
+      '<purity-island data-pi-id="3">TAIL</purity-island>' +
+      '</div>' +
+      '<template id="purity-s-2"><purity-island data-pi-id="2">TWO</purity-island></template>' +
+      '<template id="purity-s-1"><p>DONE</p></template>';
+    fn(2);
+    fn(1);
+    const ids = Array.from(document.querySelectorAll('purity-island')).map((el) => [
+      el.textContent,
+      el.getAttribute('data-pi-id'),
+    ]);
+    expect(ids).toEqual([
+      ['TWO', '1'],
+      ['TAIL', '2'],
+    ]);
   });
 });

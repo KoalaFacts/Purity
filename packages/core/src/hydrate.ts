@@ -182,19 +182,24 @@ function prepareResourceHydrationCache(container: Element): Element[] {
     primeHydrationCache([]);
     return scripts;
   }
-  // Decode document/shell entries before per-boundary and island-local scripts
-  // so local keys win on collision; document scripts are read-only here.
+  // Decode document-level entries first (read-only keyed values), then any
+  // island-local shell (`__purity_resources__`, including ordered slots), then
+  // remaining island-local/adjacent keyed scripts so island-local keys always win.
   const merged = {
     ordered: [] as unknown[],
     keyed: Object.create(null) as Record<string, unknown>,
   };
-  const shell =
-    scripts.find((s) => s.id === '__purity_resources__') ??
-    docScripts.find((s) => s.id === '__purity_resources__');
-  for (let i = -1; i < all.length; i++) {
-    const script = i < 0 ? shell : all[i]!;
-    if (!script || (i >= 0 && script === shell) || script.textContent == null) continue;
-    const allowOrdered = i < 0 && scripts.includes(script);
+  const ownShell = scripts.find((s) => s.id === '__purity_resources__');
+  const orderedScripts: Element[] = [...docScripts];
+  if (ownShell) orderedScripts.push(ownShell);
+  for (let i = 0; i < scripts.length; i++) {
+    const s = scripts[i]!;
+    if (s !== ownShell) orderedScripts.push(s);
+  }
+  for (let i = 0; i < orderedScripts.length; i++) {
+    const script = orderedScripts[i]!;
+    if (script.textContent == null) continue;
+    const allowOrdered = script === ownShell;
     try {
       const parsed: unknown = JSON.parse(script.textContent);
       if (allowOrdered && Array.isArray(parsed)) {
@@ -208,7 +213,7 @@ function prepareResourceHydrationCache(container: Element): Element[] {
       }
     } catch (err) {
       console.error(
-        i < 0
+        allowOrdered
           ? '[Purity] Failed to parse hydration cache:'
           : '[Purity] Failed to parse per-boundary hydration cache:',
         err,
@@ -233,3 +238,19 @@ function mountHydrated(component: ComponentFn, container: Element): MountResult 
   hydrationRevision++;
   return result;
 }
+
+// Internal hydration bridge exports consumed by @purityjs/platform/streaming so
+// streaming adoption stays out of @purityjs/core's core-install tarball budget.
+export { hydratePendingCustomElements } from './runtime/hydrate-elements.ts';
+export {
+  scheduleMountCallbacks,
+  unmountContext,
+  type ComponentFn,
+  type MountResult,
+} from './component.ts';
+export { checkpointHydrationCache, mergeHydrationCacheKeyed } from './ssr/hydration-cache.ts';
+export {
+  getSuspenseHydrationHook,
+  setSuspenseHydrationHook,
+  type CaptureSuspenseHydrationFn,
+} from './hooks.ts';

@@ -2,10 +2,11 @@
 // SV2-010 — Early interactivity during SSR streaming & hydration source policy tests (ADR 0063).
 
 import { hydrate, resource, suspense } from '@purityjs/core';
+import { errorBoundary } from '@purityjs/core/boundary';
 import { html as clientHtml } from '@purityjs/core/jit';
 import { reveal } from '@purityjs/core/loading';
 import { disableHydrationWarnings, enableHydrationWarnings } from '@purityjs/core/runtime';
-import { hydrateStream } from '@purityjs/core/streaming';
+import { hydrateStream } from '@purityjs/platform/streaming';
 import { state } from '@purityjs/signals';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { clearHydrationCache } from '../../core/src/ssr/hydration-cache.ts';
@@ -706,6 +707,113 @@ describe('SV2-010 — early streaming hydration & bootstrapModules', () => {
       expect(plainView).toHaveBeenCalledTimes(1);
       plainMount.unmount();
       plainHost.remove();
+    } finally {
+      gate.resolve('done');
+      await reader.cancel().catch(() => {});
+    }
+  });
+
+  it('hydrates array-valued (and cyclic) suspense() views without stringifying objects', async () => {
+    const gate = deferredGate<string>();
+    const stream = renderToStream(
+      () =>
+        ssrHtml`<section>${suspense<unknown>(
+          () => [
+            ssrHtml`<b id="arr-a">${gatedValue('arr-k', gate)()}</b>`,
+            ' / ',
+            ssrHtml`<i id="arr-b">two</i>`,
+          ],
+          () => ssrHtml`<span>loading-array</span>`,
+        )}</section>`,
+    );
+    const reader = stream.getReader();
+    const decoder = new TextDecoder();
+    try {
+      appHost.innerHTML = (await readChunk(reader, decoder))!;
+      runInlineScripts(appHost);
+
+      const hits = state(0);
+      unmounts.push(
+        hydrateStream(
+          appHost,
+          () =>
+            clientHtml`<section>${suspense<unknown>(
+              () => {
+                const r = gatedValue('arr-k', deferredGate<string>());
+                const cyclic: unknown[] = [
+                  clientHtml`<b id="arr-a" @click=${() => hits(hits() + 1)}>${() => r() ?? ''}</b>`,
+                  ' / ',
+                  clientHtml`<i id="arr-b">two</i>`,
+                ] as unknown[];
+                cyclic.push(cyclic);
+                return cyclic;
+              },
+              () => clientHtml`<span>loading-array</span>`,
+            )}</section>`,
+        ).unmount,
+      );
+
+      gate.resolve('one');
+      appendTailChunk((await readChunk(reader, decoder))!);
+      await tick();
+
+      const b = appHost.querySelector('#arr-a') as HTMLElement;
+      const i = appHost.querySelector('#arr-b') as HTMLElement;
+      expect(b.textContent).toBe('one');
+      expect(i.textContent).toBe('two');
+      expect(appHost.textContent).not.toContain('[object Object]');
+      b.click();
+      expect(hits()).toBe(1);
+    } finally {
+      gate.resolve('done');
+      await reader.cancel().catch(() => {});
+    }
+  });
+
+  it('routes async streamed suspense() view throws to enclosing errorBoundary on owner chain', async () => {
+    const gate = deferredGate<string>();
+    const stream = renderToStream(
+      () =>
+        ssrHtml`<main>${errorBoundary(
+          () =>
+            suspense(
+              () => ssrHtml`<p id="ok-ssr">${gatedValue('err-k', gate)()}</p>`,
+              () => ssrHtml`<span id="err-fb">waiting</span>`,
+            ),
+          (err) => ssrHtml`<div id="caught-eb">${(err as Error).message}</div>`,
+        )}</main>`,
+    );
+    const reader = stream.getReader();
+    const decoder = new TextDecoder();
+    try {
+      appHost.innerHTML = (await readChunk(reader, decoder))!;
+      runInlineScripts(appHost);
+
+      unmounts.push(
+        hydrateStream(
+          appHost,
+          () =>
+            clientHtml`<main>${errorBoundary(
+              () =>
+                suspense(
+                  () => {
+                    throw new Error('client stream render failed');
+                  },
+                  () => clientHtml`<span id="err-fb">waiting</span>`,
+                ),
+              (err) => clientHtml`<div id="caught-eb">${(err as Error).message}</div>`,
+            )}</main>`,
+        ).unmount,
+      );
+
+      expect(appHost.querySelector('#err-fb')?.textContent).toBe('waiting');
+
+      gate.resolve('server-ok');
+      appendTailChunk((await readChunk(reader, decoder))!);
+      await tick();
+
+      expect(appHost.querySelector('#caught-eb')?.textContent).toBe('client stream render failed');
+      expect(appHost.querySelector('#ok-ssr')).toBeNull();
     } finally {
       gate.resolve('done');
       await reader.cancel().catch(() => {});

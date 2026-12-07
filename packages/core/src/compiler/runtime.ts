@@ -4,6 +4,7 @@ export {
   enableHydrationTextRewrite,
   enableHydrationWarnings,
   type DeferredTemplate,
+  type HydrateFactory,
   checkHydrationCursor,
   enterHydration,
   exitHydration,

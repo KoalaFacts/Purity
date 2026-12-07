@@ -14,6 +14,7 @@ import {
   mountIslands,
   observeIslands,
 } from '@purityjs/platform/islands';
+import { enableStreamingHydration, hydrateStream } from '@purityjs/platform/streaming';
 
 const save = serverAction('/api/save', async (request: Request) => {
   const body: string = await request.text();
@@ -61,5 +62,17 @@ const stopObserving: () => void = observeIslands(manifest, {
 mountIslands([namedCard]);
 // @ts-expect-error island name must be a string
 island(() => document.createElement('div'), { name: 123 });
+// @ts-expect-error observeIslands requires a named manifest record
+observeIslands([namedCard]);
+
+// Opt-in incremental streaming hydration (ADR 0063).
+enableStreamingHydration();
+enableStreamingHydration(false);
+const streamMount = hydrateStream(document.createElement('div'), () =>
+  document.createElement('div'),
+);
+// @ts-expect-error hydrateStream component must return Node | DocumentFragment
+hydrateStream(document.createElement('div'), () => 'ok');
+streamMount.unmount();
 
 void [action, url, pending, optPending, stopObserving];

@@ -196,7 +196,7 @@ const packageNamesV7_27 = [...packageNamesV7_26, 'core-transaction'];
 const packageNamesV7_28 = [...packageNamesV7_27, 'core-owner'];
 const packageNamesV7_29 = [...packageNamesV7_28, 'ssr-concurrency'];
 const packageNamesV7_30 = [...packageNamesV7_29, 'core-from'];
-const packageNamesV7_31 = [...packageNamesV7_30, 'core-streaming'];
+const packageNamesV7_31 = [...packageNamesV7_30, 'platform-streaming'];
 // Frozen, explicit v7 identities. Future producer expansion must add a reviewed
 // contract rather than silently making previous CI reports incomparable.
 const frozenV7Budgets23 = {
@@ -301,7 +301,7 @@ const frozenV7Budgets37 = {
   ...frozenV7Budgets36,
   packages: {
     ...frozenV7Budgets36.packages,
-    'core-streaming': { gzipBytes: 4864, brotliBytes: 4352 },
+    'platform-streaming': { gzipBytes: 2176, brotliBytes: 1920 },
   },
 };
 const approvedV7Contracts = [

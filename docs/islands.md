@@ -101,7 +101,9 @@ mountIslands([
 Stream-aware wrapper around `mountIslands()`. Scans `root` immediately,
 then installs a `MutationObserver` so `<purity-island>` subtrees swapped in
 by progressive SSR chunks (`renderToStream`) hydrate as soon as their
-chunk arrives while slower boundaries remain pending. Returns a cleanup
+chunk arrives while slower boundaries remain pending. Requires a named
+manifest (`Record<string, IslandEntry>`) and throws on positional arrays
+so out-of-order chunks never misalign by SSR index. Returns a cleanup
 function and also accepts `signal?: AbortSignal`.
 
 ```ts

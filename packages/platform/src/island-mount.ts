@@ -173,12 +173,18 @@ export function mountIslands(views: IslandManifest, options: MountIslandsOptions
 
 /**
  * Hydrate matching `<purity-island>` roots inside `root` now and keep watching
- * for newly inserted SSR islands streamed in later chunks.
+ * for newly inserted SSR islands streamed in later chunks. Requires a named
+ * manifest (`{ name: view }`) so out-of-order chunks never misalign by index.
  */
 export function observeIslands(
-  views: IslandManifest,
+  views: Readonly<Record<string, IslandEntry>>,
   options: ObserveIslandsOptions = {},
 ): () => void {
+  if (Array.isArray(views)) {
+    throw new Error(
+      '[Purity] observeIslands() requires a named manifest ({ name: view }); positional arrays cannot match out-of-order streamed islands.',
+    );
+  }
   if (options.signal?.aborted) return () => {};
   const root = options.root ?? globalThis.document?.documentElement;
   if (!root) return () => {};
@@ -323,18 +329,26 @@ function resolveEntry(entry: IslandEntry, id: number): Promise<View | null> {
   if (brand) return Promise.resolve(brand.view as View);
   let pending = resolvedEntries.get(entry);
   if (!pending) {
-    pending = resolveLazyEntry(entry as LazyView, id);
-    resolvedEntries.set(entry, pending);
+    let failed = false;
+    pending = resolveLazyEntry(entry as LazyView, id, () => {
+      failed = true;
+      resolvedEntries.delete(entry);
+    });
+    if (!failed) resolvedEntries.set(entry, pending);
   }
   return pending;
 }
 
-async function resolveLazyEntry(entry: LazyView, id: number): Promise<View | null> {
+async function resolveLazyEntry(
+  entry: LazyView,
+  id: number,
+  onFail: () => void,
+): Promise<View | null> {
   let produced: unknown;
   try {
     produced = entry();
   } catch (err) {
-    resolvedEntries.delete(entry);
+    onFail();
     console.error(`[Purity] mountIslands: island ${id} thunk threw:`, err);
     return null;
   }
@@ -342,13 +356,13 @@ async function resolveLazyEntry(entry: LazyView, id: number): Promise<View | nul
     try {
       produced = await (produced as Promise<unknown>);
     } catch (err) {
-      resolvedEntries.delete(entry);
+      onFail();
       console.error(`[Purity] mountIslands: island ${id} import rejected:`, err);
       return null;
     }
   }
   const view = unwrapModule(produced, id);
-  if (!view) resolvedEntries.delete(entry);
+  if (!view) onFail();
   return view;
 }
 

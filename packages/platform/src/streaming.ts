@@ -1,11 +1,12 @@
 // ---------------------------------------------------------------------------
-// @purityjs/core/streaming — opt-in incremental SSR streaming hydration
+// @purityjs/platform/streaming — opt-in incremental SSR streaming hydration
 // (ADR 0063, SV2-010).
 //
-// Keeps default full-page `hydrate()` and `@purityjs/core/csr` free of
-// streaming-boundary marker deferral, while allowing streamed shells to
-// hydrate immediately and adopt out-of-order `suspense()` chunks in place
-// as `window.__purity_swap(N)` swaps them into the DOM.
+// Lives in @purityjs/platform rather than @purityjs/core so apps not using
+// streaming SSR never pay for it in core's core-install budget. Uses
+// @purityjs/core/hydration-bridge so streamed chunks adopt settled and
+// out-of-order `suspense()` boundaries incrementally without blocking shell
+// interactivity.
 // ---------------------------------------------------------------------------
 
 import {
@@ -16,31 +17,27 @@ import {
   pushContext,
   type Scope,
 } from '@purityjs/signals';
+import { onDispose } from '@purityjs/core';
 import {
-  onDispose,
-  scheduleMountCallbacks,
-  unmountContext,
+  checkpointHydrationCache,
   type ComponentFn,
+  getSuspenseHydrationHook,
+  hydrate,
+  hydratePendingCustomElements,
+  mergeHydrationCacheKeyed,
   type MountResult,
-} from './component.ts';
-import {
-  type CapturedDeferredEach,
-  type CapturedDeferredMatch,
-  inflateDeferredEach,
-  inflateDeferredMatch,
-} from './control/hydrate.ts';
-import { captureHydratingSuspense, setSuspenseHydrationHook } from './hooks.ts';
-import { hydrate } from './hydrate.ts';
-import { hydratePendingCustomElements } from './runtime/hydrate-elements.ts';
+  scheduleMountCallbacks,
+  setSuspenseHydrationHook,
+  unmountContext,
+} from '@purityjs/core/hydration-bridge';
 import {
   type DeferredTemplate,
-  type HydrateFactory,
   enterHydration,
   exitHydration,
+  type HydrateFactory,
   inflateDeferred,
   isDeferred,
-} from './runtime/hydrate-runtime.ts';
-import { checkpointHydrationCache, mergeHydrationCacheKeyed } from './ssr/hydration-cache.ts';
+} from '@purityjs/core/runtime';
 
 type SwapHook = {
   p?: Set<number>;
@@ -143,7 +140,71 @@ function primeBoundaryCache(doc: Document, id: number): Element | null {
   return script;
 }
 
-function inflateBoundaryContent(res: unknown, parent: Node, inner: Node[], close: Node): void {
+type InflateDeferredControl = (deferred: unknown, contNodes: Node[], closeMarker: Node) => void;
+
+function insertFreshResult(
+  res: unknown,
+  parent: Node,
+  close: Node | null,
+  inflateEach?: InflateDeferredControl,
+  inflateMatch?: InflateDeferredControl,
+  seen: WeakSet<object> | null = null,
+): void {
+  if (Array.isArray(res)) {
+    const visited = seen ?? new WeakSet<object>();
+    if (visited.has(res)) return;
+    visited.add(res);
+    for (let i = 0; i < res.length; i++) {
+      insertFreshResult(res[i], parent, close, inflateEach, inflateMatch, visited);
+    }
+    return;
+  }
+  if (res == null || res === false) return;
+  if (isDeferred(res)) {
+    const frag = document.createDocumentFragment();
+    inflateDeferred(res, frag, false, true);
+    parent.insertBefore(frag, close);
+    return;
+  }
+  if (typeof res === 'object') {
+    const obj = res as {
+      __purity_deferred_each__?: unknown;
+      __purity_deferred_match__?: unknown;
+    };
+    if (
+      (obj.__purity_deferred_each__ === true && inflateEach) ||
+      (obj.__purity_deferred_match__ === true && inflateMatch)
+    ) {
+      const marker = document.createComment('');
+      parent.insertBefore(marker, close);
+      if (obj.__purity_deferred_each__ === true) {
+        inflateEach!(res, [], marker);
+      } else {
+        inflateMatch!(res, [], marker);
+      }
+      return;
+    }
+  }
+  if (res instanceof Node) {
+    parent.insertBefore(res, close);
+    return;
+  }
+  parent.insertBefore(document.createTextNode(String(res)), close);
+}
+
+function inflateBoundaryContent(
+  res: unknown,
+  parent: Node,
+  inner: Node[],
+  close: Node,
+  inflateEach: InflateDeferredControl,
+  inflateMatch: InflateDeferredControl,
+): void {
+  if (Array.isArray(res)) {
+    detachNodes(inner);
+    insertFreshResult(res, parent, close, inflateEach, inflateMatch);
+    return;
+  }
   if (res != null && typeof res === 'object') {
     const obj = res as Partial<DeferredTemplate> & {
       __purity_deferred_each__?: unknown;
@@ -160,11 +221,11 @@ function inflateBoundaryContent(res: unknown, parent: Node, inner: Node[], close
       return;
     }
     if (obj.__purity_deferred_each__ === true) {
-      inflateDeferredEach(res as CapturedDeferredEach<unknown>, inner, close);
+      inflateEach(res, inner, close);
       return;
     }
     if (obj.__purity_deferred_match__ === true) {
-      inflateDeferredMatch(res as CapturedDeferredMatch, inner, close);
+      inflateMatch(res, inner, close);
       return;
     }
   }
@@ -188,24 +249,23 @@ function inflateBoundaryContent(res: unknown, parent: Node, inner: Node[], close
   if (text) parent.insertBefore(document.createTextNode(text), close);
 }
 
-function insertFreshResult(res: unknown, parent: Node, close: Node | null): void {
-  if (isDeferred(res)) {
-    const frag = document.createDocumentFragment();
-    inflateDeferred(res, frag, false, true);
-    parent.insertBefore(frag, close);
-  } else if (res instanceof Node) {
-    parent.insertBefore(res, close);
-  } else if (res != null && res !== false) {
-    parent.insertBefore(document.createTextNode(String(res)), close);
-  }
-}
-
 function runOwned(owner: Scope | null, fn: () => void): void {
   if (owner) pushContext(owner);
   try {
     fn();
   } finally {
     if (owner) popContext();
+  }
+}
+
+function failContext(ctx: ComponentContext, err: unknown): void {
+  ctx.destroyed = null;
+  try {
+    ctx._isDestroyed = true;
+    ctx._handleError(err);
+  } finally {
+    ctx._isDestroyed = false;
+    unmountContext(ctx);
   }
 }
 
@@ -217,8 +277,8 @@ function captureSuspenseHydration<T>(view: () => T): unknown {
     target,
     _inflate,
     _check,
-    _inflateEach,
-    _inflateMatch,
+    inflateEach,
+    inflateMatch,
     firstNode,
   ) => {
     const markers = findSuspenseMarkers(firstNode ?? target.firstChild);
@@ -244,13 +304,17 @@ function captureSuspenseHydration<T>(view: () => T): unknown {
         const childCtx = new ComponentContext();
         runOwned(owner, () => attachToOwner(childCtx, unmountContext));
         const inner = nodesBetween(open, close);
-        const prevHook = captureHydratingSuspense;
+        const prevHook = getSuspenseHydrationHook();
         setSuspenseHydrationHook(captureSuspenseHydration);
+        let hydrated = false;
         try {
+          let viewRes: unknown;
           pushContext(childCtx);
           enterHydration();
           try {
-            inflateBoundaryContent(view(), parent, inner, close);
+            viewRes = view();
+            hydrated = true;
+            inflateBoundaryContent(viewRes, parent, inner, close, inflateEach, inflateMatch);
             hydratePendingCustomElements(parent as ParentNode);
           } finally {
             exitHydration();
@@ -263,23 +327,40 @@ function captureSuspenseHydration<T>(view: () => T): unknown {
           childCtx._isMounted = true;
           scheduleMountCallbacks(childCtx);
         } catch (err) {
-          console.error('[Purity] Hydration walk failed; falling back to fresh mount:', err);
           restoreCache();
+          if (!hydrated) {
+            detachNodes(nodesBetween(open, close));
+            open.parentNode?.removeChild(open);
+            close.parentNode?.removeChild(close);
+            script?.remove();
+            failContext(childCtx, err);
+            return;
+          }
+          console.error('[Purity] Hydration walk failed; falling back to fresh mount:', err);
           unmountContext(childCtx);
           detachNodes(nodesBetween(open, close));
           const freshCtx = new ComponentContext();
           runOwned(owner, () => attachToOwner(freshCtx, unmountContext));
-          pushContext(freshCtx);
           try {
-            insertFreshResult(view(), parent, close);
-          } finally {
-            popContext();
+            pushContext(freshCtx);
+            try {
+              insertFreshResult(view(), parent, close, inflateEach, inflateMatch);
+            } finally {
+              popContext();
+            }
+            freshCtx.nodes = nodesBetween(open, close);
+            open.parentNode?.removeChild(open);
+            close.parentNode?.removeChild(close);
+            if (!hasIsland(freshCtx.nodes)) script?.remove();
+            freshCtx._isMounted = true;
+            scheduleMountCallbacks(freshCtx);
+          } catch (freshErr) {
+            detachNodes(nodesBetween(open, close));
+            open.parentNode?.removeChild(open);
+            close.parentNode?.removeChild(close);
+            script?.remove();
+            failContext(freshCtx, freshErr);
           }
-          freshCtx.nodes = nodesBetween(open, close);
-          open.parentNode?.removeChild(open);
-          close.parentNode?.removeChild(close);
-          freshCtx._isMounted = true;
-          scheduleMountCallbacks(freshCtx);
         } finally {
           setSuspenseHydrationHook(prevHook);
         }
@@ -296,7 +377,14 @@ function captureSuspenseHydration<T>(view: () => T): unknown {
         const res = view();
         const { open, close } = markers;
         const parent = close.parentNode ?? target;
-        inflateBoundaryContent(res, parent, nodesBetween(open, close), close);
+        inflateBoundaryContent(
+          res,
+          parent,
+          nodesBetween(open, close),
+          close,
+          inflateEach,
+          inflateMatch,
+        );
         const nodes = nodesBetween(open, close);
         open.parentNode?.removeChild(open);
         close.parentNode?.removeChild(close);
@@ -318,7 +406,7 @@ function captureSuspenseHydration<T>(view: () => T): unknown {
       if (isDeferred(res)) {
         inflateDeferred(res, target, false, false, firstNode);
       } else {
-        insertFreshResult(res, target, null);
+        insertFreshResult(res, target, null, inflateEach, inflateMatch);
       }
       return target;
     } finally {
@@ -348,7 +436,7 @@ export function enableStreamingHydration(enabled = true): void {
  * `suspense()` boundary hydration before adopting the already-painted shell.
  */
 export function hydrateStream(container: Element, component: ComponentFn): MountResult {
-  const prev = captureHydratingSuspense;
+  const prev = getSuspenseHydrationHook();
   setSuspenseHydrationHook(captureSuspenseHydration);
   try {
     return hydrate(container, component);

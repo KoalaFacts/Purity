@@ -191,6 +191,11 @@ export function setEachHydrationHook(eachHook: CaptureEachHydrationFn | null): v
 }
 
 /** @internal */
+export function getSuspenseHydrationHook(): CaptureSuspenseHydrationFn | null {
+  return captureHydratingSuspense;
+}
+
+/** @internal */
 export function setSuspenseHydrationHook(suspenseHook: CaptureSuspenseHydrationFn | null): void {
   captureHydratingSuspense = suspenseHook;
 }

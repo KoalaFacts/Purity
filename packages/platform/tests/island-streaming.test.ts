@@ -374,4 +374,130 @@ describe('SV2-010 — streaming islands, named manifests & activation limits', (
 
     expect(onMount).toHaveBeenCalledTimes(4);
   });
+
+  it('prefers island-local __purity_resources__ over document-level resource keys', async () => {
+    const docShell = document.createElement('script');
+    docShell.id = '__purity_resources__';
+    docShell.type = 'application/json';
+    docShell.textContent = JSON.stringify({
+      ordered: ['doc-ord'],
+      keyed: { 'collision-key': 'from-document-shell' },
+    });
+    const docBoundary = document.createElement('script');
+    docBoundary.id = '__purity_resources_1__';
+    docBoundary.type = 'application/json';
+    docBoundary.textContent = JSON.stringify({
+      keyed: { 'collision-key': 'from-document-boundary', 'doc-only': 'still-readable' },
+    });
+    document.body.appendChild(docShell);
+    document.body.appendChild(docBoundary);
+
+    appHost.innerHTML =
+      '<purity-island data-pi-id="1" data-pi-name="pref" data-pi-trigger="load">' +
+      '<span id="local-val">from-island</span><span id="doc-val">still-readable</span>' +
+      '<script id="__purity_resources__" type="application/json">' +
+      JSON.stringify({ ordered: ['island-ord'], keyed: { 'collision-key': 'from-island' } }) +
+      '</script>' +
+      '</purity-island>';
+
+    let fetches = 0;
+    const seen: Record<string, string | undefined> = {};
+    const PrefIsland = island(
+      () => {
+        const local = resource(
+          () => {
+            fetches++;
+            return Promise.resolve('refetched');
+          },
+          { key: 'collision-key' },
+        );
+        const docOnly = resource(
+          () => {
+            fetches++;
+            return Promise.resolve('refetched');
+          },
+          { key: 'doc-only' },
+        );
+        seen.local = local();
+        seen.docOnly = docOnly();
+        return html`<span id="local-val">${() => local() ?? ''}</span><span id="doc-val">${() => docOnly() ?? ''}</span>`;
+      },
+      { name: 'pref' },
+    );
+
+    mountIslands({ pref: PrefIsland }, { root: appHost });
+    await tick();
+    await tick();
+    expect(fetches).toBe(0);
+    expect(seen.local).toBe('from-island');
+    expect(seen.docOnly).toBe('still-readable');
+    expect(document.body.contains(docShell)).toBe(true);
+    docShell.remove();
+    docBoundary.remove();
+  });
+
+  it('evicts synchronously failing or invalid lazy thunks so retry succeeds', async () => {
+    let calls = 0;
+    const errSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      const SyncFlaky = vi.fn(() => {
+        calls++;
+        if (calls === 1) throw new Error('sync load failure');
+        if (calls === 2) return {} as never;
+        return () => html`<button id="sync-ok">ok</button>`;
+      });
+
+      appHost.innerHTML =
+        '<purity-island data-pi-id="1" data-pi-name="syncflaky" data-pi-trigger="load"><button id="sync-ok">ok</button></purity-island>';
+
+      mountIslands({ syncflaky: SyncFlaky }, { root: appHost });
+      await tick();
+      expect(SyncFlaky).toHaveBeenCalledTimes(1);
+
+      mountIslands({ syncflaky: SyncFlaky }, { root: appHost });
+      await tick();
+      expect(SyncFlaky).toHaveBeenCalledTimes(2);
+
+      mountIslands({ syncflaky: SyncFlaky }, { root: appHost });
+      await tick();
+      expect(SyncFlaky).toHaveBeenCalledTimes(3);
+    } finally {
+      errSpy.mockRestore();
+    }
+  });
+
+  it('rejects positional arrays in observeIslands() while named manifests tolerate out-of-order chunks', async () => {
+    expect(() =>
+      observeIslands([() => html`<span>bad</span>`] as unknown as Record<string, never>, {
+        root: appHost,
+      }),
+    ).toThrow(/named manifest/);
+
+    const hits: string[] = [];
+    const First = island(() => html`<b id="oo-a" @click=${() => hits.push('a')}>A</b>`, {
+      name: 'alpha',
+    });
+    const Second = island(() => html`<b id="oo-b" @click=${() => hits.push('b')}>B</b>`, {
+      name: 'beta',
+    });
+    cleanups.push(observeIslands({ alpha: First, beta: Second }, { root: appHost }));
+
+    const bWrap = document.createElement('purity-island');
+    bWrap.setAttribute('data-pi-id', '1');
+    bWrap.setAttribute('data-pi-name', 'beta');
+    bWrap.innerHTML = '<b id="oo-b">B</b>';
+    appHost.appendChild(bWrap);
+
+    const aWrap = document.createElement('purity-island');
+    aWrap.setAttribute('data-pi-id', '2');
+    aWrap.setAttribute('data-pi-name', 'alpha');
+    aWrap.innerHTML = '<b id="oo-a">A</b>';
+    appHost.appendChild(aWrap);
+
+    await tick();
+    await tick();
+    (appHost.querySelector('#oo-b') as HTMLElement).click();
+    (appHost.querySelector('#oo-a') as HTMLElement).click();
+    expect(hits).toEqual(['b', 'a']);
+  });
 });

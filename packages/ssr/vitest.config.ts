@@ -20,7 +20,7 @@ export default defineConfig({
       '@purityjs/core/jit': resolve(import.meta.dirname, '../core/src/compiler/jit.ts'),
       '@purityjs/core/boundary': resolve(import.meta.dirname, '../core/src/boundary.ts'),
       '@purityjs/core/loading': resolve(import.meta.dirname, '../core/src/loading.ts'),
-      '@purityjs/core/streaming': resolve(import.meta.dirname, '../core/src/streaming.ts'),
+      '@purityjs/platform/streaming': resolve(import.meta.dirname, '../platform/src/streaming.ts'),
       '@purityjs/core/async': resolve(import.meta.dirname, '../core/src/async.ts'),
       '@purityjs/core/store': resolve(import.meta.dirname, '../core/src/store.ts'),
       '@purityjs/core/runtime': resolve(import.meta.dirname, '../core/src/compiler/runtime.ts'),

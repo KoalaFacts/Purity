@@ -23,13 +23,13 @@
 
 - Without altering `@purityjs/core/ssr-bridge` (`PURITY_SWAP_SOURCE` stays byte-identical at `1,569 / 1,388` B), `renderToStream()` emits a small wrapper around `window.__purity_swap` when `shell.boundaries.size > 0`:
   - `window.__purity_swap.p`: `Set<number>` initialized with shell boundary IDs and extended whenever nested boundary chunks carry child IDs `c`.
-  - `window.__purity_swap.l`: single optional callback `(id: number) => void` invoked after a non-promotion swap completes (`swapListeners = new WeakMap<SwapHook, Map<number, () => void>>()` dispatched on the client in `@purityjs/core/streaming`, chaining any prior `l` hook so multiple roots compose safely).
+  - `window.__purity_swap.l`: single optional callback `(id: number) => void` invoked after a non-promotion swap completes (`swapListeners = new WeakMap<SwapHook, Map<number, () => void>>()` dispatched on the client in `@purityjs/platform/streaming`, chaining any prior `l` hook so multiple roots compose safely).
   - Calling `__purity_swap(n, c?, k?)` registers any nested child boundary IDs `c` in `p`, runs the base DOM splice helper, and—unless `k` (`promote = 1` for collapsed-fallback promotions) is set—deletes `n` from `p` and calls `r.l?.(n)`.
 
-### 3. Opt-in incremental full-page `suspense()` hydration (`@purityjs/core/streaming`)
+### 3. Opt-in incremental full-page `suspense()` hydration (`@purityjs/platform/streaming`)
 
 - Keep default `hydrate()` and `@purityjs/core/csr` free of streaming-boundary
-  marker deferral (`core` `12,180 / 11,027`, `core-runtime` `2,019 / 1,778`, `core-csr` `7,600 / 6,885`, and `runtime-all` `52,489 / 46,423` stay within their unchanged budgets). Provide the opt-in `@purityjs/core/streaming` entry (budget `4,864 / 4,352`, measured `4,589 / 4,109` B)
+  marker deferral (`core` `12,160 / 11,007`, `core-runtime` `2,019 / 1,778`, `core-hydration-bridge` `2,449 / 2,174`, `core-csr` `7,600 / 6,885`, and `runtime-all` `52,488 / 46,426` stay within their unchanged budgets, and `@purityjs/core` retains positive tarball headroom). Provide the opt-in `@purityjs/platform/streaming` entry (budget `2,176 / 1,920`, measured `2,017 / 1,785` B)
   exporting `hydrateStream(container, component)` and `enableStreamingHydration(enabled?)`:
   - Scopes `setSuspenseHydrationHook` during `hydrateStream()` (and re-arms it for nested `suspense()` during incremental boundary callbacks without leaking to subsequent plain `hydrate()` calls), while checking `!captureHydratingSuspense` inside `inflateDeferred()` so pending `<!--s:N-->` markers survive root-fragment and shadow-root inflation.
 - During `hydrateStream()`, `suspense(view, fallback)` returns a `DeferredTemplate` whose hydration step locates its outer `<!--s:N-->` / `<!--/s:N-->` marker pair:
@@ -45,7 +45,7 @@
 
 - Extend `island(view, { hydrate?, name? })` so named islands emit `data-pi-name="${escAttr(name)}"` during SSR (making conditional/skipped islands unambiguous even when conditional rendering omits earlier islands from SSR).
 - Extend `mountIslands(views, { root?, onMount? })` and add `observeIslands(views, { root?, onMount?, signal? })` in `@purityjs/platform/islands`:
-  - Both accept either positional arrays (`IslandEntry[]`) or named manifests (`Record<string, IslandEntry>` matched via `data-pi-name`).
+  - `mountIslands()` accepts either positional arrays (`IslandEntry[]`) or named manifests (`Record<string, IslandEntry>` matched via `data-pi-name`), while `observeIslands()` requires a named manifest (`Record<string, IslandEntry>`) and throws on positional arrays so out-of-order chunks never misalign by index.
   - Both deduplicate lazy `() => import(...)` / loader thunks per `IslandEntry` in a module-level `WeakMap` (evicting rejected or `null` resolutions so retries succeed).
   - `observeIslands()` runs an initial `mountIslands()` pass and attaches a `MutationObserver` on `root` (torn down by the returned cleanup function or `signal`) so newly swapped `<purity-island>` elements hydrate automatically while slower regions remain pending, while leaving `runtime-all` able to tree-shake the observer path.
 - In `hydrate.ts` (`prepareResourceHydrationCache`), when hydrating a `<purity-island>` root, merge document-level `#__purity_resources*` `keyed` entries (`closest('purity-island') === null`) alongside island-local scripts (island-local keys winning on collision) in read-only mode (document-level scripts are never removed by an individual island).

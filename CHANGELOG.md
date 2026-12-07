@@ -28,25 +28,27 @@
     shell) and wrap `window.__purity_swap` with a `.p` pending boundary `Set`
     and `.l` post-swap callback hook (extended on nested child chunks and
     preserved across collapsed-fallback promotions).
-  - Opt-in `@purityjs/core/streaming` (`hydrateStream`,
+  - Opt-in `@purityjs/platform/streaming` (`hydrateStream`,
     `enableStreamingHydration`) adopts painted shell controls and fast
     out-of-order `suspense()` boundaries immediately while slower boundaries
     stay pending, preserving DOM node identity, pre-hydration `<input>` edits,
-    nested `<!--s:N-->` markers, custom-element DSD trees, keyed boundary
-    resource priming (`#__purity_resources_N__`, 0 client refetches), mismatch
+    array views, nested `<!--s:N-->` markers, custom-element DSD trees, keyed
+    boundary resource priming (`#__purity_resources_N__`, 0 client refetches),
+    enclosing error-boundary propagation on stream view failures, mismatch
     diagnostics, and walk-error fresh-mount recovery.
   - `@purityjs/platform/islands` adds optional `name?: string` on
     `island(view, options)` (`data-pi-name`), named manifests
     (`Record<string, IslandEntry>`) in `mountIslands()`, `WeakMap` lazy-thunk
-    deduplication with failure eviction, `observeIslands()` with
+    deduplication with failure eviction, named-only `observeIslands()` with
     `MutationObserver` + `AbortSignal` cleanup for streamed islands, read-only
-    document-level resource priming in `hydrate()`, and documented
-    `'interact'` trusted-activation limits.
-  - Added opt-in bundle budget entry `core-streaming` (`4,864 / 4,352` B;
-    measured `4,589 / 4,109` B) without raising any existing budget (`core`
-    `12,180 / 11,027`, `core-runtime` `2,019 / 1,778`, `core-ssr-bridge`
-    `1,569 / 1,388`, `platform-islands` `3,322 / 2,943`, `ssr` `10,223 / 9,247`,
-    `runtime-all` `52,489 / 46,423`).
+    document-level resource priming in `hydrate()` with island-local
+    precedence, and documented `'interact'` trusted-activation limits.
+  - Added opt-in bundle budget entry `platform-streaming` (`2,176 / 1,920` B;
+    measured `2,017 / 1,785` B) without raising any existing budget (`core`
+    `12,160 / 11,007`, `core-runtime` `2,019 / 1,778`, `core-ssr-bridge`
+    `1,569 / 1,388`, `core-hydration-bridge` `2,449 / 2,174`,
+    `platform-islands` `3,419 / 3,036`, `ssr` `10,223 / 9,247`,
+    `runtime-all` `52,488 / 46,426`).
 
 - Nested boundary independent streaming and streaming `reveal()` ordering groups
   ([ADR 0062](./docs/decisions/0062-independent-boundary-progress.md) `SV2-009`

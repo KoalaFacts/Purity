@@ -521,36 +521,6 @@
       "import": "./dist/from/index.js",
       "require": "./dist/from/index.cjs"
     },
-    "./streaming": {
-      "purity-server": {
-        "development": {
-          "node": {
-            "types": "./dist/streaming.d.ts",
-            "import": "./dist/streaming/index.js",
-            "require": "./dist/streaming/index.cjs"
-          },
-          "default": "./src/streaming.ts"
-        },
-        "types": "./dist/streaming.d.ts",
-        "import": "./dist/streaming/index.js",
-        "require": "./dist/streaming/index.cjs"
-      },
-      "development": {
-        "node": {
-          "types": "./dist/streaming.d.ts",
-          "import": "./dist/streaming/index.js",
-          "require": "./dist/streaming/index.cjs"
-        },
-        "default": "./src/streaming.ts"
-      },
-      "types": "./dist/streaming.d.ts",
-      "browser": {
-        "import": "./dist/browser/streaming/index.js",
-        "require": "./dist/browser/streaming/index.cjs"
-      },
-      "import": "./dist/streaming/index.js",
-      "require": "./dist/streaming/index.cjs"
-    },
     "./virtual": {
       "purity-server": {
         "development": {

@@ -236,6 +236,11 @@ const packageEntries = [
     specifier: '@purityjs/platform/query',
     dist: 'packages/platform/dist/',
   },
+  {
+    name: 'platform-streaming',
+    specifier: '@purityjs/platform/streaming',
+    dist: 'packages/platform/dist/',
+  },
   { name: 'reactive-signals', specifier: '@purityjs/signals', dist: 'packages/signals/dist/' },
   { name: 'core-forms', specifier: '@purityjs/core/forms', dist: 'packages/core/dist/' },
   {
@@ -256,7 +261,6 @@ const packageEntries = [
     dist: 'packages/core/dist/',
   },
   { name: 'core-from', specifier: '@purityjs/core/from', dist: 'packages/core/dist/' },
-  { name: 'core-streaming', specifier: '@purityjs/core/streaming', dist: 'packages/core/dist/' },
   { name: 'core-csr', specifier: '@purityjs/core/csr', dist: 'packages/core/dist/' },
   { name: 'core-virtual', specifier: '@purityjs/core/virtual', dist: 'packages/core/dist/' },
   { name: 'core-async', specifier: '@purityjs/core/async', dist: 'packages/core/dist/' },

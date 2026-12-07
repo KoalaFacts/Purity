@@ -36,6 +36,17 @@
 
 ### Added
 
+- Cross-browser multi-root keyed list focus/selection preservation and lifecycle
+  acceptance (`SV2-008` slice 3): upgraded
+  [multi-root.html](./benchmark/apps/purity/multi-root.html),
+  [multi-root.ts](./benchmark/apps/purity/multi-root.ts), and
+  [virtual-browser-check.ts](./benchmark/tools/virtual-browser-check.ts) to test
+  prepend, same-ID object replacement, rotate, reverse, mixed insert/removal,
+  reactive `position()` actions, and exact-once `onDispose()` across both native
+  `Element.prototype.moveBefore` and forced `DocumentFragment` fallback modes on
+  Chromium and WebKit, and documented the focus-preservation contract in
+  [docs/reactivity.md](./docs/reactivity.md).
+
 - Vite DevTools panel `owner` and `source` attribution display (`SV2-013`
   slice 2): [devtools-client.ts](./packages/vite-plugin/src/devtools-client.ts)
   now displays `[owner]` tags, `Owner:` / `Source:` details, owner/source text

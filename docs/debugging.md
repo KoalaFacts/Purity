@@ -15,10 +15,13 @@ export default defineConfig({
 ```
 
 Start `vite dev` and click the floating **Purity** button. Search the current
-state, computed and effect nodes by kind, status or value, then select a row
-to see its version and source/observer connections. Node numbers belong to
-the current snapshot, not permanent identities. Values are text previews;
-objects are not expanded or evaluated.
+state, computed and effect nodes by kind, status, owner path, source location
+or value, then select a row to see its version, `Owner` component path, optional
+`Source` creation frame, and source/observer connections. Node numbers belong to
+the current snapshot, not permanent identities. Values, owners, and sources are
+rendered strictly as text; objects are not expanded or evaluated. Use the header's
+**Sources: Off / On** button (when exposed by the dev hook) to call
+`captureSources(true/false)` for nodes created from that point onward.
 
 The panel refreshes once a second while open. Refreshing pauses while a node
 row has keyboard focus to preserve its focus and details; use **Refresh**
@@ -30,17 +33,38 @@ panel does not retain inspected object values.
 The panel requires the version 1 inspection hook to be installed when the
 page finishes loading. It supports Vite's `base` path, adds no application
 runtime dependency, and is excluded from production builds and `vite preview`.
-It shows the reactive graph, without source locations, a component hierarchy
-or time travel. Use the console hook below for deeper inspection.
+It shows the reactive graph (plus `owner` and opt-in `source` attribution)
+without time travel. Use the console hook below for programmatic inspection.
+
+## Predictable HMR (preserve-state vs reload)
+
+Purity makes state preservation vs full reload explicit in Vite dev builds:
+
+- **Mounted views (`mount()`):** Opt into HMR by calling
+  `import.meta.hot.accept()` and `import.meta.hot.dispose(() => handle.unmount())`.
+  The prior render scope's `onDispose` / `watch` cleanup runs once before the
+  updated module mounts (aborting in-flight controllers and detaching listeners
+  with no duplicate handlers).
+- **Shared state modules (`state()`):** Preserve live reactive state across hot
+  updates by stashing signal accessors on `import.meta.hot.data` inside
+  `import.meta.hot.dispose(...)` alongside self-`accept()`. Without an accept
+  boundary, Vite propagates invalidation up cleanly or reloads.
+- **Custom Elements (`component()`):** Custom element tags register once per
+  document (`customElements.define()`), so editing a custom-element module
+  without an accept boundary triggers a clean full-page reload rather than
+  re-defining tags in place.
+- **File-system routes (`purity:routes`):** `configureServer` (file `add` and
+  `unlink`) and `handleHotUpdate` (content edits under `routes.dir`) invalidate
+  the `purity:routes` virtual module and refresh `emitTo` artifacts without
+  restarting the dev server.
 
 ## Console inspection
 
 When the UI doesn't behave the way the data says it should, you need
 to see the reactive graph. Purity ships a small global hook on
-`globalThis.__purity_inspect__` that exposes every live signal,
-computed, and effect with their current values, statuses, and
-relationships. The hook is always installed (no dev/prod build flag
-needed). Its current bundle contribution has not been freshly measured.
+`globalThis.__purity_inspect__` in development builds (`__DEV__`, omitted in
+production builds) that exposes every live signal, computed, and effect with
+their owner paths, opt-in sources, current values, statuses, and relationships.
 
 ## Quick tour
 

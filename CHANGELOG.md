@@ -19,6 +19,11 @@
 
 ### Fixed
 
+- `@purityjs/vite-plugin` now wires `configureServer` to watch route file
+  `add` and `unlink` events under `routes.dir`, invalidating `purity:routes`
+  and regenerating `emitTo` manifests in Vite dev without requiring a manual
+  server restart (`SV2-013` slice 2).
+
 - Client-side `asyncRoute()` in `@purityjs/router` now validates client loader
   `3xx` `Location` redirects against `http:` / `https:` URLs and falls through
   safely on unsafe schemes or malformed headers (`SV2-011`).
@@ -30,6 +35,15 @@
   dynamic compiler imports from bypassing strict client builds (`SV2-012`).
 
 ### Added
+
+- Vite DevTools panel `owner` and `source` attribution display (`SV2-013`
+  slice 2): [devtools-client.ts](./packages/vite-plugin/src/devtools-client.ts)
+  now displays `[owner]` tags, `Owner:` / `Source:` details, owner/source text
+  search filtering, and a `Sources: Off / On` header toggle calling
+  `__purity_inspect__.captureSources()`, with transformed-app stale-binding and
+  HMR preserve-state/cleanup/reload verification in
+  [devtools-browser.ts](./packages/vite-plugin/tests/devtools-browser.ts) and
+  [docs/debugging.md](./docs/debugging.md).
 
 - Published consumer upgrade, host adapter compatibility, and upgraded `--app`
   accessibility acceptance (`SV2-016`):

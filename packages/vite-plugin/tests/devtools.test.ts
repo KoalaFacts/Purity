@@ -198,6 +198,71 @@ describe('development graph panel', () => {
     expect(document.getElementById('purity-devtools')).toBeNull();
     expect(root.querySelectorAll('.row')).toHaveLength(0);
   });
+
+  it('displays owner and source attribution, filters by both, renders as text, and toggles captureSources', () => {
+    const captureSources = vi.fn();
+    const attributed = {
+      kind: 'state',
+      version: 1,
+      value: 'seeded',
+      owner: ['app-shell', 'todo-item'],
+      source: 'TodoItem (src/todo-item.ts:12:17)',
+      sources: [],
+      observers: [],
+    };
+    const malicious = {
+      kind: 'state',
+      version: 0,
+      value: 'ok',
+      owner: ['<img src=x onerror=alert(1)>'],
+      source: '<script>alert(1)</script>',
+      sources: [],
+      observers: [],
+    };
+    nodes.mockReturnValue([state, attributed, malicious]);
+    vi.stubGlobal('__purity_inspect__', { version: 1, nodes, captureSources });
+
+    const root = open();
+    const rows = root.querySelectorAll<HTMLButtonElement>('.row');
+    expect(rows).toHaveLength(3);
+    expect(rows[0].textContent).toBe('#1 state · "hello"');
+    expect(rows[1].textContent).toBe('#2 state [app-shell > todo-item] · "seeded"');
+    expect(root.querySelector('img')).toBeNull();
+    expect(root.querySelector('script')).toBeNull();
+
+    rows[1].click();
+    expect(root.querySelector('.detail')!.textContent).toBe(
+      'Node #2 · version 1\nOwner: app-shell > todo-item\nSource: TodoItem (src/todo-item.ts:12:17)\nSources: none\nObservers: none',
+    );
+
+    const search = root.querySelector<HTMLInputElement>('input')!;
+    search.value = 'todo-item.ts';
+    search.dispatchEvent(new Event('input'));
+    expect(root.querySelectorAll('.row')).toHaveLength(1);
+    search.value = 'app-shell';
+    search.dispatchEvent(new Event('input'));
+    expect(root.querySelectorAll('.row')).toHaveLength(1);
+
+    const toggle = root.querySelector<HTMLButtonElement>('.sources-toggle')!;
+    expect(toggle.hidden).toBe(false);
+    expect(toggle.textContent).toBe('Sources: Off');
+    expect(toggle.getAttribute('aria-pressed')).toBe('false');
+
+    toggle.click();
+    expect(captureSources).toHaveBeenNthCalledWith(1, true);
+    expect(toggle.textContent).toBe('Sources: On');
+    expect(toggle.getAttribute('aria-pressed')).toBe('true');
+
+    toggle.click();
+    expect(captureSources).toHaveBeenNthCalledWith(2, false);
+    expect(toggle.textContent).toBe('Sources: Off');
+    expect(toggle.getAttribute('aria-pressed')).toBe('false');
+
+    // Hides the toggle when an older inspector hook omits captureSources().
+    vi.stubGlobal('__purity_inspect__', { version: 1, nodes });
+    root.querySelector<HTMLButtonElement>('header button')!.click();
+    expect(toggle.hidden).toBe(true);
+  });
 });
 
 describe('DevTools Vite integration', () => {

@@ -9,9 +9,12 @@ export function startPurityDevtools(): (() => void) | undefined {
           status?: string;
           value: unknown;
           version: number;
+          owner?: readonly string[];
+          source?: string;
           sources: unknown[];
           observers: unknown[];
         }>;
+        captureSources?: (on: boolean) => void;
       };
     }
   ).__purity_inspect__;
@@ -36,6 +39,7 @@ export function startPurityDevtools(): (() => void) | undefined {
     header strong { flex: 1; }
     header button { border: 1px solid #685a91; border-radius: 5px;
       background: #302747; color: white; padding: 4px 8px; }
+    header .sources-toggle[aria-pressed='true'] { background: #4a397a; border-color: #b7a6ff; }
     input { box-sizing: border-box; width: calc(100% - 20px); margin: 0 10px 8px;
       padding: 6px; border: 1px solid #685a91; border-radius: 5px;
       background: #211a33; color: white; }
@@ -65,13 +69,19 @@ export function startPurityDevtools(): (() => void) | undefined {
   const refresh = document.createElement('button');
   refresh.type = 'button';
   refresh.textContent = 'Refresh';
+  const sourcesToggle = document.createElement('button');
+  sourcesToggle.type = 'button';
+  sourcesToggle.className = 'sources-toggle';
+  sourcesToggle.textContent = 'Sources: Off';
+  sourcesToggle.setAttribute('aria-pressed', 'false');
+  sourcesToggle.hidden = typeof inspector.captureSources !== 'function';
   const close = document.createElement('button');
   close.type = 'button';
   close.textContent = 'Close';
-  header.append(title, refresh, close);
+  header.append(title, refresh, sourcesToggle, close);
   const search = document.createElement('input');
   search.type = 'search';
-  search.placeholder = 'Filter kind, status, or value';
+  search.placeholder = 'Filter kind, status, owner, source, or value';
   search.setAttribute('aria-label', 'Filter reactive nodes');
   const summary = document.createElement('div');
   summary.className = 'summary';
@@ -85,6 +95,7 @@ export function startPurityDevtools(): (() => void) | undefined {
   document.body.appendChild(host);
 
   let timer: number | undefined;
+  let sourcesEnabled = false;
   const emptyDetail = 'Select a node to see its connections.';
   function clear(): void {
     if (timer !== undefined) window.clearInterval(timer);
@@ -118,15 +129,23 @@ export function startPurityDevtools(): (() => void) | undefined {
       const current = (globalThis as unknown as { __purity_inspect__?: typeof inspector })
         .__purity_inspect__;
       if (!current || current.version !== 1) {
+        sourcesToggle.hidden = true;
         summary.textContent = 'Reactive inspector unavailable.';
         return;
       }
+      sourcesToggle.hidden = typeof current.captureSources !== 'function';
       const nodes = current.nodes();
       const ids = new Map(nodes.map((node, index) => [node, index + 1]));
       const query = search.value.trim().toLowerCase();
-      const matches = nodes.filter((node) =>
-        `${node.kind} ${node.status ?? ''} ${preview(node.value)}`.toLowerCase().includes(query),
-      );
+      const formatOwner = (owner: unknown): string =>
+        Array.isArray(owner) && owner.length > 0 ? owner.map(String).join(' > ') : '';
+      const matches = nodes.filter((node) => {
+        const ownerText = formatOwner(node.owner);
+        const sourceText = typeof node.source === 'string' ? node.source : '';
+        return `${node.kind} ${node.status ?? ''} ${ownerText} ${sourceText} ${preview(node.value)}`
+          .toLowerCase()
+          .includes(query);
+      });
       summary.textContent = `${nodes.length} nodes · ${matches.length} shown`;
       const refs = (items: unknown[]) =>
         items.map((item) => `#${ids.get(item as (typeof nodes)[number]) ?? '?'}`).join(', ') ||
@@ -135,11 +154,15 @@ export function startPurityDevtools(): (() => void) | undefined {
         const row = document.createElement('button');
         row.type = 'button';
         row.className = 'row';
-        row.textContent = `#${ids.get(node)} ${node.kind} ${node.status ?? ''} · ${preview(node.value)}`;
+        const ownerText = formatOwner(node.owner);
+        const sourceText = typeof node.source === 'string' ? node.source : '';
+        row.textContent = `#${ids.get(node)} ${node.kind}${node.status ? ` ${node.status}` : ''}${ownerText ? ` [${ownerText}]` : ''} · ${preview(node.value)}`;
         // Store only text, never node/value objects or the snapshot map in listeners.
-        row.dataset.detail =
-          `Node #${ids.get(node)} · version ${node.version}\n` +
-          `Sources: ${refs(node.sources)}\nObservers: ${refs(node.observers)}`;
+        const lines = [`Node #${ids.get(node)} · version ${node.version}`];
+        if (ownerText) lines.push(`Owner: ${ownerText}`);
+        if (sourceText) lines.push(`Source: ${sourceText}`);
+        lines.push(`Sources: ${refs(node.sources)}`, `Observers: ${refs(node.observers)}`);
+        row.dataset.detail = lines.join('\n');
         list.appendChild(row);
       }
       if (matches.length > 200) {
@@ -173,6 +196,16 @@ export function startPurityDevtools(): (() => void) | undefined {
   });
   close.addEventListener('click', hide);
   refresh.addEventListener('click', render);
+  sourcesToggle.addEventListener('click', () => {
+    const current = (globalThis as unknown as { __purity_inspect__?: typeof inspector })
+      .__purity_inspect__;
+    if (typeof current?.captureSources !== 'function') return;
+    sourcesEnabled = !sourcesEnabled;
+    current.captureSources(sourcesEnabled);
+    sourcesToggle.setAttribute('aria-pressed', String(sourcesEnabled));
+    sourcesToggle.textContent = sourcesEnabled ? 'Sources: On' : 'Sources: Off';
+    render();
+  });
   search.addEventListener('input', render);
   list.addEventListener('click', (event) => {
     const row = (event.target as HTMLElement).closest<HTMLButtonElement>('.row');

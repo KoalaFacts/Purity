@@ -1479,4 +1479,55 @@ describe('purity({ routes: { emitTo } }) — buildStart eager-emit (ADR 0033)', 
       cleanup();
     }
   });
+
+  it('configureServer invalidates purity:routes and refreshes emitTo on watcher add and unlink', () => {
+    const { root, cleanup } = makeTmpPages({ 'pages/index.ts': '// home' });
+    try {
+      const invalidated: string[] = [];
+      const listeners = new Map<'add' | 'unlink', Array<(file: string) => void>>();
+      const server = {
+        moduleGraph: {
+          getModuleById: (id: string) => (id === '\0purity:routes' ? { id } : null),
+          invalidateModule: (mod: { id: string }) => invalidated.push(mod.id),
+        },
+        watcher: {
+          on: (event: 'add' | 'unlink', listener: (file: string) => void) => {
+            const list = listeners.get(event) ?? [];
+            list.push(listener);
+            listeners.set(event, list);
+          },
+        },
+      };
+      const plugin = purity({
+        hydratable: true,
+        strictAot: false,
+        routes: { dir: 'pages', emitTo: '.purity/routes.ts' },
+      }) as {
+        configResolved: (c: { root: string }) => void;
+        buildStart: () => void;
+        configureServer: (s: typeof server) => void;
+      };
+      plugin.configResolved({ root });
+      plugin.buildStart();
+      plugin.configureServer(server);
+
+      // Files outside pages/ are ignored.
+      for (const fn of listeners.get('add') ?? []) fn(join(root, 'src/other.ts'));
+      expect(invalidated).toEqual([]);
+
+      // Creating a page invalidates the virtual module and updates on-disk routes.ts.
+      writeFileSync(join(root, 'pages/added.ts'), '// added');
+      for (const fn of listeners.get('add') ?? []) fn(join(root, 'pages/added.ts'));
+      expect(invalidated).toEqual(['\0purity:routes']);
+      expect(readFileSync(join(root, '.purity/routes.ts'), 'utf8')).toContain('pattern: "/added"');
+
+      // Deleting a page invalidates again and drops /added.
+      rmSync(join(root, 'pages/added.ts'));
+      for (const fn of listeners.get('unlink') ?? []) fn(join(root, 'pages/added.ts'));
+      expect(invalidated).toEqual(['\0purity:routes', '\0purity:routes']);
+      expect(readFileSync(join(root, '.purity/routes.ts'), 'utf8')).not.toContain('/added');
+    } finally {
+      cleanup();
+    }
+  });
 });

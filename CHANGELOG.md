@@ -33,11 +33,14 @@
   tarballs outside the monorepo, builds lazy file-system routes and lazy/streamed
   islands with SSR (`npm ci --omit=dev` prod deploy), verifies actionable negative
   builds, audits every emitted client chunk with `oxc-parser` (7 chunks totaling
-  `56,325` raw / `20,334` gzip / `18,208` Brotli B with 0 `Function()` / `eval()` /
+  `56,379` raw / `20,345` gzip / `18,190` Brotli B with 0 `Function()` / `eval()` /
   compiler references), archives
   [benchmark/solid-v2/sv2-012-strict-aot-csp-report.json](./benchmark/solid-v2/sv2-012-strict-aot-csp-report.json),
   and exercises buffered/SPA hydration (`script-src 'self'`) and progressive
-  streaming (`script-src 'self' 'nonce-...'`) without `check:bundle` budget changes.
+  streaming (`script-src 'self' 'nonce-...'`) without `check:bundle` budget changes;
+  when pending `suspense()` boundaries keep the stream open, `renderToStream()`
+  folds escaped `import(...)` bootstrap calls into the nonced `window.__purity_swap`
+  `<script>` so WebKit boots hydration before stream EOF.
 
 - Early interactivity during SSR streaming and named/streamed islands
   ([ADR 0063](./docs/decisions/0063-streaming-early-hydration.md) `SV2-010`):

@@ -423,10 +423,12 @@ async function scaffoldApp(project: string, pkgManifest: Record<string, unknown>
       'const win = globalThis as {',
       '  __cspViolations?: number;',
       '  __badgeFetches?: number;',
+      '  __badgeMounted?: boolean;',
       '  __appReady?: boolean;',
       '};',
       'win.__cspViolations = 0;',
       'win.__badgeFetches = 0;',
+      'win.__badgeMounted = false;',
       "document.addEventListener('securitypolicyviolation', () => {",
       '  win.__cspViolations = (win.__cspViolations ?? 0) + 1;',
       '});',
@@ -436,7 +438,15 @@ async function scaffoldApp(project: string, pkgManifest: Record<string, unknown>
       '  if (host) hydrateStream(host, StreamMain);',
       "  const islandRoot = document.getElementById('stream-islands');",
       '  if (islandRoot) {',
-      "    observeIslands({ 'stream-badge': () => import('./islands/stream-badge.ts') }, { root: islandRoot });",
+      '    observeIslands(',
+      "      { 'stream-badge': () => import('./islands/stream-badge.ts') },",
+      '      {',
+      '        root: islandRoot,',
+      '        onMount: () => {',
+      '          win.__badgeMounted = true;',
+      '        },',
+      '      },',
+      '    );',
       '  }',
       '} else {',
       "  const appHost = document.getElementById('app');",
@@ -868,18 +878,23 @@ async function exerciseBrowser(
     await page.waitForFunction(() => (window as { __appReady?: boolean }).__appReady === true);
     assert.equal(await page.textContent('#slow-fb'), 'Pending Slow');
 
-    await page.click('#stream-shell-btn');
+    // Headless WebKit defers Playwright's pre-paint stability wait while
+    // document.readyState === 'loading' on an open chunked response.
+    await page.click('#stream-shell-btn', { force: true });
     await page.waitForFunction(
       () => document.querySelector('#stream-shell-btn')?.textContent === '1',
     );
 
     // Fast boundary 2 + streamed lazy island hydrate and respond while slow boundary 1 stays pending.
-    await page.locator('#stream-badge-btn').waitFor();
+    await page.locator('#stream-badge-btn').waitFor({ state: 'attached' });
+    await page.waitForFunction(
+      () => (window as { __badgeMounted?: boolean }).__badgeMounted === true,
+    );
     assert.ok(
       requestedAssets.includes(badgeChunk),
       'stream-badge chunk must load for streamed island',
     );
-    await page.click('#stream-badge-btn');
+    await page.click('#stream-badge-btn', { force: true });
     await page.waitForFunction(
       () => document.querySelector('#stream-badge-btn')?.textContent === 'badge-primed:1',
     );
@@ -888,6 +903,7 @@ async function exerciseBrowser(
       await page.evaluate(() => (window as { __badgeFetches?: number }).__badgeFetches),
       0,
     );
+    assert.equal(await page.evaluate(() => document.readyState), 'loading');
 
     await page.evaluate(() => fetch('/release-slow'));
     await page.locator('#slow-btn').waitFor();
@@ -927,8 +943,18 @@ async function exerciseBrowser(
       consoleErrors,
       pageErrors,
       requestedAssets,
-      appHtml: await page.innerHTML('#app').catch(() => 'none'),
-      streamAppHtml: await page.innerHTML('#stream-app').catch(() => 'none'),
+      appHtml: await page
+        .evaluate(() => document.querySelector('#app')?.innerHTML ?? 'none')
+        .catch(() => 'none'),
+      streamAppHtml: await page
+        .evaluate(() => document.querySelector('#stream-app')?.innerHTML ?? 'none')
+        .catch(() => 'none'),
+      badgeMounted: await page
+        .evaluate(() => Boolean((window as { __badgeMounted?: boolean }).__badgeMounted))
+        .catch(() => null),
+      badgeText: await page
+        .evaluate(() => document.querySelector('#stream-badge-btn')?.textContent ?? 'none')
+        .catch(() => 'none'),
       swapPending: await page
         .evaluate(() => [
           ...((window as { __purity_swap?: { p?: Set<number> } }).__purity_swap?.p ?? []),
@@ -937,6 +963,7 @@ async function exerciseBrowser(
     });
     throw err;
   } finally {
+    await fetch(`${origin}/release-slow`).catch(() => {});
     await browser.close();
   }
 }

@@ -570,6 +570,42 @@ describe('SV2-010 — early streaming hydration & bootstrapModules', () => {
     }
   });
 
+  it('folds escaped bootstrapModules import() calls into the nonced swap bootstrap script when streaming boundaries are pending', async () => {
+    const gate = deferredGate<string>();
+    const stream = renderToStream(
+      () =>
+        ssrHtml`<main>${suspense(
+          () => ssrHtml`<p>${gatedValue('boot-pending', gate)()}</p>`,
+          () => ssrHtml`<span>loading</span>`,
+        )}</main>`,
+      {
+        nonce: 'n_1',
+        serializeResources: false,
+        bootstrapModules: ['/client.js', '/x?q="</script>'],
+      },
+    );
+    const reader = stream.getReader();
+    const decoder = new TextDecoder();
+    try {
+      let head = '';
+      while (!head.includes('<script nonce="n_1">') || !head.includes('</script>')) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        head += decoder.decode(chunk.value, { stream: true });
+      }
+      const match = /<script nonce="n_1">([\s\S]*?)<\/script>/.exec(head);
+      expect(match).not.toBeNull();
+      const body = match![1]!;
+      expect(body).toContain('window.__purity_swap');
+      expect(body).toContain(';import("/client.js");import("/x?q=\\"\\u003c/script\\u003e")');
+      expect(body).not.toContain('</script>');
+      expect(head).not.toMatch(/<script[^>]*\btype="module"\s+async\s+src=/);
+    } finally {
+      gate.resolve('done');
+      await reader.cancel().catch(() => {});
+    }
+  });
+
   it('emits hydration mismatch warnings inside streamed boundaries and recovers via fresh mount on structural failure', async () => {
     // Part A: mismatch warning enabled inside streamed boundary
     const g1 = deferredGate<string>();

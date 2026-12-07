@@ -5,6 +5,7 @@
   "type": "module",
   "scripts": {
     "build": "cross-env NODE_OPTIONS=--conditions=development vp build --logLevel info",
+    "test:compat": "node scripts/verify-worker.mjs",
     "dev": "npm run build && wrangler dev",
     "deploy": "npm run build && wrangler deploy"
   },

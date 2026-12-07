@@ -310,6 +310,19 @@ been run.
 
 ### Screen-reader acceptance criteria, specified but not verified
 
+In addition to the fixture audit above, `npm run test:browser:sv2-016`
+([sv2-016-acceptance.ts](../packages/cli/scripts/sv2-016-acceptance.ts)) runs
+the upgraded `--app` starter across Playwright browsers (passing locally on
+Chromium and WebKit; CI verifies Chromium, Firefox, and WebKit): `axe-core`
+(`wcag2a`, `wcag2aa`, `wcag21a`, `wcag21aa`, `wcag22aa`, `best-practice`) on
+`/`, `/about`, and `/greeting` plus keyboard-only `422` validation (retaining
+focus on `#name` and announcing `[role="alert"]`) and valid submission
+(`[role="status"]`) with zero violations (`min 17 passes`), `320 CSS px`
+reflow (`0` horizontal overflow), `200%` root text scaling (`2x` heading/label
+scale with `0` overflow), and emulated `forced-colors: active` focus visibility.
+NVDA, VoiceOver, actual 400% browser zoom, and operating-system High Contrast
+still remain unverified.
+
 For future NVDA and VoiceOver runs, use the complex form and record each
 browser/assistive-technology combination separately. A pass requires the
 user to finish the task with the assistive technology alone; exact spoken

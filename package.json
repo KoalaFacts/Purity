@@ -24,6 +24,7 @@
     "test:browser:app-actions": "npm run build:packages && node --experimental-strip-types packages/cli/scripts/app-actions-smoke.ts",
     "test:browser:app-composition": "npm run build:packages && node --experimental-strip-types packages/cli/scripts/app-composition-smoke.ts",
     "test:browser:strict-aot-csp": "npm run build:packages && node --experimental-strip-types packages/vite-plugin/tests/strict-aot-csp-smoke.ts",
+    "test:browser:sv2-016": "npm run build:packages && node --experimental-strip-types packages/cli/scripts/sv2-016-acceptance.ts",
     "format": "vp fmt .",
     "format:check": "vp fmt --check .",
     "lint": "vp lint --deny-warnings",

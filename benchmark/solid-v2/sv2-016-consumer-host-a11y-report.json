@@ -1,0 +1,124 @@
+{
+  "schemaVersion": 1,
+  "gap": "SV2-016",
+  "scope": "Live npm published --app baseline & integrity check, in-place consumer upgrade to candidate tarballs, Node/Vercel Edge/Cloudflare Workers/Deno local host compatibility checks, and multi-engine real --app accessibility acceptance (axe-core, keyboard, 320px reflow, 200% text-resize, forced-colors)",
+  "sourceRef": "9804386e1f2a50424b302fe95adb1ccaf8899548",
+  "node": "v24.22.1",
+  "publishedRegistry": {
+    "packages": {
+      "@purityjs/core": {
+        "version": "0.5.2",
+        "integrity": "sha512-/9h43SLc12WNLABaN/8Pus9N1P4DodX57DxhL8bY3PE5vjHbTdMxWuLH4mXa66kbgswvNaQUq66Jmx3A/qRmiA=="
+      },
+      "@purityjs/signals": {
+        "version": "0.5.2",
+        "integrity": "sha512-W2gi8z731fQb4n/qPV9/L1Z5zV6yMuQWtYkp/zRUD5k24TH/a/VdfSBHuVikpTz+SVH+t4iw4McEVTeX+3NirA=="
+      },
+      "@purityjs/compiler": {
+        "version": "0.5.2",
+        "integrity": "sha512-7aR0GAFw9NyAa60yGZj3Swox8WQgrx35mPwRj4M5Ea9lmQaa7LmGv+X5PSd+MywfnuK7bpuvmkmE/JtN93Z57Q=="
+      },
+      "@purityjs/router": {
+        "version": "0.5.2",
+        "integrity": "sha512-P3p+Z+eq6SIdAHmJEJud7lWpQUQvZWzSNDrL1yeP+cDGDiSv/KcFXhnF2uU8dvJz1zkZh87DkH9cYRWrb/qQ9g=="
+      },
+      "@purityjs/platform": {
+        "version": "0.5.2",
+        "integrity": "sha512-AR4OEnpqJaPIfdSh3ZGr1gcqEgGNioAZoPLeSG5A7MzqC6I+l6a61jsW1YoSd24ASmxsGOudl0Es3bSUhE6gvA=="
+      },
+      "@purityjs/ssr": {
+        "version": "0.5.2",
+        "integrity": "sha512-feIH2IGedtD1GZI0or4KqGDcmlko5z4YIku4oHPlPg55o9yGxzMVsIZTm1HbDp6+nuhPJPzlpvUpT70/2vcpbA=="
+      },
+      "@purityjs/vite-plugin": {
+        "version": "0.5.2",
+        "integrity": "sha512-EqXue5DHETVocr/pimjBM27YgbL8aW48gtStzbCKFSi0erM7psSuqEpPKcHB3eUqNRMWfss67kv+QQMSiNeMCg=="
+      },
+      "@purityjs/cli": {
+        "version": "0.5.2",
+        "integrity": "sha512-6t48owJcwGMm/htxyY9Yk1HUUk5mpNZJiiwChiE+iSsU84ylEYRWY1yIhZ2/OFIlwh7IZW5JidfoeCAhO2+x6w=="
+      }
+    },
+    "appLockfileSha256": "27250cf43e246aca65cee05cfd98cb4884da091b26401cdcf3f7323b4910039f"
+  },
+  "candidateUpgrade": {
+    "version": "0.6.0",
+    "tarballs": {
+      "@purityjs/core": {
+        "filename": "purityjs-core-0.6.0.tgz",
+        "sha256": "edf151b5151ac91b4a918e3c197852d21c532fdcc078676caa21677beb0a629d"
+      },
+      "@purityjs/signals": {
+        "filename": "purityjs-signals-0.6.0.tgz",
+        "sha256": "694a0a8c3691fdc2b18467616781acf16203f1fa6d24bc79856d6f4a00747e60"
+      },
+      "@purityjs/compiler": {
+        "filename": "purityjs-compiler-0.6.0.tgz",
+        "sha256": "0d748abdb0f9d27190357fa651c17400299030340146eaea767ae982b84f2a14"
+      },
+      "@purityjs/router": {
+        "filename": "purityjs-router-0.6.0.tgz",
+        "sha256": "8db629caee634500f7ff6ba0da4d9a383285eed584cf396a46d61fd26357b3ed"
+      },
+      "@purityjs/platform": {
+        "filename": "purityjs-platform-0.6.0.tgz",
+        "sha256": "1a0657b58b1b587d3ff6a0415c3b6d329d0dd89488af37a03676bcb12669da43"
+      },
+      "@purityjs/ssr": {
+        "filename": "purityjs-ssr-0.6.0.tgz",
+        "sha256": "406520620216b4a3439d413aec8a6e6c79fcc68eb90fa454ec0ce12187bafeb2"
+      },
+      "@purityjs/vite-plugin": {
+        "filename": "purityjs-vite-plugin-0.6.0.tgz",
+        "sha256": "cb3fc25947c7e4807fb2fd799d4b56d7886ce64d092d6ac3241ee4d73c9160a2"
+      }
+    },
+    "appLockfileSha256": "b72e8798d57c27d49027c9c76b2c5b8bdbc262909b8c2d8b248ad5d85b49e942"
+  },
+  "hosts": {
+    "node": {
+      "verified": true,
+      "liveDeploymentVerified": false,
+      "checks": ["GET static/SSR", "403 Origin", "404 action", "No-JS 303/422"]
+    },
+    "vercelEdge": {
+      "verified": true,
+      "liveDeploymentVerified": false,
+      "runtime": "@vercel/node EdgeFunction + edge-runtime v8 isolate",
+      "checks": ["build", "test:compat (/, /stream, /missing-path, mid-stream cancel)"]
+    },
+    "cloudflareWorkers": {
+      "verified": true,
+      "liveDeploymentVerified": false,
+      "checks": [
+        "build",
+        "test:compat (0 node: imports, fetch /, /stream chunks, /missing-path, Request.signal mid-stream cancel)"
+      ]
+    },
+    "deno": {
+      "verified": true,
+      "liveDeploymentVerified": false,
+      "checks": [
+        "build",
+        "test:compat (0 node: imports, Deno.serve present; deno binary execution not run)"
+      ]
+    }
+  },
+  "accessibility": [
+    {
+      "engine": "chromium",
+      "version": "159.0.8154.6",
+      "axeRoutesChecked": ["/", "/about", "/greeting"],
+      "minAxePasses": 17,
+      "reflow320HorizontalOverflowPx": 0,
+      "textResize200LabelScale": 2,
+      "textResize200HeadingScale": 2,
+      "forcedColorsOutlinePx": 1
+    }
+  ],
+  "notClaimed": [
+    "Post-publish npm registry verification of candidate 0.6.0 tarballs (npm registry still serves 0.5.2 at measurement time)",
+    "Live cloud deployment runs on Cloudflare Workers, Vercel Edge, or Deno Deploy (local isolate/bundle compat only)",
+    "Actual NVDA, VoiceOver, OS High Contrast, and native 400% browser zoom verification (simulated 320px/200%/forced-colors + axe-core only)"
+  ]
+}

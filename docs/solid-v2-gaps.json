@@ -685,28 +685,38 @@
       "title": "Published consumer, host and accessibility acceptance",
       "kind": "evidence",
       "priority": "P2",
-      "state": "open",
+      "state": "in_progress",
       "dependsOn": ["SV2-011", "SV2-012", "SV2-014"],
       "solid": "Production-choice comparisons must name the actual package stack, hosts and accessibility journeys. No ecosystem-size or reliability ranking is inferred from package names.",
-      "purity": "0.6.0 release prep merged at `668e62a` with publish workflow dispatched (`0.5.2` currently live on npm); `DEP-VERCEL66` (`vercel@68.2.0` + `test:compat`) and `cf-workers` builds pass. Per-host live deployments and specified NVDA/VoiceOver/zoom/high-contrast acceptance runs remain incomplete.",
-      "impact": "Repository success alone does not establish a usable upgrade and deployment path for the version customers install.",
+      "purity": "`packages/cli/scripts/published-smoke.ts` (`npm run test:published-cli`) now verifies live npm `0.5.2` `client`, `ssr`, and mixed-delivery `--app` consumers with `dist.integrity` and `package-lock.json` SHA-256 digests; `packages/cli/scripts/sv2-016-acceptance.ts` (`npm run test:browser:sv2-016`) verifies in-place `0.5.2 -> 0.6.0` candidate tarball `--app` upgrades, Node SSR/security/no-JS contracts, local Edge/Workers/Deno host compat (`verify-edge.mjs` with mid-stream cancel, `verify-worker.mjs` with 0 `node:` imports and `Request.signal` cancel, `verify-deno-bundle.mjs`), and real `--app` multi-engine `axe-core` + keyboard-only + `320px`/`200%` + emulated `forced-colors` checks (`benchmark/solid-v2/sv2-016-consumer-host-a11y-report.json`). Live post-publish `0.6.0` npm registry execution, live remote Edge/Workers deployments, and real NVDA/VoiceOver/400% zoom/OS High Contrast runs remain open.",
+      "impact": "Separates live npm `0.5.2` consumer verification from candidate `0.6.0` upgrade verification with SHA-256 lockfile/tarball provenance, expands host compat across Node/Vercel Edge/CF Workers/Deno, and upgrades accessibility evidence from standalone static fixtures to a real upgraded `--app`; post-publish registry run, remote host deploys, and assistive-technology human runs still gate whole-row acceptance.",
       "acceptance": [
         "Record actual registry/candidate versions, integrity and lockfiles separately, including mixed-delivery consumers and any real app upgrade.",
         "Verify the claimed host's streaming, cancellation, actions, headers and CSP behavior.",
         "Complete or explicitly narrow supported browser/assistive-technology commitments with recorded application journeys."
       ],
-      "nextSlice": "Verify published `0.6.0` registry tarballs via `test:published-cli` once npm publish completes, and add the missing mixed-delivery and assistive-technology journeys.",
+      "nextSlice": "Re-run `npm run test:published-cli` after `0.6.0` is live on npm, record any live remote host deploy if added, and run specified complex-form NVDA/VoiceOver checks.",
       "files": [
         "README.md",
         "packages/cli/scripts/published-smoke.ts",
+        "packages/cli/scripts/sv2-016-acceptance.ts",
         "packages/ssr/tests/browser-retention.ts",
         "packages/cli/scripts/app-actions-smoke.ts",
+        "examples/ssr-stream-cf-workers/scripts/verify-worker.mjs",
+        "examples/ssr-stream-vercel-edge/scripts/verify-edge.mjs",
+        "examples/ssr-stream-deno/scripts/verify-deno-bundle.mjs",
+        "benchmark/solid-v2/sv2-016-consumer-host-a11y-report.json",
         "docs/accessibility.md",
         "docs/framework-capabilities.md"
       ],
       "solidSources": ["https://github.com/solidjs/solid/releases/tag/solid-js@2.0.0-rc.18"],
       "workload": "W4",
-      "evidence": []
+      "evidence": [
+        {
+          "kind": "executed_verification",
+          "summary": "npm run test:published-cli -- chromium passed on live npm 0.5.2 across client (sha256 lockfile f5f314d06e9904e1...), ssr (5373ebaac6b4ead9...), and mixed-delivery --app (ca7113729f2c491e...); host compat builds+checks passed for ssr-stream-cf-workers (1 JS, 0 node:, fetch+stream+cancel), ssr-stream-vercel-edge (vercel 68.2.0 EdgeFunction+isolate+stream cancel), and ssr-stream-deno (9 JS, 0 node:, Deno.serve); npm run test:browser:sv2-016 passed locally on Chromium and WebKit (0.5.2->0.6.0 upgrade lockfile 27250cf4...->b72e8798..., axe min 17 passes / 0 violations across /, /about, /greeting + 422/valid states, keyboard-only Tab/Enter, 320px/200% 2x scaling with 0 overflow, forced-colors 1px+ outline), archived at benchmark/solid-v2/sv2-016-consumer-host-a11y-report.json."
+        }
+      ]
     },
     {
       "id": "SV2-017",

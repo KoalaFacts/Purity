@@ -274,7 +274,9 @@ function createStream(
       activeShell = shell;
       pendingBoundaries = shell.boundaries;
       islandOffset = shell.islandCount;
-      docOrder.push(...shell.boundaries.keys());
+      for (const [id, b] of shell.boundaries) {
+        if (!b.fallbackChild) docOrder.push(id);
+      }
       if (isAborted()) return;
 
       // The encoder owns the assembled string only while draining the shell.
@@ -320,14 +322,9 @@ function createStream(
         const ids: number[] = [];
         for (const [cId, cb] of entries) {
           nested.set(cId, cb);
-          ids.push(cId);
+          if (!cb.fallbackChild) ids.push(cId);
         }
         return ids;
-      };
-
-      const spliceDoc = (id: number, del: number, ids: number[] = []): void => {
-        const idx = docOrder.indexOf(id);
-        if (idx !== -1) docOrder.splice(idx, del, ...ids);
       };
 
       let promote: [number, CollapsedFallback] | undefined;
@@ -373,7 +370,8 @@ function createStream(
         let emitId = initialId;
         let emitResult = initialResult;
         while (true) {
-          if (emitResult !== null && emitResult.islandCount > 0 && docOrder[0] !== emitId) {
+          const docIdx = docOrder.indexOf(emitId);
+          if (emitResult !== null && emitResult.islandCount > 0 && docIdx > 0) {
             heldIslands.set(emitId, emitResult);
             heldCount++;
             break;
@@ -381,7 +379,7 @@ function createStream(
           let chunk: string | null = null;
           if (emitResult !== null) {
             let html = emitResult.html;
-            if (emitResult.islandCount > 0) {
+            if (emitResult.islandCount > 0 && docIdx !== -1) {
               if (islandOffset > 0) {
                 html = html.replace(
                   ISLAND_ID_ATTR,
@@ -402,7 +400,7 @@ function createStream(
             emitResult.boundaries.clear();
             if (emitResult.revealGroups.length > 0) registerRevealGroups(emitResult.revealGroups);
           }
-          spliceDoc(emitId, 1, childIds);
+          if (docIdx !== -1) docOrder.splice(docIdx, 1, ...childIds);
           if (isAborted() || docOrder.length === 0) break;
           const headId = docOrder[0]!;
           const held = heldIslands.get(headId);
@@ -488,7 +486,8 @@ function createStream(
             const promoChunk = formatSwapChunk(promoId, fb.html, nonce);
             if (promoChunk !== null) {
               yield* encodeChunks(promoChunk);
-              if (fb.children?.length) spliceDoc(promoId, 0, enqueueNested(fb.children));
+              if (fb.groups.length) registerRevealGroups(fb.groups);
+              if (fb.children.length) enqueueNested(fb.children);
             }
           }
         }
@@ -566,12 +565,14 @@ type DeferredBoundary = {
   view: () => unknown;
   fallback: () => unknown;
   deadline?: number;
+  fallbackChild?: boolean;
   onError?: (err: unknown, info: { boundaryId: number; phase: string }) => void;
 };
 
 interface CollapsedFallback {
   html: string;
-  children?: Array<[number, DeferredBoundary]>;
+  children: Array<[number, DeferredBoundary]>;
+  groups: FinalizedRevealGroup[];
 }
 
 interface FinalizedRevealGroup extends SSRRevealGroup {
@@ -590,7 +591,8 @@ function finalizePass(
   const groups = ctx.revealGroups;
   if (!groups?.length) return { html, groups: [] };
   const active: FinalizedRevealGroup[] = [];
-  for (const g of groups) {
+  for (let gi = groups.length - 1; gi >= 0; gi--) {
+    const g = groups[gi]!;
     const memberIds: number[] = [];
     for (const id of g.memberIds) {
       if (boundaries.has(id) && !memberIds.includes(id)) memberIds.push(id);
@@ -599,6 +601,7 @@ function finalizePass(
     if (memberIds.length > 1) {
       if (g.order === 'backwards') memberIds.reverse();
       if (g.tail === 'collapsed') {
+        const keep = g.order !== 'together';
         for (let i = 1; i < memberIds.length; i++) {
           const mId = memberIds[i]!;
           const open = `<!--s:${mId}-->`;
@@ -608,17 +611,31 @@ function finalizePass(
           if (end !== -1) {
             const body = html.slice(bodyStart, end);
             html = `${html.slice(0, bodyStart)}${html.slice(end)}`;
-            let children: Array<[number, DeferredBoundary]> | undefined;
+            const children: Array<[number, DeferredBoundary]> = [];
+            const cIds = new Set<number>();
             for (const m of body.matchAll(MARKER_OPEN)) {
               const cId = Number(m[1]);
               const cb = boundaries.get(cId);
               if (cb) {
                 boundaries.delete(cId);
-                if (g.order !== 'together') (children ??= []).push([cId, cb]);
+                cIds.add(cId);
+                if (keep) children.push([cId, cb]);
               }
             }
-            if (g.order !== 'together' && body && !UNSAFE_TEMPLATE.test(body)) {
-              (collapsedFallbacks ??= new Map()).set(mId, { html: body, children });
+            const fbGroups: FinalizedRevealGroup[] = [];
+            for (let ai = active.length - 1; ai >= 0; ai--) {
+              const ag = active[ai]!;
+              if (ag.memberIds.some((id) => cIds.has(id))) {
+                active.splice(ai, 1);
+                if (keep) fbGroups.push(ag);
+              }
+            }
+            if (keep && body && !UNSAFE_TEMPLATE.test(body)) {
+              (collapsedFallbacks ??= new Map()).set(mId, {
+                html: body,
+                children,
+                groups: fbGroups,
+              });
             }
           }
         }

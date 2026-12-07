@@ -29,13 +29,14 @@
   order across out-of-order boundaries without holding non-island siblings).
   `reveal(view, { order, tail })` coordinates sibling streamed `suspense()`
   chunks across `'forwards'`, `'backwards'`, and `'together'` with `'hidden'` /
-  `'collapsed'` fallbacks (isolating fallback children, deferring collapsed
-  fallback children until promotion, enforcing `inFlight + held <= limit`, and
-  promoting collapsed fallbacks as the cursor advances) with zero browser bytes in
-  `core-loading` (`2,568 / 2,330` B unchanged); `platform-islands` stays
-  `3,119 / 2,713` B, `ssr-concurrency` measures `389 / 328` B (budget
-  `448 / 384`), and the server-only `ssr` entry measures `10,138 / 9,185` B
-  (budget `10,240 / 9,280`).
+  `'collapsed'` fallbacks (isolating fallback children from primary `docOrder`,
+  deferring collapsed fallback children and inner `reveal()` groups until
+  promotion, enforcing `inFlight + held <= limit`, and promoting collapsed
+  fallbacks as the cursor advances) with zero browser bytes in `core-loading`
+  (`2,568 / 2,330` B unchanged); `platform-islands` stays `3,119 / 2,713` B,
+  `ssr-concurrency` measures `389 / 328` B (budget `448 / 384`), and the
+  server-only `ssr` entry measures `27,190` raw / `10,208` gzip / `9,239`
+  Brotli (budget `10,240 / 9,280`).
 
 - `transaction()` integration with `store()` drafts (`tx.update()` /
   `tx.optimisticUpdate()`) and `@purityjs/platform/actions` `optimistic()`

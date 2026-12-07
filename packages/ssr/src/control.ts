@@ -321,6 +321,7 @@ export function suspenseSSR<T>(
         view: view as () => unknown,
         fallback: fallback as () => unknown,
         deadline: ssrCtx.boundaryDeadlines.get(id),
+        fallbackChild: parentPath.includes('/fallback'),
         // The ssr-context types `phase` as `string` (variance-friendly for
         // the boundary table); our `onError` only ever fires with a
         // `SuspenseErrorPhase` literal at runtime. The cast bridges the

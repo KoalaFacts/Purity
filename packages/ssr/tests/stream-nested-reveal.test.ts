@@ -1065,4 +1065,159 @@ describe.each(renderers)('SV2-009 slice 2 nested streaming & reveal — $name', 
     expect((await reader.read()).done).toBe(true);
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it('streams island-bearing parent immediately when fallback contains slow nested suspense', async () => {
+    vi.useFakeTimers();
+    const label = state('ISLAND-READY');
+    const Island = island(
+      () => clientHtml`<button id="fb-parent-island">${() => label()}</button>`,
+    );
+    const SSRIsland = island(
+      () => ssrHtml`<button id="fb-parent-island"><!--[-->${() => label()}<!--]--></button>`,
+    );
+
+    const stream = await render(
+      () =>
+        ssrHtml`<main>${suspense(
+          () => {
+            const fast = delayed('PARENT-VIEW', 25);
+            return ssrHtml`<section id="parent-ready">${() => fast()}:${SSRIsland()}</section>`;
+          },
+          () =>
+            ssrHtml`<div id="parent-fb">${suspense(
+              () => {
+                const slowFb = delayed('FB-CHILD-READY', 150);
+                return ssrHtml`<span id="fb-child">${() => slowFb()}</span>`;
+              },
+              () => ssrHtml`<span id="fb-child-loading">...</span>`,
+            )}</div>`,
+        )}</main>`,
+      { boundaries: boundaryConcurrency(2) },
+    );
+
+    const reader = stream.getReader();
+    const decoder = new TextDecoder();
+    const shell = decoder.decode((await reader.read()).value);
+    expect(shell).toContain('id="fb-child-loading"');
+
+    // Parent settles at t=25ms while fallback child is still pending until t=150ms.
+    // Because fallback children are excluded from primary docOrder, parent island
+    // must stream right away with data-pi-id="1" instead of stalling in heldIslands.
+    const parentRead = reader.read();
+    await vi.advanceTimersByTimeAsync(30);
+    const parentChunk = decoder.decode((await parentRead).value);
+    expect(parentChunk).toContain('id="parent-ready"');
+    expect(parentChunk).toContain('data-pi-id="1"');
+
+    applyStreamHtml(host, shell + parentChunk);
+    expect(host.querySelector('#parent-ready')?.textContent).toContain('PARENT-VIEW');
+    mountIslands([Island]);
+    await Promise.resolve();
+    label('ISLAND-UPDATED');
+    await Promise.resolve();
+    expect(host.querySelector('#fb-parent-island')?.textContent).toBe('ISLAND-UPDATED');
+
+    await vi.advanceTimersByTimeAsync(130);
+    while (!(await reader.read()).done) {
+      // drain any trailing completion
+    }
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('preserves inner reveal() group when collapsed fallback is promoted', async () => {
+    vi.useFakeTimers();
+    const stream = await render(
+      () =>
+        ssrHtml`<main>${reveal(
+          () =>
+            ssrHtml`<section>
+              ${suspense(
+                () => {
+                  const m1 = delayed('M1-READY', 50);
+                  return ssrHtml`<div id="m1">${() => m1()}</div>`;
+                },
+                () => ssrHtml`<div id="m1-fb">M1-FB</div>`,
+              )}
+              ${suspense(
+                () => {
+                  const m2 = delayed('M2-READY', 250);
+                  return ssrHtml`<div id="m2">${() => m2()}</div>`;
+                },
+                () =>
+                  reveal(
+                    () =>
+                      ssrHtml`<div id="m2-fb">
+                        ${suspense(
+                          () => {
+                            const c1 = delayed('C1-READY', 80);
+                            return ssrHtml`<span id="c1">${() => c1()}</span>`;
+                          },
+                          () => ssrHtml`<span id="c1-fb">C1-FB</span>`,
+                        )}
+                        ${suspense(
+                          () => {
+                            const c2 = delayed('C2-READY', 140);
+                            return ssrHtml`<span id="c2">${() => c2()}</span>`;
+                          },
+                          () => ssrHtml`<span id="c2-fb">C2-FB</span>`,
+                        )}
+                      </div>`,
+                    { order: 'together' },
+                  ),
+              )}
+            </section>`,
+          { order: 'forwards', tail: 'collapsed' },
+        )}</main>`,
+      { boundaries: boundaryConcurrency(4) },
+    );
+
+    const reader = stream.getReader();
+    const decoder = new TextDecoder();
+    const shell = decoder.decode((await reader.read()).value);
+    expect(shell).toContain('id="m1-fb"');
+    expect(shell).not.toContain('id="c1-fb"');
+    expect(shell).not.toContain('id="c2-fb"');
+
+    // t=55ms: M1 resolves and M2 fallback + inner reveal(together) children are promoted.
+    const step1 = reader.read();
+    await vi.advanceTimersByTimeAsync(55);
+    let mid1 = decoder.decode((await step1).value);
+    while (!mid1.includes('id="c2-fb"')) {
+      const next = await reader.read();
+      if (next.done) break;
+      mid1 += decoder.decode(next.value, { stream: true });
+    }
+    applyStreamHtml(host, shell + mid1);
+    expect(host.querySelector('#m1')?.textContent).toBe('M1-READY');
+    expect(host.querySelector('#c1-fb')?.textContent).toBe('C1-FB');
+    expect(host.querySelector('#c2-fb')?.textContent).toBe('C2-FB');
+
+    // Inner C1 settles 80ms after promotion (~t=135ms), C2 at 140ms after promotion (~t=195ms).
+    let innerSettledTooEarly = false;
+    const step2 = reader.read().then((res) => {
+      innerSettledTooEarly = true;
+      return res;
+    });
+    await vi.advanceTimersByTimeAsync(90); // t=145ms: C1 settled (~135ms), C2 & M2 still pending
+    expect(innerSettledTooEarly).toBe(false);
+
+    await vi.advanceTimersByTimeAsync(60); // t=205ms: C2 settles (~195ms) ahead of M2 (250ms)
+    let mid2 = decoder.decode((await step2).value);
+    if (!mid2.includes('id="c2"')) {
+      mid2 += decoder.decode((await reader.read()).value);
+    }
+    applyStreamHtml(host, shell + mid1 + mid2);
+    expect(host.querySelector('#c1')?.textContent).toBe('C1-READY');
+    expect(host.querySelector('#c2')?.textContent).toBe('C2-READY');
+
+    // t=265ms: M2 resolves and replaces the promoted fallback + inner reveal views.
+    const step3 = reader.read();
+    await vi.advanceTimersByTimeAsync(60);
+    const tail = decoder.decode((await step3).value);
+    applyStreamHtml(host, shell + mid1 + mid2 + tail);
+    expect(host.querySelector('#m2')?.textContent).toBe('M2-READY');
+    expect(host.querySelector('#c1')).toBeNull();
+    expect((await reader.read()).done).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
 });

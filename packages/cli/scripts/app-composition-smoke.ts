@@ -598,10 +598,16 @@ async function exerciseBrowser(
     const validPost = nativePage.waitForResponse(
       (r) => r.request().method() === 'POST' && r.url().endsWith('/actions/notes-save'),
     );
+    const savedPage = nativePage.waitForResponse(
+      (r) => r.request().method() === 'GET' && r.url().includes('saved=1'),
+    );
     await nativePage.getByRole('button', { name: 'Save note' }).click();
     assert.equal((await validPost).status(), 303);
-    await nativePage.waitForFunction(
-      () => document.querySelector('[data-purity-form-status]')?.textContent === 'Saved note.',
+    assert.equal((await savedPage).status(), 200);
+    await nativePage.locator('[data-purity-form-status]').waitFor();
+    assert.equal(
+      await nativePage.locator('[data-purity-form-status]').textContent(),
+      'Saved note.',
     );
     const afterNoJsCount = Number(await nativePage.locator('#notes-count').textContent());
     assert.equal(afterNoJsCount, expectedInitialCount + 1);

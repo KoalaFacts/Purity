@@ -105,7 +105,8 @@ fail the build. Application strings, comments, or an unrelated application
 
 When `@purityjs/core/jit` or `@purityjs/ssr` is external, its body is unavailable to the bundler.
 Strict AOT checks the emitted imports instead: retained `html`/`makeDeferred`
-imports or re-exports, namespace/default imports, dynamic imports, export-all,
+imports or re-exports, namespace/default imports, dynamic imports (including
+static backtick template-literal specifiers emitted by minifiers), export-all,
 and CommonJS `require` calls fail. Remapped ES import paths are tracked. IIFE
 output is checked using its emitted external namespace arguments and retained
 compiler references, including escaped namespaces. Explicit `output.globals`
@@ -116,7 +117,8 @@ fails with a “cannot verify external binding” diagnostic: configure the mapp
 or bundle the package. This check does not depend on warnings being enabled and
 never changes global names. Dead imports with no retained namespace binding
 pass. ES, CommonJS, UMD, and IIFE library outputs are
-covered by the build regressions. A side-effect-only ES import or a named
+covered by the build regressions (including `npm run test:browser:strict-aot-csp`
+across installed lazy-route/island tarballs under restrictive CSP). A side-effect-only ES import or a named
 hydration-helper import is not itself evidence of a JIT call. For namespace,
 dynamic, and CommonJS imports this is deliberately conservative; use named
 imports from `@purityjs/core/runtime` for compiler-free runtime helpers.

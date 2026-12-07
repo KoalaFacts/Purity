@@ -44,7 +44,11 @@ import {
 import { ensureSSRComponentRendererInstalled } from './component.ts';
 import { renderCancellation } from './render-cancellation.ts';
 import { SSRTimeoutError } from './timeout-error.ts';
-import { buildResourceScript, serializeResourceScriptPayload } from './resource-script.ts';
+import {
+  buildResourceScript,
+  escapeResourceJson,
+  serializeResourceScriptPayload,
+} from './resource-script.ts';
 import { snapshotRenderOptions, validateRenderOptions } from './render-options.ts';
 
 const DEFAULT_TIMEOUT = 5000;
@@ -188,29 +192,29 @@ export async function renderToStreamResponse(
 function readStreamOptions(
   options: RenderToStreamOptions,
   renderer: string,
-): [RenderToStreamOptions, BoundaryScheduler, string[] | undefined] {
+): [RenderToStreamOptions, BoundaryScheduler, string[]] {
   const schedule = options.boundaries ?? inOrder;
   const rawMods = options.bootstrapModules as unknown;
   const snap = snapshotRenderOptions(options, 'stream');
   validateRenderOptions(snap, renderer);
-  if (rawMods === undefined) return [snap, schedule, undefined];
   if (
-    !Array.isArray(rawMods) ||
-    rawMods.some(
-      (s) =>
-        typeof s !== 'string' || !s.trim() || /[\r\n]|^\s*(?:javascript|vbscript|data):/i.test(s),
-    )
+    rawMods !== undefined &&
+    (!Array.isArray(rawMods) ||
+      rawMods.some(
+        (s) =>
+          typeof s !== 'string' || !s.trim() || /[\r\n]|^\s*(?:javascript|vbscript|data):/i.test(s),
+      ))
   ) {
     throw new Error(`[Purity] ${renderer}: invalid bootstrapModules.`);
   }
-  return [snap, schedule, [...rawMods]];
+  return [snap, schedule, rawMods ? [...(rawMods as string[])] : []];
 }
 
 function createStream(
   getShell: (signal: AbortSignal) => Promise<ShellResult>,
   options: RenderToStreamOptions,
   schedule: BoundaryScheduler,
-  bootstrapModules?: string[],
+  bootstrapModules: string[],
 ): ReadableStream<Uint8Array> {
   const {
     timeout = DEFAULT_TIMEOUT,
@@ -298,9 +302,10 @@ function createStream(
       if (serialize)
         head += buildResourceScript(shell.resolvedData, shell.resolvedDataByKey, nonce);
       if (shell.boundaries.size > 0)
-        head += scriptTag(swapBootstrap(shell.boundaries.keys()), nonce);
-      for (const src of bootstrapModules ?? [])
-        head += scriptTag('', nonce, ` type="module" async src="${escAttr(src)}"`);
+        head += scriptTag(swapBootstrap(shell.boundaries.keys(), bootstrapModules), nonce);
+      else
+        for (const src of bootstrapModules)
+          head += scriptTag('', nonce, ` type="module" async src="${escAttr(src)}"`);
       releaseShellResources(shell);
       shell.html = '';
       yield* encodeChunks(head);
@@ -532,11 +537,12 @@ function releaseShellResources(shell: ShellResult): void {
   for (const key in shell.resolvedDataByKey) delete shell.resolvedDataByKey[key];
 }
 
-function swapBootstrap(ids: Iterable<number>): string {
-  return (
+function swapBootstrap(ids: Iterable<number>, mods: string[]): string {
+  let out =
     PURITY_SWAP_SOURCE +
-    `{let w=window,s=w.__purity_swap,p=new Set([${[...ids]}]),r=(n,c,k)=>{c&&c.map(p.add,p);s(n);k||(p.delete(n),r.l?.(n))};r.p=p;w.__purity_swap=r}`
-  );
+    `{let w=window,s=w.__purity_swap,p=new Set([${[...ids]}]),r=(n,c,k)=>{c&&c.map(p.add,p);s(n);k||(p.delete(n),r.l?.(n))};r.p=p;w.__purity_swap=r}`;
+  for (const s of mods) out += `;import(${escapeResourceJson(s)})`;
+  return out;
 }
 
 function formatSwapChunk(

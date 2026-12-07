@@ -212,8 +212,6 @@ function createStream(
     cursor: number;
   }
   const nested = new Map<number, DeferredBoundary>();
-  const docOrder: number[] = [];
-  const heldIslands = new Map<number, BoundaryResult>();
   let islandOffset = 0;
   const activeRevealGroups = new Set<ActiveRevealGroup>();
   const memberToGroup = new Map<number, ActiveRevealGroup>();
@@ -227,8 +225,6 @@ function createStream(
     cancellation.finish();
     pendingBoundaries?.clear();
     nested.clear();
-    docOrder.length = 0;
-    heldIslands.clear();
     memberToGroup.clear();
     for (const g of activeRevealGroups) {
       g.settled.clear();
@@ -274,9 +270,6 @@ function createStream(
       activeShell = shell;
       pendingBoundaries = shell.boundaries;
       islandOffset = shell.islandCount;
-      for (const [id, b] of shell.boundaries) {
-        if (!b.fallbackChild) docOrder.push(id);
-      }
       if (isAborted()) return;
 
       // The encoder owns the assembled string only while draining the shell.
@@ -318,13 +311,8 @@ function createStream(
         return undefined;
       };
 
-      const enqueueNested = (entries: Iterable<[number, DeferredBoundary]>): number[] => {
-        const ids: number[] = [];
-        for (const [cId, cb] of entries) {
-          nested.set(cId, cb);
-          if (!cb.fallbackChild) ids.push(cId);
-        }
-        return ids;
+      const enqueueNested = (entries: Iterable<[number, DeferredBoundary]>): void => {
+        for (const [cId, cb] of entries) nested.set(cId, cb);
       };
 
       let promote: [number, CollapsedFallback] | undefined;
@@ -364,51 +352,31 @@ function createStream(
       };
 
       function* emitResolved(
-        initialId: number,
-        initialResult: BoundaryResult | null,
+        emitId: number,
+        emitResult: BoundaryResult | null,
       ): Generator<Uint8Array> {
-        let emitId = initialId;
-        let emitResult = initialResult;
-        while (true) {
-          const docIdx = docOrder.indexOf(emitId);
-          if (emitResult !== null && emitResult.islandCount > 0 && docIdx > 0) {
-            heldIslands.set(emitId, emitResult);
-            heldCount++;
-            break;
-          }
-          let chunk: string | null = null;
-          if (emitResult !== null) {
-            let html = emitResult.html;
-            if (emitResult.islandCount > 0 && docIdx !== -1) {
-              if (islandOffset > 0) {
-                html = html.replace(
-                  ISLAND_ID_ATTR,
-                  (_, n: string) => `<purity-island data-pi-id="${Number(n) + islandOffset}"`,
-                );
-              }
-              islandOffset += emitResult.islandCount;
+        let chunk: string | null = null;
+        if (emitResult !== null) {
+          let html = emitResult.html;
+          if (emitResult.islandCount > 0) {
+            if (islandOffset > 0) {
+              html = html.replace(
+                ISLAND_ID_ATTR,
+                (_, n: string) => `<purity-island data-pi-id="${Number(n) + islandOffset}"`,
+              );
             }
-            const cache = serialize
-              ? buildBoundaryResourceScript(emitId, emitResult.resolvedDataByKey, nonce)
-              : '';
-            chunk = formatSwapChunk(emitId, html, nonce, cache);
+            islandOffset += emitResult.islandCount;
           }
-          let childIds: number[] = [];
-          if (chunk !== null && emitResult) {
-            yield* encodeChunks(chunk);
-            childIds = enqueueNested(emitResult.boundaries);
-            emitResult.boundaries.clear();
-            if (emitResult.revealGroups.length > 0) registerRevealGroups(emitResult.revealGroups);
-          }
-          if (docIdx !== -1) docOrder.splice(docIdx, 1, ...childIds);
-          if (isAborted() || docOrder.length === 0) break;
-          const headId = docOrder[0]!;
-          const held = heldIslands.get(headId);
-          if (!held) break;
-          heldIslands.delete(headId);
-          heldCount--;
-          emitId = headId;
-          emitResult = held;
+          const cache = serialize
+            ? buildBoundaryResourceScript(emitId, emitResult.resolvedDataByKey, nonce)
+            : '';
+          chunk = formatSwapChunk(emitId, html, nonce, cache);
+        }
+        if (chunk !== null && emitResult) {
+          yield* encodeChunks(chunk);
+          enqueueNested(emitResult.boundaries);
+          emitResult.boundaries.clear();
+          if (emitResult.revealGroups.length > 0) registerRevealGroups(emitResult.revealGroups);
         }
       }
 
@@ -428,7 +396,6 @@ function createStream(
               for (const g of activeRevealGroups) {
                 if (g.order === 'together' && g.settled.size > 0 && (entry = takeGroup(g))) break;
               }
-              if (!entry && heldIslands.size > 0 && docOrder.length > 0) entry = take(docOrder[0]!);
             }
             if (!entry) {
               const headId = (nested.size > 0 ? nested : shell.boundaries).keys().next().value!;
@@ -565,7 +532,6 @@ type DeferredBoundary = {
   view: () => unknown;
   fallback: () => unknown;
   deadline?: number;
-  fallbackChild?: boolean;
   onError?: (err: unknown, info: { boundaryId: number; phase: string }) => void;
 };
 

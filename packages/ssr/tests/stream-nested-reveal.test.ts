@@ -961,15 +961,16 @@ describe.each(renderers)('SV2-009 slice 2 nested streaming & reveal — $name', 
     let out = decoder.decode((await reader.read()).value); // shell
     await vi.advanceTimersByTimeAsync(10);
     out += decoder.decode((await reader.read()).value); // outer
-    // Later non-island sibling C still flushes ahead of slow island A, while B is held for doc order.
+    // Later sibling B (island) and non-island sibling C both stream immediately ahead of slow island A.
     let early = '';
-    while (!early.includes('NON-ISLAND-FAST')) {
+    while (!early.includes('id="ib"') || !early.includes('NON-ISLAND-FAST')) {
       const next = await reader.read();
       if (next.done) break;
       early += decoder.decode(next.value, { stream: true });
     }
+    expect(early).toContain('id="ib"');
     expect(early).toContain('NON-ISLAND-FAST');
-    expect(early).not.toContain('id="ib"');
+    expect(early).not.toContain('id="ia"');
     out += early;
 
     const restPromise = (async () => {
@@ -984,7 +985,7 @@ describe.each(renderers)('SV2-009 slice 2 nested streaming & reveal — $name', 
     })();
     await vi.advanceTimersByTimeAsync(100);
     out += await restPromise;
-    expect(out.indexOf('id="ia"')).toBeLessThan(out.indexOf('id="ib"'));
+    expect(out.indexOf('id="ib"')).toBeLessThan(out.indexOf('id="ia"'));
 
     applyStreamHtml(host, out);
     const elA = host.querySelector('#ia')?.closest('purity-island');
@@ -1218,6 +1219,164 @@ describe.each(renderers)('SV2-009 slice 2 nested streaming & reveal — $name', 
     expect(host.querySelector('#m2')?.textContent).toBe('M2-READY');
     expect(host.querySelector('#c1')).toBeNull();
     expect((await reader.read()).done).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('renumbers islands in fallback-child chunks without colliding with shell islands', async () => {
+    vi.useFakeTimers();
+    const labelA = state('SHELL-A');
+    const labelP = state('PARENT-P');
+    const IslandA = island(() => clientHtml`<button id="sa">${() => labelA()}</button>`);
+    const IslandP = island(() => clientHtml`<button id="sp">${() => labelP()}</button>`);
+    const SSRIslandA = island(
+      () => ssrHtml`<button id="sa"><!--[-->${() => labelA()}<!--]--></button>`,
+    );
+    const SSRIslandB = island(() => ssrHtml`<button id="sb">FB-B</button>`);
+    const SSRIslandP = island(
+      () => ssrHtml`<button id="sp"><!--[-->${() => labelP()}<!--]--></button>`,
+    );
+
+    const stream = await render(
+      () =>
+        ssrHtml`<main>${SSRIslandA()}${suspense(
+          () => {
+            const p = delayed('P-READY', 100);
+            return ssrHtml`<section id="p-view">${() => p()}${SSRIslandP()}</section>`;
+          },
+          () =>
+            ssrHtml`<div id="p-fb">${suspense(
+              () => {
+                const fb = delayed('FB-B-READY', 15);
+                return ssrHtml`<span id="fb-b">${() => fb()}${SSRIslandB()}</span>`;
+              },
+              () => ssrHtml`<span id="fb-wait">FB-WAIT</span>`,
+            )}</div>`,
+        )}</main>`,
+      { boundaries: boundaryConcurrency(2) },
+    );
+
+    const reader = stream.getReader();
+    const decoder = new TextDecoder();
+    const shell = decoder.decode((await reader.read()).value);
+    expect(shell).toContain('id="sa"');
+    expect(shell).toContain('data-pi-id="1"');
+
+    // t=20ms: fallback child resolves with an island; chunk must already offset past shell (data-pi-id="2").
+    const fbRead = reader.read();
+    await vi.advanceTimersByTimeAsync(20);
+    const fbChunk = decoder.decode((await fbRead).value);
+    expect(fbChunk).toContain('id="fb-b"');
+    expect(fbChunk).toContain('data-pi-id="2"');
+
+    applyStreamHtml(host, shell + fbChunk);
+    expect(host.querySelector('#sa')?.closest('purity-island')?.getAttribute('data-pi-id')).toBe(
+      '1',
+    );
+    expect(host.querySelector('#sb')?.closest('purity-island')?.getAttribute('data-pi-id')).toBe(
+      '2',
+    );
+
+    // t=110ms: parent resolves with SSRIslandP replacing fallback child; document order remains A=1, P=2.
+    const parentRead = reader.read();
+    await vi.advanceTimersByTimeAsync(90);
+    const parentChunk = decoder.decode((await parentRead).value);
+    applyStreamHtml(host, shell + fbChunk + parentChunk);
+    expect(host.querySelector('#sb')).toBeNull();
+    expect(host.querySelector('#sa')?.closest('purity-island')?.getAttribute('data-pi-id')).toBe(
+      '1',
+    );
+    expect(host.querySelector('#sp')?.closest('purity-island')?.getAttribute('data-pi-id')).toBe(
+      '2',
+    );
+
+    mountIslands([IslandA, IslandP]);
+    await Promise.resolve();
+    labelA('SHELL-A-2');
+    labelP('PARENT-P-2');
+    await Promise.resolve();
+    expect(host.querySelector('#sa')?.textContent).toBe('SHELL-A-2');
+    expect(host.querySelector('#sp')?.textContent).toBe('PARENT-P-2');
+
+    expect((await reader.read()).done).toBe(true);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('preserves backwards reveal order for island-bearing members while hydrating in document order', async () => {
+    vi.useFakeTimers();
+    const labelA = state('REV-A');
+    const labelB = state('REV-B');
+    const IslandA = island(() => clientHtml`<button id="ra">${() => labelA()}</button>`);
+    const IslandB = island(() => clientHtml`<button id="rb">${() => labelB()}</button>`);
+    const SSRIslandA = island(
+      () => ssrHtml`<button id="ra"><!--[-->${() => labelA()}<!--]--></button>`,
+    );
+    const SSRIslandB = island(
+      () => ssrHtml`<button id="rb"><!--[-->${() => labelB()}<!--]--></button>`,
+    );
+
+    const stream = await render(
+      () =>
+        ssrHtml`<main>${reveal(
+          () =>
+            ssrHtml`<section>
+              ${suspense(
+                () => {
+                  const slow = delayed('RA', 60);
+                  return ssrHtml`<div>${() => slow()}${SSRIslandA()}</div>`;
+                },
+                () => ssrHtml`<div>WAIT-RA</div>`,
+              )}
+              ${suspense(
+                () => ssrHtml`<div>${SSRIslandB()}</div>`,
+                () => ssrHtml`<div>WAIT-RB</div>`,
+              )}
+            </section>`,
+          { order: 'backwards' },
+        )}</main>`,
+      { boundaries: boundaryConcurrency(2) },
+    );
+
+    const reader = stream.getReader();
+    const decoder = new TextDecoder();
+    let out = decoder.decode((await reader.read()).value); // shell
+
+    // Backwards leader B settles at t=0ms ahead of slow A (60ms) and must flush immediately.
+    const earlyRead = reader.read();
+    await vi.advanceTimersByTimeAsync(10);
+    const early = decoder.decode((await earlyRead).value);
+    expect(early).toContain('id="rb"');
+    expect(early).not.toContain('id="ra"');
+    out += early;
+
+    const restPromise = (async () => {
+      let rest = '';
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        rest += decoder.decode(value, { stream: true });
+      }
+      reader.releaseLock();
+      return rest + decoder.decode();
+    })();
+    await vi.advanceTimersByTimeAsync(60);
+    out += await restPromise;
+    expect(out.indexOf('id="rb"')).toBeLessThan(out.indexOf('id="ra"'));
+
+    applyStreamHtml(host, out);
+    expect(host.querySelector('#ra')?.closest('purity-island')?.getAttribute('data-pi-id')).toBe(
+      '1',
+    );
+    expect(host.querySelector('#rb')?.closest('purity-island')?.getAttribute('data-pi-id')).toBe(
+      '2',
+    );
+
+    mountIslands([IslandA, IslandB]);
+    await Promise.resolve();
+    labelA('REV-A-2');
+    labelB('REV-B-2');
+    await Promise.resolve();
+    expect(host.querySelector('#ra')?.textContent).toBe('REV-A-2');
+    expect(host.querySelector('#rb')?.textContent).toBe('REV-B-2');
     expect(vi.getTimerCount()).toBe(0);
   });
 });

@@ -98,11 +98,8 @@ nested deferred views.
   opt-in concurrent `boundaries` scheduler is supplied (`schedule !== inOrder`),
   non-timed-out view passes run with `ctx.streamingMode = true`, collecting nested
   deferred `suspense()` boundaries under `boundaryPath` (`stream:<parentId>/view/...`)
-  and marking fallback-nested children (`fallbackChild: true`) so primary `docOrder`
-  only orders view-tree boundaries (fast island-bearing parents never stall behind
-  slow boundaries inside their own fallback), while still keeping raw-content nested
-  boundaries (`<textarea>`, `<title>`, `<style>`) inline via `inlineBoundaries` and
-  pruning `hiddenBoundaries`. When
+  while still keeping raw-content nested boundaries (`<textarea>`, `<title>`,
+  `<style>`) inline via `inlineBoundaries` and pruning `hiddenBoundaries`. When
   `options.boundaries` is omitted, default `renderToStream()` keeps nested
   boundaries inline inside their parent boundary session (preserving ADR 0006
   semantics, `SSRRenderContext` shape, and parent deadline/cancellation coupling).
@@ -128,29 +125,35 @@ nested deferred views.
   `'forwards'`/`'backwards'` cursor advances to a still-pending member). `createStream()`
   queues `'backwards'` leaders first, caps `inFlight + held` at
   `boundaryConcurrency(n)`'s `limit` (with deadlock-escape for oversized `'together'`
-  groups and delayed-island heads), tracks primary view-tree document order
-  (`docOrder`) across nested expansions so island-bearing boundaries renumber
-  `data-pi-id` deterministically in manifest order without delaying non-island
-  siblings, and releases settled chunks per group without blocking independent
-  outside siblings.
+  groups), applies collision-free server `islandOffset` increments across streamed
+  chunks, re-indexes `<purity-island data-pi-id>` in DOM document order inside
+  `__purity_swap` / `PURITY_SWAP_SOURCE` (so slow earlier islands or fallback
+  children never stall ready later islands or reverse `'backwards'` reveal order),
+  and releases settled chunks per group without blocking independent outside
+  siblings.
 
 ### Acceptance tests and budget impact
 
-- `packages/ssr/tests/stream-nested-reveal.test.ts` (34 cases across direct
-  `renderToStream` and `renderToStreamResponse`): independent outer/nested flush,
-  concurrent nested siblings, default inline nested boundaries + top-level `reveal()`,
-  3-level nested `hydrate()` with 0 refetches, raw-content inline alongside streamed
-  sibling, inner/outer throw & timeout isolation, fallback-nested `reveal()`
-  isolation, deferred collapsed-fallback child swaps and inner `reveal()` group
-  preservation upon promotion, immediate flushing of island-bearing parents over
-  slow fallback children, bounded `inFlight + held` queuing without oversized
-  `'together'` deadlock, `reveal()` `'forwards'`/`'backwards'`/`'together'` +
-  `'hidden'`/`'collapsed'` with collapsed fallback cursor promotion, document-order
-  island renumbering under out-of-order settlement (`mountIslands`), low-concurrency /
-  skipped-peer non-deadlock, and `cancel()`/`abort()` timer cleanup.
+- `packages/ssr/tests/stream-nested-reveal.test.ts` (38 cases across direct
+  `renderToStream` and `renderToStreamResponse`) +
+  `packages/core/tests/__purity_swap.test.ts` (14 cases): independent
+  outer/nested flush, concurrent nested siblings, default inline nested
+  boundaries + top-level `reveal()`, 3-level nested `hydrate()` with 0
+  refetches, raw-content inline alongside streamed sibling, inner/outer throw &
+  timeout isolation, fallback-nested `reveal()` isolation, deferred
+  collapsed-fallback child swaps and inner `reveal()` group preservation upon
+  promotion, immediate flushing of island-bearing parents over slow fallback
+  children and of `'backwards'` island leaders ahead of slow earlier peers,
+  collision-free fallback-child island IDs + document-order DOM island
+  re-indexing (`mountIslands`), bounded `inFlight + held` queuing without
+  oversized `'together'` deadlock, `reveal()`
+  `'forwards'`/`'backwards'`/`'together'` + `'hidden'`/`'collapsed'` with
+  collapsed fallback cursor promotion, low-concurrency / skipped-peer
+  non-deadlock, and `cancel()`/`abort()` timer cleanup.
 - Browser/client entries and `ssr-concurrency` keep unchanged budgets
   (`core-loading` `2,568 / 2,330` B, `platform-islands` `3,119 / 2,713` B,
-  `ssr-concurrency` `389 / 328` B under `448 / 384`, `runtime-all` `52,273 / 46,269` B
-  under `52,736 / 46,464`); the server-only `@purityjs/ssr` entry aligns its
-  budget (`frozenV7Budgets36`) to `10,240 / 9,280` B, measuring `27,190` raw /
-  `10,208` gzip / `9,239` Brotli.
+  `ssr-concurrency` `389 / 328` B under `448 / 384`, `core-ssr-bridge` `1,569 /
+  1,388` B under `1,664 / 1,408`, `runtime-all` `52,181 / 46,077` B under
+  `52,736 / 46,464`); the server-only `@purityjs/ssr` entry aligns its budget
+  (`frozenV7Budgets36`) to `10,240 / 9,280` B, measuring `26,751` raw /
+  `10,038` gzip / `9,077` Brotli.

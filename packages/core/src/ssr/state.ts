@@ -139,8 +139,6 @@ export interface SSRRenderContext {
       fallback: () => unknown;
       /** Absolute deadline anchored to the first shell pass. @internal */
       deadline?: number;
-      /** True when registered inside an enclosing Suspense fallback. @internal */
-      fallbackChild?: boolean;
       onError?: (err: unknown, info: { boundaryId: number; phase: string }) => void;
     }
   >;

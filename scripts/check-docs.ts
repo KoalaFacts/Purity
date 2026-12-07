@@ -307,6 +307,84 @@ function checkAdrs(root: string, problems: DocsProblem[]): void {
   }
 }
 
+function listDocJson(root: string): string[] {
+  const out = execFileSync(
+    'git',
+    ['ls-files', '--cached', '--others', '--exclude-standard', '*.json'],
+    {
+      cwd: root,
+      encoding: 'utf8',
+    },
+  );
+  const files: string[] = [];
+  const lines = out.split('\n');
+  for (let i = 0; i < lines.length; i++) {
+    const f = lines[i].trim();
+    if (
+      f &&
+      !f.includes('node_modules/') &&
+      (f.startsWith('docs/') || f.startsWith('benchmark/solid-v2/')) &&
+      existsSync(join(root, f))
+    )
+      files.push(f);
+  }
+  return files.sort();
+}
+
+const GAP_STATES = new Set(['open', 'in_progress', 'accepted']);
+
+function checkJsonDocs(root: string, problems: DocsProblem[]): void {
+  const jsonFiles = listDocJson(root);
+  for (let i = 0; i < jsonFiles.length; i++) {
+    const file = jsonFiles[i];
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(readFileSync(join(root, file), 'utf8'));
+    } catch (err) {
+      problems.push({
+        file,
+        message: `invalid JSON: ${err instanceof Error ? err.message : String(err)}`,
+      });
+      continue;
+    }
+    if (file !== 'docs/solid-v2-gaps.json') continue;
+    if (
+      !parsed ||
+      typeof parsed !== 'object' ||
+      !Array.isArray((parsed as { gaps?: unknown }).gaps)
+    ) {
+      problems.push({ file, message: 'expected object with a `gaps` array' });
+      continue;
+    }
+    const gaps = (parsed as { gaps: unknown[] }).gaps;
+    const seenIds = new Set<string>();
+    for (let j = 0; j < gaps.length; j++) {
+      const entry = gaps[j];
+      if (!entry || typeof entry !== 'object') {
+        problems.push({ file, message: `gap entry ${j} must be an object` });
+        continue;
+      }
+      const { id, state, title } = entry as { id?: unknown; state?: unknown; title?: unknown };
+      if (typeof id !== 'string' || !/^SV2-\d{3}$/.test(id)) {
+        problems.push({ file, message: `gap entry ${j} has invalid id: ${String(id)}` });
+      } else if (seenIds.has(id)) {
+        problems.push({ file, message: `duplicate gap id "${id}"` });
+      } else {
+        seenIds.add(id);
+      }
+      if (typeof state !== 'string' || !GAP_STATES.has(state)) {
+        problems.push({
+          file,
+          message: `gap "${String(id ?? j)}" has invalid state "${String(state)}"`,
+        });
+      }
+      if (typeof title !== 'string' || title.trim().length === 0) {
+        problems.push({ file, message: `gap "${String(id ?? j)}" has empty title` });
+      }
+    }
+  }
+}
+
 export function checkDocs(root: string): DocsProblem[] {
   const problems: DocsProblem[] = [];
   const files = listMarkdown(root);
@@ -395,6 +473,7 @@ export function checkDocs(root: string): DocsProblem[] {
   }
 
   checkAdrs(root, problems);
+  checkJsonDocs(root, problems);
   return problems;
 }
 

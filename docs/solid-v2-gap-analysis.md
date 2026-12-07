@@ -56,7 +56,7 @@ Priorities reflect application impact, prerequisites and regression risk. They a
 | [SV2-013](#sv2-013) | Source/owner diagnostics and predictable HMR                        | Partial / contract work — in progress (slice 1)                | P2       | W4                  |
 | [SV2-014](#sv2-014) | Enforced public declaration and negative typing contracts           | Evidence gap — in progress (slices 1–5)                        | P1       | W0                  |
 | [SV2-015](#sv2-015) | Matched current runtime, allocation, retention and payload evidence | Evidence gap — in progress (`2026-12-03` snapshot)             | P0       | W5                  |
-| [SV2-016](#sv2-016) | Published consumer, host and accessibility acceptance               | Evidence gap — in progress (`sv2-016`, PR pending)             | P2       | W4                  |
+| [SV2-016](#sv2-016) | Published consumer, host and accessibility acceptance               | Evidence gap — in progress (`#458`, `03244d6`)                 | P2       | W4                  |
 | [SV2-017](#sv2-017) | Public owner composition and external-source lifetime               | Partial / contract work — in progress (slices 1–2)             | P2       | W1                  |
 
 All rows remain open at the broad acceptance level. That does **not** mean Purity has no implementation in those areas. The detailed rows credit existing behavior and the bounded fixes already delivered.

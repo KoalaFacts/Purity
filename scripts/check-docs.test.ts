@@ -136,4 +136,37 @@ describe('checkDocs', () => {
       'docs/decisions: ADR numbering gap: expected 0002',
     ]);
   });
+
+  it('rejects malformed JSON and invalid gap-ledger entries under docs/', () => {
+    const badJson = messages(
+      repo({ 'docs/solid-v2-gaps.json': '{"gaps":[{"id":"SV2-001","purity":"import(\\`x\\`)"}]}' }),
+    );
+    assert.equal(badJson.length, 1);
+    assert.match(badJson[0], /^docs\/solid-v2-gaps\.json: invalid JSON:/);
+
+    const badSchema = messages(
+      repo({
+        'docs/solid-v2-gaps.json': JSON.stringify({
+          gaps: [
+            { id: 'SV2-001', state: 'open', title: 'First' },
+            { id: 'SV2-001', state: 'bogus', title: '' },
+          ],
+        }),
+      }),
+    );
+    assert.deepEqual(badSchema, [
+      'docs/solid-v2-gaps.json: duplicate gap id "SV2-001"',
+      'docs/solid-v2-gaps.json: gap "SV2-001" has invalid state "bogus"',
+      'docs/solid-v2-gaps.json: gap "SV2-001" has empty title',
+    ]);
+
+    const ok = messages(
+      repo({
+        'docs/solid-v2-gaps.json': JSON.stringify({
+          gaps: [{ id: 'SV2-001', state: 'in_progress', title: 'Valid gap' }],
+        }),
+      }),
+    );
+    assert.deepEqual(ok, []);
+  });
 });

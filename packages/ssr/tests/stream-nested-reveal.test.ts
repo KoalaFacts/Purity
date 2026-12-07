@@ -576,7 +576,8 @@ describe.each(renderers)('SV2-009 slice 2 nested streaming & reveal — $name', 
     await vi.advanceTimersByTimeAsync(200);
     const nestedHtml = await nestedDone;
     // Parent chunk (1) collapsed NF1 & NF2, keeping only leader NF3.
-    const parentEnd = nestedHtml.indexOf('__purity_swap(1);');
+    const parentEnd = nestedHtml.indexOf('__purity_swap(1,[2,3,4]);');
+    expect(parentEnd).toBeGreaterThan(-1);
     const parentSection = nestedHtml.slice(0, parentEnd);
     expect(parentSection).toContain('NF3');
     expect(parentSection).not.toContain('NF1');

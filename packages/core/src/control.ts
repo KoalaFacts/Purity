@@ -15,6 +15,7 @@ import { warnDuplicateKey } from './control/keys.ts';
 import {
   captureHydratingEach,
   captureHydratingMatch,
+  captureHydratingSuspense,
   ENABLE_SSR,
   isHydratingPassive,
   setSlotNodesReplaced,
@@ -986,7 +987,9 @@ export function suspense<T>(
   fallback: () => T,
   options?: SuspenseOptions,
 ): T | SSRHtml {
-  return ENABLE_SSR && getSSRRenderContext()
-    ? ssrControls.suspense(view, fallback, options)
-    : view();
+  if (ENABLE_SSR && getSSRRenderContext()) return ssrControls.suspense(view, fallback, options);
+  if (isHydratingPassive() && captureHydratingSuspense) {
+    return captureHydratingSuspense(view) as T;
+  }
+  return view();
 }

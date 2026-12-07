@@ -384,19 +384,21 @@
       "state": "in_progress",
       "dependsOn": ["SV2-002"],
       "solid": "The streaming renderer flushes a shell and emits settled boundary fragments; reveal policy must be selected when checking sibling progress.",
-      "purity": "Slice 1 landed in `@purityjs/ssr/concurrency` (ADR 0062, #372): `boundaries: boundaryConcurrency(n)` allows up to `n` deferred `suspense()` views to render concurrently and flush as each settles while respecting backpressure. Nested boundary concurrency and reveal ordering groups remain open.",
-      "impact": "Top-level deferred SSR siblings can stream independently when opted in; nested boundaries and coordinated reveal policies remain open.",
+      "purity": "Slice 1 landed in `@purityjs/ssr/concurrency` (ADR 0062, #372): `boundaries: boundaryConcurrency(n)` allows up to `n` deferred `suspense()` views to render concurrently and flush as each settles while respecting backpressure. Slice 2 (#453, #454) added independent nested streaming and streaming `reveal(view, { order, tail })` coordination groups with stream-shared `islandCounter` and DOM document-order re-indexing.",
+      "impact": "Top-level and nested deferred SSR siblings plus `reveal()` ordering groups stream independently when opted in; whole-row Solid v2 comparator run remains.",
       "acceptance": [
         "Keep the first sibling blocked and let a later sibling become usable before releasing it under the natural-progress contract.",
         "Exercise nesting, rejection, deadlines, request abort, slow readers and serialization failure.",
         "Preserve bounded buffering, request-local resource state and existing retention controls."
       ],
-      "nextSlice": "Extend independent progress to nested boundaries and explicit reveal ordering groups.",
+      "nextSlice": "Compare matched streaming progress against pinned Solid v2 workloads under SV2-015.",
       "files": [
         "packages/ssr/src/concurrency.ts",
         "packages/ssr/src/render-to-stream.ts",
         "packages/ssr/src/control.ts",
+        "packages/core/src/__purity_swap.ts",
         "packages/ssr/tests/stream-concurrency.test.ts",
+        "packages/ssr/tests/stream-nested-reveal.test.ts",
         "packages/ssr/tests/render-to-stream.test.ts",
         "packages/ssr/tests/stream-backpressure.test.ts"
       ],
@@ -409,6 +411,14 @@
         {
           "kind": "bounded_implementation",
           "url": "https://github.com/KoalaFacts/Purity/pull/372"
+        },
+        {
+          "kind": "bounded_implementation",
+          "url": "https://github.com/KoalaFacts/Purity/pull/453"
+        },
+        {
+          "kind": "bounded_implementation",
+          "url": "https://github.com/KoalaFacts/Purity/pull/454"
         }
       ]
     },
@@ -417,24 +427,29 @@
       "title": "Interactivity during streaming and hydration source policies",
       "kind": "partial",
       "priority": "P1",
-      "state": "open",
+      "state": "in_progress",
       "dependsOn": ["SV2-009", "SV2-004"],
       "solid": "Hydration adopts server DOM and serialized state with explicit server/hybrid/client source policies. The selected streaming integration must be exercised for early interactivity.",
-      "purity": "DOM adoption and resource priming exist. The supported full-page path hydrates after the stream closes; the starter sends its client module in the suffix after the body. Islands already replay ordinary first activation, with manually supplied entry thunks.",
-      "impact": "An early-painted shell may wait for the final slow region before its handlers are available.",
+      "purity": "ADR 0063 shipped `bootstrapModules` + `window.__purity_swap` `.p`/`.l` pending boundary hooks in `renderToStream()`/`renderToStreamResponse()`, opt-in `@purityjs/core/streaming` (`hydrateStream`, `enableStreamingHydration`) adopting shell controls and fast out-of-order boundaries while slower boundaries remain pending (with `<input>` identity/value preservation, `#__purity_resources_N__` priming for 0 client refetches, mismatch warnings, and fresh-mount walk recovery), `island(view, { name })` + named manifests + `WeakMap` lazy-thunk deduplication + `observeIslands()` (`MutationObserver` + `AbortSignal`) + read-only document `#__purity_resources*` priming in `hydrate()`, and documented `'interact'` trusted-activation limits.",
+      "impact": "Already-painted shells, fast out-of-order boundaries, and streamed/conditional islands become interactive before slower streamed boundaries complete without raising any existing bundle budget (`core-streaming` added as an opt-in 4,864 / 4,352 B entry, measured 4,589 / 4,109 B); full main/CI verification and starter template adoption remain.",
       "acceptance": [
         "With one boundary still pending, an already painted shell control and ready region respond correctly.",
         "Preserve node identity, pre-hydration input edits, resource fetch counts, nonce/CSP behavior and mismatch diagnostics.",
         "Exercise conditional/lazy/streamed islands without duplicate imports or wrong view selection; record trusted-activation limits."
       ],
-      "nextSlice": "Specify a supported early-hydration protocol for out-of-order chunks and prove one blocked-stream interaction before widening the claim.",
+      "nextSlice": "Land PR verification on main, then compose into installed starter apps under SV2-011.",
       "files": [
-        "packages/ssr/README.md",
-        "packages/cli/template/app/server.ts",
-        "packages/cli/template/app/index.html",
-        "packages/core/src/component.ts",
+        "docs/decisions/0063-streaming-early-hydration.md",
+        "packages/core/src/streaming.ts",
+        "packages/core/src/hydrate.ts",
+        "packages/core/src/runtime/hydrate-runtime.ts",
+        "packages/ssr/src/render-to-stream.ts",
+        "packages/ssr/src/render-options.ts",
+        "packages/platform/src/island.ts",
         "packages/platform/src/island-mount.ts",
-        "packages/ssr/tests/hydrate-parity.test.ts",
+        "packages/platform/tests/island-streaming.test.ts",
+        "packages/ssr/tests/stream-early-hydration.test.ts",
+        "packages/ssr/README.md",
         "docs/islands.md"
       ],
       "solidSources": [
@@ -442,7 +457,12 @@
         "https://v2.solidjs.com/reference/solid-js/reactivity/create-memo"
       ],
       "workload": "W3",
-      "evidence": []
+      "evidence": [
+        {
+          "kind": "executed_verification",
+          "summary": "stream-early-hydration.test.ts (9/9), island-streaming.test.ts (5/5), island-mount.test.ts (48/48), strict-CSP Chromium blocked-stream run (sameNode: true, value: 'edited', fetches: 0, cspViolations: 0), core-streaming 4,589/4,109 B (budget 4,864/4,352), runtime-all 52,489/46,423 B, ssr 10,223/9,247 B"
+        }
+      ]
     },
     {
       "id": "SV2-011",

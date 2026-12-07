@@ -18,6 +18,14 @@ export default defineConfig({
         replacement: resolve(import.meta.dirname, '../core/src/ssr-bridge.ts'),
       },
       {
+        find: /^@purityjs\/core\/jit$/,
+        replacement: resolve(import.meta.dirname, '../core/src/compiler/jit.ts'),
+      },
+      {
+        find: /^@purityjs\/core\/streaming$/,
+        replacement: resolve(import.meta.dirname, '../core/src/streaming.ts'),
+      },
+      {
         find: /^@purityjs\/core\/hydration-bridge$/,
         replacement: resolve(import.meta.dirname, '../core/src/hydrate.ts'),
       },

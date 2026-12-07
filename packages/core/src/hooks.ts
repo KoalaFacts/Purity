@@ -166,8 +166,11 @@ export type CaptureEachHydrationFn = <T>(
   adapter?: unknown,
 ) => unknown;
 
+export type CaptureSuspenseHydrationFn = <T>(view: () => T) => unknown;
+
 export let captureHydratingMatch: CaptureMatchHydrationFn | null = null;
 export let captureHydratingEach: CaptureEachHydrationFn | null = null;
+export let captureHydratingSuspense: CaptureSuspenseHydrationFn | null = null;
 
 /** @internal Optional control-flow ownership notification for template slots. */
 export let slotNodesReplaced: ((oldNodes: Node[], newNodes: Node[]) => void) | null = null;
@@ -185,6 +188,11 @@ export function setMatchHydrationHook(matchHook: CaptureMatchHydrationFn | null)
 /** @internal */
 export function setEachHydrationHook(eachHook: CaptureEachHydrationFn | null): void {
   captureHydratingEach = eachHook;
+}
+
+/** @internal */
+export function setSuspenseHydrationHook(suspenseHook: CaptureSuspenseHydrationFn | null): void {
+  captureHydratingSuspense = suspenseHook;
 }
 
 // A custom element installs this when component() is registered. Resources

@@ -76,6 +76,10 @@
       "gzipBytes": 320,
       "brotliBytes": 256
     },
+    "core-streaming": {
+      "gzipBytes": 4864,
+      "brotliBytes": 4352
+    },
     "core-csr": {
       "gzipBytes": 7808,
       "brotliBytes": 7040

@@ -19,6 +19,35 @@
 
 ### Added
 
+- Early interactivity during SSR streaming and named/streamed islands
+  ([ADR 0063](./docs/decisions/0063-streaming-early-hydration.md) `SV2-010`):
+  - `renderToStream()` and `renderToStreamResponse()` accept
+    `bootstrapModules?: readonly string[]` (snapshotted, validated against
+    empty/multiline and `javascript:`/`vbscript:`/`data:` URLs, emitted as
+    `<script type="module" async>` with strict-CSP `nonce` at the end of the
+    shell) and wrap `window.__purity_swap` with a `.p` pending boundary `Set`
+    and `.l` post-swap callback hook (extended on nested child chunks and
+    preserved across collapsed-fallback promotions).
+  - Opt-in `@purityjs/core/streaming` (`hydrateStream`,
+    `enableStreamingHydration`) adopts painted shell controls and fast
+    out-of-order `suspense()` boundaries immediately while slower boundaries
+    stay pending, preserving DOM node identity, pre-hydration `<input>` edits,
+    nested `<!--s:N-->` markers, custom-element DSD trees, keyed boundary
+    resource priming (`#__purity_resources_N__`, 0 client refetches), mismatch
+    diagnostics, and walk-error fresh-mount recovery.
+  - `@purityjs/platform/islands` adds optional `name?: string` on
+    `island(view, options)` (`data-pi-name`), named manifests
+    (`Record<string, IslandEntry>`) in `mountIslands()`, `WeakMap` lazy-thunk
+    deduplication with failure eviction, `observeIslands()` with
+    `MutationObserver` + `AbortSignal` cleanup for streamed islands, read-only
+    document-level resource priming in `hydrate()`, and documented
+    `'interact'` trusted-activation limits.
+  - Added opt-in bundle budget entry `core-streaming` (`4,864 / 4,352` B;
+    measured `4,589 / 4,109` B) without raising any existing budget (`core`
+    `12,180 / 11,027`, `core-runtime` `2,019 / 1,778`, `core-ssr-bridge`
+    `1,569 / 1,388`, `platform-islands` `3,322 / 2,943`, `ssr` `10,223 / 9,247`,
+    `runtime-all` `52,489 / 46,423`).
+
 - Nested boundary independent streaming and streaming `reveal()` ordering groups
   ([ADR 0062](./docs/decisions/0062-independent-boundary-progress.md) `SV2-009`
   slice 2): `renderToStream()` and `renderToStreamResponse()` keep default

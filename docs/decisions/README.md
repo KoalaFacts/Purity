@@ -84,6 +84,7 @@ accept. Numbered sequentially.
 | [0060](./0060-owner-composition.md)              | Public owner composition: getOwner, runWithOwner, root                        | Proposed                |
 | [0061](./0061-inspector-attribution.md)          | Inspector owner and source attribution                                        | Proposed                |
 | [0062](./0062-independent-boundary-progress.md)  | Independent progress for streamed Suspense boundaries                         | Proposed                |
+| [0063](./0063-streaming-early-hydration.md)      | Early interactivity during streaming and incremental hydration                | Accepted                |
 
 ## Template
 

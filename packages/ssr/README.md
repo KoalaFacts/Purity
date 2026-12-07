@@ -31,7 +31,7 @@ Install a compatible `@purityjs/core` version alongside `@purityjs/ssr`. Node 18
 | `renderToStreamResponse(component, options?)` | function | Prepares the shell and returns its head, status, headers, and progressive body before HTTP headers are sent.                               |
 | `RenderToStringOptions`                       | type     | Options for `renderToString` (timeout, doctype, nonce, serialize toggle, extractHead).                                                     |
 | `RenderToStringWithHead`                      | type     | `{ body: string; head: string }` — return shape when `extractHead: true`.                                                                  |
-| `RenderToStreamOptions`                       | type     | Options for `renderToStream` (timeout, doctype, nonce, serialize toggle, AbortSignal).                                                     |
+| `RenderToStreamOptions`                       | type     | Options for `renderToStream` (timeout, doctype, nonce, serialize toggle, `signal`, `boundaries`, `bootstrapModules`).                      |
 | `RenderToStreamResponse`                      | type     | `{ body, head, status?, headers? }` returned after preparing the streaming shell.                                                          |
 | `SSRHtml`                                     | type     | Branded string `{ __purity_ssr_html__: string }` — emitted by `html` and the `*SSR` control-flow helpers.                                  |
 
@@ -141,6 +141,8 @@ interface RenderToStreamOptions {
   signal?: AbortSignal;
   /** When deferred views start and chunks are written. Default: one at a time, declaration order. */
   boundaries?: BoundaryScheduler;
+  /** Module script URLs emitted with `type="module" async` at the end of the shell so client hydration boots early. */
+  bootstrapModules?: readonly string[];
 }
 ```
 
@@ -212,7 +214,7 @@ renderToStream(App, { boundaries: boundaryConcurrency(4) });
 
 **Per-boundary resource cache.** When a boundary's view resolves any `resource(..., { key })`, the streamed chunk also includes a `<script type="application/json" id="__purity_resources_N__">{"keyed":{…}}</script>` payload alongside the `<template id="purity-s-N">`. On the client, `hydrate()` scans every `script[id^="__purity_resources_"]` and merges the keyed entries before priming — boundary-side keyed resources hit the cache and skip refetching. Positional resources inside a boundary collide with the shell's index space, so streamed-boundary resources should always opt into a key.
 
-**Hydration timing.** The MVP defers `hydrate()` until the stream closes. Selective per-boundary hydration (React-style) is out of scope for now.
+**Hydration timing & early streaming interactivity.** By default, `hydrate(container, App)` runs once the streamed HTML is complete. For streaming responses that boot client JavaScript while slow `suspense()` boundaries are still open, pass `bootstrapModules: ['/client.js']` to `renderToStream()` / `renderToStreamResponse()` (validated against unsafe `javascript:`, `vbscript:`, and `data:` schemes and tagged with `nonce` when supplied) and call `hydrateStream(container, App)` from the opt-in `@purityjs/core/streaming` entry (`enableStreamingHydration()` enables the same hook for a manual `hydrate()` call). Pending `<!--s:N-->…<!--/s:N-->` boundaries keep their fallbacks untouched while surrounding shell controls, ready out-of-order boundaries, and `<purity-island>` roots (using `observeIslands()`) hydrate immediately with preserved DOM node identity, pre-hydration input edits, and zero redundant client resource fetches. See [ADR 0063](https://github.com/KoalaFacts/Purity/blob/main/docs/decisions/0063-streaming-early-hydration.md).
 
 ### `renderToStreamResponse(component, options?)`
 

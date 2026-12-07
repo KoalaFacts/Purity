@@ -42,6 +42,8 @@ export type IslandTrigger = 'load' | 'idle' | 'visible' | 'interact' | `media:${
 export interface IslandOptions {
   /** When the island hydrates. Defaults to `'load'`. */
   hydrate?: IslandTrigger;
+  /** Optional manifest key emitted as `data-pi-name` for named {@link mountIslands} lookup. */
+  name?: string;
 }
 
 /**
@@ -53,6 +55,7 @@ export interface IslandBrand<
 > {
   readonly view: V;
   readonly trigger: IslandTrigger;
+  readonly name?: string;
 }
 
 // Local symbol — not `Symbol.for(...)` — so the brand is genuinely
@@ -110,13 +113,15 @@ export function island<V extends (...args: never[]) => unknown>(
   // Guard against prototype-polluted / non-object options. Read `hydrate`
   // via `hasOwnProperty` so a malicious `Object.prototype.hydrate = ...`
   // can't poison every island in the page.
+  const hasOpts = options != null && typeof options === 'object';
   const rawHydrate =
-    options != null && typeof options === 'object'
-      ? Object.prototype.hasOwnProperty.call(options, 'hydrate')
-        ? (options as { hydrate?: unknown }).hydrate
-        : undefined
+    hasOpts && Object.hasOwn(options, 'hydrate')
+      ? (options as { hydrate?: unknown }).hydrate
       : undefined;
+  const rawName =
+    hasOpts && Object.hasOwn(options, 'name') ? (options as { name?: unknown }).name : undefined;
   const trigger: IslandTrigger = normalizeTrigger(rawHydrate);
+  const name = typeof rawName === 'string' && rawName.length > 0 ? rawName : undefined;
   // Defining a fresh wrapper (rather than branding `view` directly) keeps
   // the user's view function untouched — `island(Counter)` doesn't mutate
   // `Counter`, so the same component can be used branded *and* unbranded.
@@ -133,7 +138,8 @@ export function island<V extends (...args: never[]) => unknown>(
       // used by mountIslands). The error itself is rethrown unchanged —
       // higher-level boundaries (suspense, renderToString) decide policy.
       const id = ++ctx.islandCounter;
-      const prefix = `<purity-island data-pi-id="${id}" data-pi-trigger="${ssrMarkup.escAttr(trigger)}" style="display:contents">`;
+      const nameAttr = name ? ` data-pi-name="${ssrMarkup.escAttr(name)}"` : '';
+      const prefix = `<purity-island data-pi-id="${id}"${nameAttr} data-pi-trigger="${ssrMarkup.escAttr(trigger)}" style="display:contents">`;
       const spans: RawTextSpan[] = [];
       let inner: string;
       try {
@@ -149,7 +155,7 @@ export function island<V extends (...args: never[]) => unknown>(
   // Freeze the brand so user code can't mutate `trigger`/`view` after the
   // fact (which would silently break SSR-side data-pi-trigger emission or
   // the Vite plugin's static scan).
-  const brand: IslandBrand<V> = Object.freeze({ view, trigger });
+  const brand: IslandBrand<V> = Object.freeze(name ? { view, trigger, name } : { view, trigger });
   Object.defineProperty(wrapped, ISLAND_BRAND, {
     value: brand,
     enumerable: false,
@@ -161,7 +167,7 @@ export function island<V extends (...args: never[]) => unknown>(
 
 /** Type guard: `true` iff `v` is a view function branded by {@link island}. */
 export function isIsland(v: unknown): v is Branded<(...args: never[]) => unknown> {
-  return typeof v === 'function' && Object.prototype.hasOwnProperty.call(v, ISLAND_BRAND);
+  return typeof v === 'function' && Object.hasOwn(v, ISLAND_BRAND);
 }
 
 /**

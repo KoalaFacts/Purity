@@ -23,6 +23,7 @@ export default defineConfig({
         'transaction/index': 'src/transaction.ts',
         'owner/index': 'src/owner.ts',
         'from/index': 'src/from.ts',
+        'streaming/index': 'src/streaming.ts',
         'ssr-bridge/index': 'src/ssr-bridge.ts',
         'csr/index': 'src/csr.ts',
         'store/index': 'src/store.ts',

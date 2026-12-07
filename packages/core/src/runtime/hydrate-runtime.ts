@@ -3,7 +3,12 @@
 // ---------------------------------------------------------------------------
 
 import { watch, watchEffectInternal } from '@purityjs/signals';
-import { setDSDHydrator, setIsHydratingHook, setWithHydrationHook } from '../hooks.ts';
+import {
+  captureHydratingSuspense,
+  setDSDHydrator,
+  setIsHydratingHook,
+  setWithHydrationHook,
+} from '../hooks.ts';
 import { installControlHydration } from '../control/hydrate.ts';
 import { hydratePendingCustomElements } from './hydrate-elements.ts';
 
@@ -200,7 +205,7 @@ export function inflateDeferred(
   createIfEmpty = false,
   startNode?: Node | null,
 ): Node {
-  if (startNode === undefined) stripSuspenseMarkers(target);
+  if (startNode === undefined && !captureHydratingSuspense) stripSuspenseMarkers(target);
   const first = startNode === undefined ? target.firstChild : startNode;
   const firstNode = skipFirstNode && first?.nodeName === 'STYLE' ? first.nextSibling : first;
   if (!firstNode && (deferred.create || createIfEmpty)) {

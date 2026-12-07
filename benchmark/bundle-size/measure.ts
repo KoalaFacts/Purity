@@ -256,6 +256,7 @@ const packageEntries = [
     dist: 'packages/core/dist/',
   },
   { name: 'core-from', specifier: '@purityjs/core/from', dist: 'packages/core/dist/' },
+  { name: 'core-streaming', specifier: '@purityjs/core/streaming', dist: 'packages/core/dist/' },
   { name: 'core-csr', specifier: '@purityjs/core/csr', dist: 'packages/core/dist/' },
   { name: 'core-virtual', specifier: '@purityjs/core/virtual', dist: 'packages/core/dist/' },
   { name: 'core-async', specifier: '@purityjs/core/async', dist: 'packages/core/dist/' },

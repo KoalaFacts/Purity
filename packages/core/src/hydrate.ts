@@ -149,10 +149,11 @@ function prepareResourceHydrationCache(container: Element): Element[] {
   // Collect only this root's serialization. In-root streamed chunks precede
   // its consecutive adjacent scripts; unrelated roots are never searched.
   const prefix = '__purity_resources_';
+  const sel = `script[type="application/json"][id^="${prefix}"]`;
   // Nested SSR islands own their resource scripts. A parent shell must not
   // prime or consume a deferred island before its own hydration trigger.
   const ownerIsland = container.closest('purity-island');
-  const inRoot = container.querySelectorAll(`script[type="application/json"][id^="${prefix}"]`);
+  const inRoot = container.querySelectorAll(sel);
   const scripts: Element[] = [];
   for (let i = 0; i < inRoot.length; i++) {
     const script = inRoot[i]!;
@@ -169,29 +170,38 @@ function prepareResourceHydrationCache(container: Element): Element[] {
     scripts.push(sibling);
     sibling = sibling.nextElementSibling;
   }
-  if (!scripts.length) {
+  const docScripts: Element[] = [];
+  if (ownerIsland === container) {
+    const allDoc = container.ownerDocument.querySelectorAll(sel);
+    for (let i = 0; i < allDoc.length; i++) {
+      if (allDoc[i]!.closest('purity-island') === null) docScripts.push(allDoc[i]!);
+    }
+  }
+  const all = [...docScripts, ...scripts];
+  if (!all.length) {
     primeHydrationCache([]);
     return scripts;
   }
-  // One safe accumulator for both legacy shell and streamed keyed data.
+  // Decode document/shell entries before per-boundary and island-local scripts
+  // so local keys win on collision; document scripts are read-only here.
   const merged = {
     ordered: [] as unknown[],
     keyed: Object.create(null) as Record<string, unknown>,
   };
-  const shell = scripts.find((script) => script.id === '__purity_resources__');
-  // Decode the shell first, even when a streaming boundary appears earlier
-  // in the DOM. Boundary entries must override shell keys on collisions.
-  // Both shapes use the same safe accumulator and JSON handling path.
-  for (let i = -1; i < scripts.length; i++) {
-    const script = i < 0 ? shell : scripts[i]!;
+  const shell =
+    scripts.find((s) => s.id === '__purity_resources__') ??
+    docScripts.find((s) => s.id === '__purity_resources__');
+  for (let i = -1; i < all.length; i++) {
+    const script = i < 0 ? shell : all[i]!;
     if (!script || (i >= 0 && script === shell) || script.textContent == null) continue;
+    const allowOrdered = i < 0 && scripts.includes(script);
     try {
       const parsed: unknown = JSON.parse(script.textContent);
-      if (i < 0 && Array.isArray(parsed)) {
+      if (allowOrdered && Array.isArray(parsed)) {
         merged.ordered = parsed;
       } else if (parsed && typeof parsed === 'object') {
         const data = parsed as { ordered?: unknown; keyed?: unknown };
-        if (i < 0 && Array.isArray(data.ordered)) merged.ordered = data.ordered;
+        if (allowOrdered && Array.isArray(data.ordered)) merged.ordered = data.ordered;
         if (data.keyed && typeof data.keyed === 'object') {
           Object.assign(merged.keyed, data.keyed);
         }

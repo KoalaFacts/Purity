@@ -17,6 +17,7 @@ import {
   store,
 } from '@purityjs/core/store';
 import { pendingTransactions, transaction } from '@purityjs/core/transaction';
+import { enableStreamingHydration, hydrateStream } from '@purityjs/core/streaming';
 import {
   type ResourceAccessor,
   type SlotAccessor,
@@ -223,5 +224,15 @@ reveal(() => 'ok', { order: 'sideways' });
 reveal(() => 'ok', { tail: 'visible' });
 // @ts-expect-error loading() fallback argument is required
 loadingBoundary(() => 'ok');
+
+// Opt-in incremental streaming hydration (ADR 0063).
+enableStreamingHydration();
+enableStreamingHydration(false);
+const streamMount = hydrateStream(document.createElement('div'), () =>
+  document.createElement('div'),
+);
+// @ts-expect-error hydrateStream component must return Node | DocumentFragment
+hydrateStream(document.createElement('div'), () => 'ok');
+streamMount.unmount();
 
 void [current, loading, eager, asString, done, typedView, withStrKey, eb, badFb, lb];

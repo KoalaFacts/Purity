@@ -301,7 +301,7 @@ const frozenV7Budgets37 = {
   ...frozenV7Budgets36,
   packages: {
     ...frozenV7Budgets36.packages,
-    'platform-streaming': { gzipBytes: 2176, brotliBytes: 1920 },
+    'platform-streaming': { gzipBytes: 2368, brotliBytes: 2112 },
   },
 };
 const approvedV7Contracts = [

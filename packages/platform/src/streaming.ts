@@ -16,6 +16,7 @@ import {
   popContext,
   pushContext,
   type Scope,
+  watch,
 } from '@purityjs/signals';
 import { onDispose } from '@purityjs/core';
 import {
@@ -26,6 +27,7 @@ import {
   hydratePendingCustomElements,
   mergeHydrationCacheKeyed,
   type MountResult,
+  notifySlotNodesReplaced,
   scheduleMountCallbacks,
   setSuspenseHydrationHook,
   unmountContext,
@@ -37,6 +39,7 @@ import {
   type HydrateFactory,
   inflateDeferred,
   isDeferred,
+  swapSlot,
 } from '@purityjs/core/runtime';
 
 type SwapHook = {
@@ -142,6 +145,46 @@ function primeBoundaryCache(doc: Document, id: number): Element | null {
 
 type InflateDeferredControl = (deferred: unknown, contNodes: Node[], closeMarker: Node) => void;
 
+function bindAccessorSlot(
+  fn: () => unknown,
+  parent: Node,
+  inner: Node[],
+  close: Node | null,
+): void {
+  let cur: ChildNode | ChildNode[];
+  if (inner.length === 1) {
+    cur = inner[0] as ChildNode;
+  } else if (inner.length > 1) {
+    cur = inner as ChildNode[];
+  } else {
+    const empty = document.createTextNode('');
+    parent.insertBefore(empty, close);
+    cur = empty;
+  }
+  let first = true;
+  watch(() => {
+    const val = fn();
+    if (first) {
+      first = false;
+      if (inner.length > 0 && isDeferred(val)) {
+        const prev = inner[0]!.previousSibling;
+        inflateDeferred(val, parent, false, false, inner[0]);
+        const adopted: ChildNode[] = [];
+        for (
+          let n = prev ? prev.nextSibling : parent.firstChild;
+          n && n !== close;
+          n = n.nextSibling
+        ) {
+          adopted.push(n as ChildNode);
+        }
+        cur = adopted.length === 1 ? adopted[0]! : adopted;
+        return;
+      }
+    }
+    cur = swapSlot(cur, val, inflateDeferred as never);
+  });
+}
+
 function insertFreshResult(
   res: unknown,
   parent: Node,
@@ -150,6 +193,10 @@ function insertFreshResult(
   inflateMatch?: InflateDeferredControl,
   seen: WeakSet<object> | null = null,
 ): void {
+  if (typeof res === 'function') {
+    bindAccessorSlot(res as () => unknown, parent, [], close);
+    return;
+  }
   if (Array.isArray(res)) {
     const visited = seen ?? new WeakSet<object>();
     if (visited.has(res)) return;
@@ -200,6 +247,10 @@ function inflateBoundaryContent(
   inflateEach: InflateDeferredControl,
   inflateMatch: InflateDeferredControl,
 ): void {
+  if (typeof res === 'function') {
+    bindAccessorSlot(res as () => unknown, parent, inner, close);
+    return;
+  }
   if (Array.isArray(res)) {
     detachNodes(inner);
     insertFreshResult(res, parent, close, inflateEach, inflateMatch);
@@ -269,6 +320,22 @@ function failContext(ctx: ComponentContext, err: unknown): void {
   }
 }
 
+function finishMarkers(
+  open: Comment,
+  close: Comment,
+  initialOwned: Node[],
+  script: Element | null,
+  clearInner = false,
+): Node[] {
+  if (clearInner) detachNodes(nodesBetween(open, close));
+  const next = clearInner ? [] : nodesBetween(open, close);
+  open.parentNode?.removeChild(open);
+  close.parentNode?.removeChild(close);
+  notifySlotNodesReplaced(initialOwned, next);
+  if (clearInner || !hasIsland(next)) script?.remove();
+  return next;
+}
+
 function captureSuspenseHydration<T>(view: () => T): unknown {
   const owner = getCurrentContext();
   const hydrateBoundary: HydrateFactory = (
@@ -285,6 +352,9 @@ function captureSuspenseHydration<T>(view: () => T): unknown {
     const swap = (globalThis as { __purity_swap?: SwapHook }).__purity_swap;
     if (markers && swap?.p?.has(markers.id)) {
       const { id, open, close } = markers;
+      // Snapshot enclosing control-flow ownership (e.g. `each()` fragment rows)
+      // before `__purity_swap` detaches fallback nodes and removes markers.
+      const initialOwned: Node[] = [open, ...nodesBetween(open, close), close];
       const listeners = getListeners(swap);
       let disposed = false;
       runOwned(owner, () => {
@@ -320,19 +390,13 @@ function captureSuspenseHydration<T>(view: () => T): unknown {
             exitHydration();
             popContext();
           }
-          childCtx.nodes = nodesBetween(open, close);
-          open.parentNode?.removeChild(open);
-          close.parentNode?.removeChild(close);
-          if (!hasIsland(childCtx.nodes)) script?.remove();
+          childCtx.nodes = finishMarkers(open, close, initialOwned, script);
           childCtx._isMounted = true;
           scheduleMountCallbacks(childCtx);
         } catch (err) {
           restoreCache();
           if (!hydrated) {
-            detachNodes(nodesBetween(open, close));
-            open.parentNode?.removeChild(open);
-            close.parentNode?.removeChild(close);
-            script?.remove();
+            finishMarkers(open, close, initialOwned, script, true);
             failContext(childCtx, err);
             return;
           }
@@ -348,17 +412,11 @@ function captureSuspenseHydration<T>(view: () => T): unknown {
             } finally {
               popContext();
             }
-            freshCtx.nodes = nodesBetween(open, close);
-            open.parentNode?.removeChild(open);
-            close.parentNode?.removeChild(close);
-            if (!hasIsland(freshCtx.nodes)) script?.remove();
+            freshCtx.nodes = finishMarkers(open, close, initialOwned, script);
             freshCtx._isMounted = true;
             scheduleMountCallbacks(freshCtx);
           } catch (freshErr) {
-            detachNodes(nodesBetween(open, close));
-            open.parentNode?.removeChild(open);
-            close.parentNode?.removeChild(close);
-            script?.remove();
+            finishMarkers(open, close, initialOwned, script, true);
             failContext(freshCtx, freshErr);
           }
         } finally {
@@ -371,11 +429,12 @@ function captureSuspenseHydration<T>(view: () => T): unknown {
     if (markers) {
       const restoreCache = checkpointHydrationCache();
       const script = primeBoundaryCache(markers.open.ownerDocument, markers.id);
+      const { open, close } = markers;
+      const initialOwned: Node[] = [open, ...nodesBetween(open, close), close];
       if (owner) pushContext(owner);
       enterHydration();
       try {
         const res = view();
-        const { open, close } = markers;
         const parent = close.parentNode ?? target;
         inflateBoundaryContent(
           res,
@@ -385,10 +444,7 @@ function captureSuspenseHydration<T>(view: () => T): unknown {
           inflateEach,
           inflateMatch,
         );
-        const nodes = nodesBetween(open, close);
-        open.parentNode?.removeChild(open);
-        close.parentNode?.removeChild(close);
-        if (!hasIsland(nodes)) script?.remove();
+        finishMarkers(open, close, initialOwned, script);
         return target;
       } catch (err) {
         restoreCache();

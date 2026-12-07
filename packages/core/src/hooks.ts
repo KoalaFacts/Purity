@@ -181,6 +181,11 @@ export function setSlotNodesReplaced(fn: (oldNodes: Node[], newNodes: Node[]) =>
 }
 
 /** @internal */
+export function notifySlotNodesReplaced(oldNodes: Node[], newNodes: Node[]): void {
+  slotNodesReplaced?.(oldNodes, newNodes);
+}
+
+/** @internal */
 export function setMatchHydrationHook(matchHook: CaptureMatchHydrationFn | null): void {
   captureHydratingMatch = matchHook;
 }

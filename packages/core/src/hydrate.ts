@@ -251,6 +251,7 @@ export {
 export { checkpointHydrationCache, mergeHydrationCacheKeyed } from './ssr/hydration-cache.ts';
 export {
   getSuspenseHydrationHook,
+  notifySlotNodesReplaced,
   setSuspenseHydrationHook,
   type CaptureSuspenseHydrationFn,
 } from './hooks.ts';

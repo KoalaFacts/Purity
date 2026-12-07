@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // SV2-010 — Early interactivity during SSR streaming & hydration source policy tests (ADR 0063).
 
-import { hydrate, resource, suspense } from '@purityjs/core';
+import { each, hydrate, resource, suspense } from '@purityjs/core';
 import { errorBoundary } from '@purityjs/core/boundary';
 import { html as clientHtml } from '@purityjs/core/jit';
 import { reveal } from '@purityjs/core/loading';
@@ -816,6 +816,160 @@ describe('SV2-010 — early streaming hydration & bootstrapModules', () => {
       expect(appHost.querySelector('#ok-ssr')).toBeNull();
     } finally {
       gate.resolve('done');
+      await reader.cancel().catch(() => {});
+    }
+  });
+
+  it('binds accessor-valued suspense() views and array accessors reactively on swap', async () => {
+    const g1 = deferredGate<string>();
+    const g2 = deferredGate<number>();
+    const stream = renderToStream(
+      () =>
+        ssrHtml`<main><p id="acc-single">${suspense<unknown>(
+          () => {
+            const v = gatedValue('acc-k1', g1)();
+            return () => v;
+          },
+          () => ssrHtml`<span>wait-1</span>`,
+        )}</p><p id="acc-arr">${suspense<unknown>(
+          () => {
+            const n = gatedValue('acc-k2', g2)();
+            return [() => n, ' items'];
+          },
+          () => ssrHtml`<span>wait-2</span>`,
+        )}</p></main>`,
+      { boundaries: boundaryConcurrency(2) },
+    );
+
+    const reader = stream.getReader();
+    const decoder = new TextDecoder();
+    try {
+      appHost.innerHTML = (await readChunk(reader, decoder))!;
+      runInlineScripts(appHost);
+
+      const label = state('from-ssr');
+      const count = state(7);
+      let accCalls = 0;
+      const mounted = hydrateStream(
+        appHost,
+        () =>
+          clientHtml`<main><p id="acc-single">${suspense<unknown>(
+            () => {
+              const r = gatedValue('acc-k1', deferredGate<string>());
+              return () => {
+                accCalls++;
+                return `${r() ?? ''}:${label()}`;
+              };
+            },
+            () => clientHtml`<span>wait-1</span>`,
+          )}</p><p id="acc-arr">${suspense<unknown>(
+            () => {
+              const r = gatedValue('acc-k2', deferredGate<number>());
+              return [() => (r() ?? 0) + count(), ' items'];
+            },
+            () => clientHtml`<span>wait-2</span>`,
+          )}</p></main>`,
+      );
+      unmounts.push(mounted.unmount);
+
+      g1.resolve('srv');
+      appendTailChunk((await readChunk(reader, decoder))!);
+      g2.resolve(3);
+      appendTailChunk((await readChunk(reader, decoder))!);
+      await tick();
+
+      const single = appHost.querySelector('#acc-single')!;
+      const arr = appHost.querySelector('#acc-arr')!;
+      expect(single.textContent).toBe('srv:from-ssr');
+      expect(arr.textContent).toBe('10 items');
+      expect(appHost.querySelector('main')?.textContent).toBe('srv:from-ssr10 items');
+
+      label('live');
+      count(12);
+      await tick();
+      expect(single.textContent).toBe('srv:live');
+      expect(arr.textContent).toBe('15 items');
+
+      const callsBeforeUnmount = accCalls;
+      mounted.unmount();
+      label('after-unmount');
+      await tick();
+      expect(accCalls).toBe(callsBeforeUnmount);
+    } finally {
+      g1.resolve('done');
+      g2.resolve(0);
+      await reader.cancel().catch(() => {});
+    }
+  });
+
+  it('updates enclosing each() fragment row ownership when a streamed suspense boundary settles', async () => {
+    const gateA = deferredGate<string>();
+    const gateB = deferredGate<string>();
+    const ssrRows = [
+      { id: 'a', gate: gateA },
+      { id: 'b', gate: gateB },
+    ];
+    const stream = renderToStream(
+      () =>
+        ssrHtml`<div id="list">${each(
+          ssrRows,
+          (row) =>
+            ssrHtml`<span>${row().id}:</span>${suspense(
+              () => ssrHtml`<b>${gatedValue(`row-${row().id}`, row().gate)()}</b>`,
+              () => ssrHtml`<i>wait-${row().id}</i>`,
+            )}`,
+          (row) => row.id,
+        )}</div>`,
+      { boundaries: boundaryConcurrency(2) },
+    );
+
+    const reader = stream.getReader();
+    const decoder = new TextDecoder();
+    try {
+      appHost.innerHTML = (await readChunk(reader, decoder))!;
+      runInlineScripts(appHost);
+
+      const rows = state([{ id: 'a' }, { id: 'b' }]);
+      unmounts.push(
+        hydrateStream(
+          appHost,
+          () =>
+            clientHtml`<div id="list">${each(
+              rows,
+              (row) =>
+                clientHtml`<span>${() => row().id}:</span>${suspense(
+                  () => {
+                    const r = gatedValue(`row-${row().id}`, deferredGate<string>());
+                    return clientHtml`<b>${() => r() ?? ''}</b>`;
+                  },
+                  () => clientHtml`<i>wait-${() => row().id}</i>`,
+                )}`,
+              (row) => row.id,
+            )}</div>`,
+        ).unmount,
+      );
+
+      const list = appHost.querySelector('#list')!;
+      expect(list.textContent).toBe('a:wait-ab:wait-b');
+
+      gateA.resolve('ready-a');
+      appendTailChunk((await readChunk(reader, decoder))!);
+      gateB.resolve('ready-b');
+      appendTailChunk((await readChunk(reader, decoder))!);
+      await tick();
+
+      expect(list.textContent).toBe('a:ready-ab:ready-b');
+
+      // Reorder rows: settled `<b>` nodes must move with their fragment rows,
+      // never restoring detached fallback `<i>` nodes or `<!--s:N-->` markers.
+      rows([{ id: 'b' }, { id: 'a' }]);
+      await tick();
+      expect(list.textContent).toBe('b:ready-ba:ready-a');
+      expect(list.innerHTML).not.toContain('wait-');
+      expect(list.innerHTML).not.toContain('<!--s:');
+    } finally {
+      gateA.resolve('done');
+      gateB.resolve('done');
       await reader.cancel().catch(() => {});
     }
   });

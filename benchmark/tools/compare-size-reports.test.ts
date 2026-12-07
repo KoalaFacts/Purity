@@ -639,7 +639,7 @@ function ssrSlice2Example() {
 function streamingEntryExample() {
   const next = structuredClone(ssrSlice2Example());
   Object.assign(next.budgets.packages, {
-    'platform-streaming': { gzipBytes: 2176, brotliBytes: 1920 },
+    'platform-streaming': { gzipBytes: 2368, brotliBytes: 2112 },
   });
   next.packages.push({
     entry: 'platform-streaming',

@@ -32,7 +32,8 @@
     `enableStreamingHydration`) adopts painted shell controls and fast
     out-of-order `suspense()` boundaries immediately while slower boundaries
     stay pending, preserving DOM node identity, pre-hydration `<input>` edits,
-    array views, nested `<!--s:N-->` markers, custom-element DSD trees, keyed
+    array views, reactive accessor slots, `each()` fragment-row ownership on
+    settle/reorder, nested `<!--s:N-->` markers, custom-element DSD trees, keyed
     boundary resource priming (`#__purity_resources_N__`, 0 client refetches),
     enclosing error-boundary propagation on stream view failures, mismatch
     diagnostics, and walk-error fresh-mount recovery.
@@ -43,10 +44,10 @@
     `MutationObserver` + `AbortSignal` cleanup for streamed islands, read-only
     document-level resource priming in `hydrate()` with island-local
     precedence, and documented `'interact'` trusted-activation limits.
-  - Added opt-in bundle budget entry `platform-streaming` (`2,176 / 1,920` B;
-    measured `2,017 / 1,785` B) without raising any existing budget (`core`
+  - Added opt-in bundle budget entry `platform-streaming` (`2,368 / 2,112` B;
+    measured `2,225 / 1,987` B) without raising any existing budget (`core`
     `12,160 / 11,007`, `core-runtime` `2,019 / 1,778`, `core-ssr-bridge`
-    `1,569 / 1,388`, `core-hydration-bridge` `2,449 / 2,174`,
+    `1,569 / 1,388`, `core-hydration-bridge` `2,484 / 2,205`,
     `platform-islands` `3,419 / 3,036`, `ssr` `10,223 / 9,247`,
     `runtime-all` `52,488 / 46,426`).
 

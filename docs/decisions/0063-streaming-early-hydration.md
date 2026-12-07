@@ -29,7 +29,7 @@
 ### 3. Opt-in incremental full-page `suspense()` hydration (`@purityjs/platform/streaming`)
 
 - Keep default `hydrate()` and `@purityjs/core/csr` free of streaming-boundary
-  marker deferral (`core` `12,160 / 11,007`, `core-runtime` `2,019 / 1,778`, `core-hydration-bridge` `2,449 / 2,174`, `core-csr` `7,600 / 6,885`, and `runtime-all` `52,488 / 46,426` stay within their unchanged budgets, and `@purityjs/core` retains positive tarball headroom). Provide the opt-in `@purityjs/platform/streaming` entry (budget `2,176 / 1,920`, measured `2,017 / 1,785` B)
+  marker deferral (`core` `12,160 / 11,007`, `core-runtime` `2,019 / 1,778`, `core-hydration-bridge` `2,484 / 2,205`, `core-csr` `7,600 / 6,885`, and `runtime-all` `52,488 / 46,426` stay within their unchanged budgets, and `@purityjs/core` retains positive tarball headroom). Provide the opt-in `@purityjs/platform/streaming` entry (budget `2,368 / 2,112`, measured `2,225 / 1,987` B)
   exporting `hydrateStream(container, component)` and `enableStreamingHydration(enabled?)`:
   - Scopes `setSuspenseHydrationHook` during `hydrateStream()` (and re-arms it for nested `suspense()` during incremental boundary callbacks without leaking to subsequent plain `hydrate()` calls), while checking `!captureHydratingSuspense` inside `inflateDeferred()` so pending `<!--s:N-->` markers survive root-fragment and shadow-root inflation.
 - During `hydrateStream()`, `suspense(view, fallback)` returns a `DeferredTemplate` whose hydration step locates its outer `<!--s:N-->` / `<!--/s:N-->` marker pair:

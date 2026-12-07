@@ -17,13 +17,9 @@ type RenderSession = Required<
     | 'pendingResources'
     | 'boundaryIds'
   >
-> &
-  Pick<SSRRenderContext, 'islandIds'>;
+>;
 
-export function createRenderSession(
-  boundaryIds = new Map<string, number>(),
-  islandIds?: Map<string, number>,
-): RenderSession {
+export function createRenderSession(boundaryIds = new Map<string, number>()): RenderSession {
   return {
     resolvedData: [],
     resolvedErrors: [],
@@ -36,7 +32,6 @@ export function createRenderSession(
     boundaryAborts: new Map(),
     pendingResources: new Map(),
     boundaryIds,
-    islandIds,
   };
 }
 
@@ -47,7 +42,7 @@ export function createRenderContext(
   request: Request | undefined,
   signal: AbortSignal | undefined,
 ): SSRRenderContext {
-  const ctx: SSRRenderContext = {
+  return {
     pendingPromises: [],
     resolvedData: session.resolvedData,
     resolvedErrors: session.resolvedErrors,
@@ -64,8 +59,16 @@ export function createRenderContext(
     request,
     signal,
   };
-  if (session.islandIds !== undefined) ctx.islandIds = session.islandIds;
-  return ctx;
+}
+
+/** Copy optional HTTP status/headers metadata onto an output object. */
+export function copyRouteMeta(
+  target: { status?: number; headers?: Headers },
+  src: { status?: number; headers?: Headers } | undefined,
+): void {
+  if (!src) return;
+  if (src.status !== undefined) target.status = src.status;
+  if (src.headers && [...src.headers].length > 0) target.headers = new Headers(src.headers);
 }
 
 /** True when `PendingError` should pause only for an SSR pass retry. */

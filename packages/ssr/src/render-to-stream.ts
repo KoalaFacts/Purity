@@ -35,6 +35,7 @@ import {
 import { valueToHtml } from './runtime.ts';
 import {
   awaitPass,
+  copyRouteMeta,
   createRenderContext,
   createRenderSession,
   isSSRPending,
@@ -49,6 +50,8 @@ import { snapshotRenderOptions, validateRenderOptions } from './render-options.t
 const DEFAULT_TIMEOUT = 5000;
 const MAX_PASSES = 10;
 const UNSAFE_TEMPLATE = /<\/template[\s>/]/i;
+const MARKER_OPEN = /<!--s:(\d+)-->/g;
+const ISLAND_ID_ATTR = /<purity-island data-pi-id="(\d+)"(?= data-pi-trigger=")/g;
 
 export interface RenderToStreamOptions {
   /**
@@ -177,8 +180,7 @@ export async function renderToStreamResponse(
     body: createStream(() => Promise.resolve(shell), options, schedule),
     head: shell.head,
   };
-  if (shell.status !== undefined) result.status = shell.status;
-  if (shell.headers && [...shell.headers].length > 0) result.headers = new Headers(shell.headers);
+  copyRouteMeta(result, shell);
   return result;
 }
 
@@ -205,14 +207,14 @@ function createStream(
   let activeShell: ShellResult | undefined;
   let inFlight = 0;
   let heldCount = 0;
-  type DeferredBoundary = NonNullable<
-    ShellResult['boundaries'] extends Map<number, infer V> ? V : never
-  >;
   interface ActiveRevealGroup extends FinalizedRevealGroup {
     settled: Map<number, BoundaryResult | null>;
     cursor: number;
   }
   const nested = new Map<number, DeferredBoundary>();
+  const docOrder: number[] = [];
+  const heldIslands = new Map<number, BoundaryResult>();
+  let islandOffset = 0;
   const activeRevealGroups = new Set<ActiveRevealGroup>();
   const memberToGroup = new Map<number, ActiveRevealGroup>();
   // finish() aborts the internal scope after success too; only a consumer or
@@ -225,6 +227,8 @@ function createStream(
     cancellation.finish();
     pendingBoundaries?.clear();
     nested.clear();
+    docOrder.length = 0;
+    heldIslands.clear();
     memberToGroup.clear();
     for (const g of activeRevealGroups) {
       g.settled.clear();
@@ -233,10 +237,7 @@ function createStream(
     activeRevealGroups.clear();
     inFlight = 0;
     heldCount = 0;
-    if (activeShell) {
-      activeShell.islandIds.clear();
-      releaseShellResources(activeShell);
-    }
+    if (activeShell) releaseShellResources(activeShell);
   }
 
   function* encodeChunks(text: string): Generator<Uint8Array> {
@@ -264,20 +265,6 @@ function createStream(
     }
   }
 
-  function buildShellOutput(shell: ShellResult): string {
-    let head = prefix + shell.html;
-    if (serialize) {
-      head += buildResourceScript(shell.resolvedData, shell.resolvedDataByKey, nonce);
-    }
-    // Inject the swap helper once, immediately after the shell.
-    if (shell.boundaries.size > 0) head += scriptTag(PURITY_SWAP_SOURCE, nonce);
-    // The snapshot is now in the wire string. Deferred boundaries have
-    // separate caches; existing resource accessors retain their own values.
-    releaseShellResources(shell);
-    shell.html = '';
-    return head;
-  }
-
   async function* produce(): AsyncGenerator<Uint8Array, void> {
     try {
       // ----- Shell render --------------------------------------------------
@@ -286,10 +273,18 @@ function createStream(
       const shell = await getShell(workAbort.signal);
       activeShell = shell;
       pendingBoundaries = shell.boundaries;
+      islandOffset = shell.islandCount;
+      docOrder.push(...shell.boundaries.keys());
       if (isAborted()) return;
 
       // The encoder owns the assembled string only while draining the shell.
-      yield* encodeChunks(buildShellOutput(shell));
+      let head = prefix + shell.html;
+      if (serialize)
+        head += buildResourceScript(shell.resolvedData, shell.resolvedDataByKey, nonce);
+      if (shell.boundaries.size > 0) head += scriptTag(PURITY_SWAP_SOURCE, nonce);
+      releaseShellResources(shell);
+      shell.html = '';
+      yield* encodeChunks(head);
 
       // ----- Boundary chunks ----------------------------------------------
       // Pull from nested children first, then live shell boundaries so
@@ -321,7 +316,21 @@ function createStream(
         return undefined;
       };
 
-      let promote: [number, string] | undefined;
+      const enqueueNested = (entries: Iterable<[number, DeferredBoundary]>): number[] => {
+        const ids: number[] = [];
+        for (const [cId, cb] of entries) {
+          nested.set(cId, cb);
+          ids.push(cId);
+        }
+        return ids;
+      };
+
+      const spliceDoc = (id: number, del: number, ids: number[] = []): void => {
+        const idx = docOrder.indexOf(id);
+        if (idx !== -1) docOrder.splice(idx, del, ...ids);
+      };
+
+      let promote: [number, CollapsedFallback] | undefined;
       const releaseSettled = (
         id: number,
         result: BoundaryResult | null,
@@ -357,6 +366,54 @@ function createStream(
         return ready;
       };
 
+      function* emitResolved(
+        initialId: number,
+        initialResult: BoundaryResult | null,
+      ): Generator<Uint8Array> {
+        let emitId = initialId;
+        let emitResult = initialResult;
+        while (true) {
+          if (emitResult !== null && emitResult.islandCount > 0 && docOrder[0] !== emitId) {
+            heldIslands.set(emitId, emitResult);
+            heldCount++;
+            break;
+          }
+          let chunk: string | null = null;
+          if (emitResult !== null) {
+            let html = emitResult.html;
+            if (emitResult.islandCount > 0) {
+              if (islandOffset > 0) {
+                html = html.replace(
+                  ISLAND_ID_ATTR,
+                  (_, n: string) => `<purity-island data-pi-id="${Number(n) + islandOffset}"`,
+                );
+              }
+              islandOffset += emitResult.islandCount;
+            }
+            const cache = serialize
+              ? buildBoundaryResourceScript(emitId, emitResult.resolvedDataByKey, nonce)
+              : '';
+            chunk = formatSwapChunk(emitId, html, nonce, cache);
+          }
+          let childIds: number[] = [];
+          if (chunk !== null && emitResult) {
+            yield* encodeChunks(chunk);
+            childIds = enqueueNested(emitResult.boundaries);
+            emitResult.boundaries.clear();
+            if (emitResult.revealGroups.length > 0) registerRevealGroups(emitResult.revealGroups);
+          }
+          spliceDoc(emitId, 1, childIds);
+          if (isAborted() || docOrder.length === 0) break;
+          const headId = docOrder[0]!;
+          const held = heldIslands.get(headId);
+          if (!held) break;
+          heldIslands.delete(headId);
+          heldCount--;
+          emitId = headId;
+          emitResult = held;
+        }
+      }
+
       registerRevealGroups(shell.revealGroups);
 
       // Dynamic pull-driven iterator so nested child boundaries enqueued when a
@@ -373,6 +430,7 @@ function createStream(
               for (const g of activeRevealGroups) {
                 if (g.order === 'together' && g.settled.size > 0 && (entry = takeGroup(g))) break;
               }
+              if (!entry && heldIslands.size > 0 && docOrder.length > 0) entry = take(docOrder[0]!);
             }
             if (!entry) {
               const headId = (nested.size > 0 ? nested : shell.boundaries).keys().next().value!;
@@ -403,7 +461,6 @@ function createStream(
                     request,
                     workAbort.signal,
                     shell.boundaryIds,
-                    shell.islandIds,
                     nestedStreaming,
                   ),
               ],
@@ -423,22 +480,16 @@ function createStream(
           if (isAborted()) break;
           for (const [emitId, emitResult] of releaseSettled(id, result)) {
             if (isAborted()) break;
-            // null signals "boundary couldn't produce content; leave fallback."
-            if (emitResult === null) continue;
-            const cache = serialize
-              ? buildBoundaryResourceScript(emitId, emitResult.resolvedDataByKey, nonce)
-              : '';
-            const chunk = formatSwapChunk(emitId, emitResult.html, nonce, cache);
-            if (chunk === null) continue;
-            yield* encodeChunks(chunk);
-            for (const child of emitResult.boundaries) nested.set(child[0], child[1]);
-            emitResult.boundaries.clear();
-            if (emitResult.revealGroups.length > 0) registerRevealGroups(emitResult.revealGroups);
+            yield* emitResolved(emitId, emitResult);
           }
           if (promote && !isAborted()) {
-            const promoChunk = formatSwapChunk(promote[0], promote[1], nonce);
+            const [promoId, fb] = promote;
             promote = undefined;
-            if (promoChunk !== null) yield* encodeChunks(promoChunk);
+            const promoChunk = formatSwapChunk(promoId, fb.html, nonce);
+            if (promoChunk !== null) {
+              yield* encodeChunks(promoChunk);
+              if (fb.children?.length) spliceDoc(promoId, 0, enqueueNested(fb.children));
+            }
           }
         }
       }
@@ -511,17 +562,29 @@ function formatSwapChunk(
   return `<template id="purity-s-${id}">${bodyHtml}</template>${cacheScript}${scriptTag(`__purity_swap(${id});`, nonce)}`;
 }
 
+type DeferredBoundary = {
+  view: () => unknown;
+  fallback: () => unknown;
+  deadline?: number;
+  onError?: (err: unknown, info: { boundaryId: number; phase: string }) => void;
+};
+
+interface CollapsedFallback {
+  html: string;
+  children?: Array<[number, DeferredBoundary]>;
+}
+
 interface FinalizedRevealGroup extends SSRRevealGroup {
-  collapsedFallbacks?: Map<number, string>;
+  collapsedFallbacks?: Map<number, CollapsedFallback>;
 }
 
 function finalizePass(
   html: string,
   ctx: SSRRenderContext,
-  boundaries: ShellResult['boundaries'],
+  boundaries: Map<number, DeferredBoundary>,
 ): { html: string; groups: FinalizedRevealGroup[] } {
   if (ctx.hiddenBoundaries) {
-    const visible = new Set(Array.from(html.matchAll(/<!--s:(\d+)-->/g), (m) => Number(m[1])));
+    const visible = new Set(Array.from(html.matchAll(MARKER_OPEN), (m) => Number(m[1])));
     for (const id of ctx.hiddenBoundaries) if (!visible.has(id)) boundaries.delete(id);
   }
   const groups = ctx.revealGroups;
@@ -532,7 +595,7 @@ function finalizePass(
     for (const id of g.memberIds) {
       if (boundaries.has(id) && !memberIds.includes(id)) memberIds.push(id);
     }
-    let collapsedFallbacks: Map<number, string> | undefined;
+    let collapsedFallbacks: Map<number, CollapsedFallback> | undefined;
     if (memberIds.length > 1) {
       if (g.order === 'backwards') memberIds.reverse();
       if (g.tail === 'collapsed') {
@@ -545,8 +608,17 @@ function finalizePass(
           if (end !== -1) {
             const body = html.slice(bodyStart, end);
             html = `${html.slice(0, bodyStart)}${html.slice(end)}`;
+            let children: Array<[number, DeferredBoundary]> | undefined;
+            for (const m of body.matchAll(MARKER_OPEN)) {
+              const cId = Number(m[1]);
+              const cb = boundaries.get(cId);
+              if (cb) {
+                boundaries.delete(cId);
+                if (g.order !== 'together') (children ??= []).push([cId, cb]);
+              }
+            }
             if (g.order !== 'together' && body && !UNSAFE_TEMPLATE.test(body)) {
-              (collapsedFallbacks ??= new Map()).set(mId, body);
+              (collapsedFallbacks ??= new Map()).set(mId, { html: body, children });
             }
           }
         }
@@ -565,16 +637,8 @@ interface ShellResult {
   resolvedData: unknown[];
   resolvedDataByKey: Record<string, unknown>;
   boundaryIds: Map<string, number>;
-  islandIds: Map<string, number>;
-  boundaries: Map<
-    number,
-    {
-      view: () => unknown;
-      fallback: () => unknown;
-      deadline?: number;
-      onError?: (err: unknown, info: { boundaryId: number; phase: string }) => void;
-    }
-  >;
+  islandCount: number;
+  boundaries: Map<number, DeferredBoundary>;
   revealGroups: FinalizedRevealGroup[];
 }
 
@@ -586,8 +650,7 @@ async function renderShell(
 ): Promise<ShellResult> {
   ensureSSRComponentRendererInstalled();
   const start = Date.now();
-  const islandIds = new Map<string, number>();
-  const session = createRenderSession(undefined, islandIds);
+  const session = createRenderSession();
   const { resolvedData, resolvedDataByKey, boundaryIds } = session;
   const inlineBoundaries = new Set<number>();
   const streamingBoundaries: ShellResult['boundaries'] = new Map();
@@ -626,18 +689,18 @@ async function renderShell(
         continue;
       }
       const finalized = finalizePass(html, ctx, streamingBoundaries);
-      return {
+      const out: ShellResult = {
         html: finalized.html,
         head: (ctx.head ?? []).join(''),
-        status: ctx.routeResponse?.status,
-        headers: ctx.routeResponse?.headers,
         resolvedData,
         resolvedDataByKey,
         boundaryIds,
-        islandIds,
+        islandCount: ctx.islandCounter,
         boundaries: streamingBoundaries,
         revealGroups: finalized.groups,
       };
+      copyRouteMeta(out, ctx.routeResponse);
+      return out;
     }
 
     const remaining = timeout - (Date.now() - start);
@@ -686,22 +749,22 @@ async function renderShell(
 interface BoundaryResult {
   html: string;
   resolvedDataByKey: Record<string, unknown>;
-  boundaries: ShellResult['boundaries'];
+  islandCount: number;
+  boundaries: Map<number, DeferredBoundary>;
   revealGroups: FinalizedRevealGroup[];
 }
 
 async function renderBoundary(
   boundaryId: number,
-  boundary: ShellResult['boundaries'] extends Map<number, infer V> ? V : never,
+  boundary: DeferredBoundary,
   timeout: number,
   request: Request | undefined,
   signal: AbortSignal,
   boundaryIds: Map<string, number>,
-  islandIds: Map<string, number>,
   nestedStreaming: boolean,
 ): Promise<BoundaryResult | null> {
   const start = Date.now();
-  const session = createRenderSession(boundaryIds, islandIds);
+  const session = createRenderSession(boundaryIds);
   const { resolvedDataByKey, boundaryDeadlines } = session;
   const inlineBoundaries = new Set<number>();
   const childBoundaries: ShellResult['boundaries'] = new Map();
@@ -743,8 +806,7 @@ async function renderBoundary(
       cancelSSRBoundary(ctx, 0, timeoutErr());
     }
     pushSSRRenderContext(ctx);
-    let viewThrewAndExhausted = false;
-    let viewThrewNeedsRetry = false;
+    let viewError = 0; // 1: retry fallback, 2: exhausted
     try {
       html = valueToHtml(viewTimedOut ? boundary.fallback() : boundary.view());
     } catch (err) {
@@ -764,7 +826,7 @@ async function renderBoundary(
               'leaving the shell fallback in place.',
             err,
           );
-          viewThrewAndExhausted = true;
+          viewError = 2;
         } else {
           console.error(
             `[Purity] renderToStream: boundary ${boundaryId} view threw; ` +
@@ -780,7 +842,7 @@ async function renderBoundary(
           // agree on what "this boundary's resources are stale" means.
           cancelSSRBoundary(ctx, 0, err);
           viewTimedOut = true;
-          viewThrewNeedsRetry = true;
+          viewError = 1;
         }
       }
     } finally {
@@ -792,9 +854,8 @@ async function renderBoundary(
       // pop the parent's frame off too).
       popSSRRenderContext();
     }
-    if (signal.aborted) return null;
-    if (viewThrewAndExhausted) return null;
-    if (viewThrewNeedsRetry) {
+    if (signal.aborted || viewError === 2) return null;
+    if (viewError === 1) {
       pass++;
       continue;
     }
@@ -815,6 +876,7 @@ async function renderBoundary(
       return {
         html: finalized.html,
         resolvedDataByKey,
+        islandCount: ctx.islandCounter,
         boundaries: childBoundaries,
         revealGroups: finalized.groups,
       };

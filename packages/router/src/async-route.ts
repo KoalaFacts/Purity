@@ -482,8 +482,15 @@ async function loadStack(
       if (serverRender) throw err;
       const location = err.headers.get('Location');
       if (err.status >= 300 && err.status < 400 && location && typeof window !== 'undefined') {
-        window.location.assign(new URL(location, request.url).href);
-        return () => undefined;
+        try {
+          const target = new URL(location, request.url);
+          if (target.protocol === 'http:' || target.protocol === 'https:') {
+            window.location.assign(target.href);
+            return () => undefined;
+          }
+        } catch {
+          // Malformed Location header — fall through to non-redirect handling.
+        }
       }
       const errorView = await waitForRoute(loadErrorBoundary(entry, err), signal);
       signal.throwIfAborted();

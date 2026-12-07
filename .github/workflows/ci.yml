@@ -232,5 +232,8 @@ jobs:
       - name: 🧪 Check app forms and server actions
         run: npm run test:browser:app-actions
 
+      - name: 🧪 Check installed app routing, mutations, and composition
+        run: npm run test:browser:app-composition
+
       - name: 🧪 Check strict-AOT lazy app and restrictive CSP
         run: npm run test:browser:strict-aot-csp

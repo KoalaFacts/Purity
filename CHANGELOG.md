@@ -19,6 +19,10 @@
 
 ### Fixed
 
+- Client-side `asyncRoute()` in `@purityjs/router` now validates client loader
+  `3xx` `Location` redirects against `http:` / `https:` URLs and falls through
+  safely on unsafe schemes or malformed headers (`SV2-011`).
+
 - `@purityjs/vite-plugin` `strictAot` output verification (`staticString`) now
   recognizes static zero-expression template-literal module specifiers and
   computed member names emitted by Rolldown minification (such as
@@ -26,6 +30,21 @@
   dynamic compiler imports from bypassing strict client builds (`SV2-012`).
 
 ### Added
+
+- Installed-app routing, mutation, and composition acceptance (`SV2-011`,
+  [packages/cli/scripts/app-composition-smoke.ts](./packages/cli/scripts/app-composition-smoke.ts),
+  `npm run test:browser:app-composition` in CI): scaffolds `purity app --app`
+  outside the monorepo against all 8 candidate tarballs, verifies server-only
+  secret stripping, layout+page header/`Set-Cookie` merge, 404/302/500/403 HTTP
+  contracts, nested `/admin/_404`, no-JS POST (`422` / `303` PRG), and explicit
+  opt-in SPA composition (`configureNavigation`, keyed `each(() => [routeKey()])`
+  - `asyncRoute()`, `enhanceForms`) preserving outer shell input identity across
+    `422` focus/input retention, aborted-POST retry, targeted `[['notes']]` query
+    invalidation, dynamic/search params, back/forward history, error recovery, and
+    stale-loader cancellation, with explicit document vs SPA navigation guidance in
+    [docs/server-rendering.md](./docs/server-rendering.md) and archived comparator
+    evidence at
+    [benchmark/solid-v2/sv2-011-app-composition-report.json](./benchmark/solid-v2/sv2-011-app-composition-report.json).
 
 - Installed-consumer strict-AOT & restrictive-CSP acceptance suite (`SV2-012`,
   [packages/vite-plugin/tests/strict-aot-csp-smoke.ts](./packages/vite-plugin/tests/strict-aot-csp-smoke.ts),

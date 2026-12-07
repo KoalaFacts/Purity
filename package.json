@@ -22,6 +22,7 @@
     "test:browser:security": "npm run build:packages && node --experimental-strip-types packages/ssr/tests/browser-security.ts",
     "test:security:requests": "npm run build -w @purityjs/cli && node --experimental-strip-types packages/cli/scripts/request-security-check.ts",
     "test:browser:app-actions": "npm run build:packages && node --experimental-strip-types packages/cli/scripts/app-actions-smoke.ts",
+    "test:browser:app-composition": "npm run build:packages && node --experimental-strip-types packages/cli/scripts/app-composition-smoke.ts",
     "test:browser:strict-aot-csp": "npm run build:packages && node --experimental-strip-types packages/vite-plugin/tests/strict-aot-csp-smoke.ts",
     "format": "vp fmt .",
     "format:check": "vp fmt --check .",

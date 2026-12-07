@@ -4,7 +4,7 @@ import {
   getSSRRenderContext,
   warnDuplicateKey,
 } from '@purityjs/core/ssr-bridge';
-import { isSSRPending } from './render-session.ts';
+import { isSSRPending, reportSuspenseError } from './render-session.ts';
 import {
   escAttr as escapeAttrLocal,
   escHtml as escapeHtmlLocal,
@@ -238,11 +238,14 @@ export function suspenseSSR<T>(
   const renderFallback = () => {
     spans.length = 0;
     const previousPath = ssrCtx.boundaryPath;
+    const prevRevealStack = ssrCtx.revealGroupStack;
     ssrCtx.boundaryPath = `${path}/fallback`;
+    if (prevRevealStack?.length) ssrCtx.revealGroupStack = [];
     try {
       return valueToHtml(fallback(), spans, prefix.length);
     } finally {
       ssrCtx.boundaryPath = previousPath;
+      ssrCtx.revealGroupStack = prevRevealStack;
     }
   };
 
@@ -269,20 +272,11 @@ export function suspenseSSR<T>(
   // each push their id and pop, so the innermost wraps the resource.
   const idStack = (ssrCtx.boundaryIdStack ??= []);
 
-  const onError = options?.onError;
+  const onError = options?.onError as
+    | ((err: unknown, info: { boundaryId: number; phase: string }) => void)
+    | undefined;
   const reportError = (err: unknown, phase: SuspenseErrorPhase): void => {
-    if (onError) {
-      try {
-        onError(err, { boundaryId: id, phase });
-      } catch (hookErr) {
-        // The hook itself threw — log but don't propagate; one bad reporter
-        // shouldn't take down the whole render.
-        console.error(
-          `[Purity] suspense() onError hook threw (boundary ${id}, phase ${phase}):`,
-          hookErr,
-        );
-      }
-    }
+    reportSuspenseError(onError, id, err, phase);
   };
 
   const isTimedOut = ssrCtx.timedOutBoundaries.has(id);
@@ -296,6 +290,7 @@ export function suspenseSSR<T>(
   // body is the fallback rather than the resolved view.
   if (ssrCtx.streamingMode && ssrCtx.streamingBoundaries && !ssrCtx.inlineBoundaries?.has(id)) {
     let body: string;
+    const revealGroup = ssrCtx.revealGroupStack?.at(-1);
     if (isTimedOut) {
       reportError(undefined, 'timeout');
       try {
@@ -305,15 +300,20 @@ export function suspenseSSR<T>(
         body = '';
       }
     } else {
-      try {
-        body = renderFallback();
-      } catch (fallbackErr) {
-        reportError(fallbackErr, 'fallback');
-        console.error(
-          `[Purity] suspense() shell fallback threw (boundary ${id}); emitting empty fallback:`,
-          fallbackErr,
-        );
+      if (revealGroup) revealGroup.memberIds.push(id);
+      if (revealGroup?.tail === 'hidden') {
         body = '';
+      } else {
+        try {
+          body = renderFallback();
+        } catch (fallbackErr) {
+          reportError(fallbackErr, 'fallback');
+          console.error(
+            `[Purity] suspense() shell fallback threw (boundary ${id}); emitting empty fallback:`,
+            fallbackErr,
+          );
+          body = '';
+        }
       }
       // Don't queue boundaries that already timed out — the shell already
       // shows their fallback; there's nothing left to stream.

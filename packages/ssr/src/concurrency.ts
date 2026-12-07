@@ -29,7 +29,7 @@ export function boundaryConcurrency(limit: number): BoundaryScheduler {
   if (!(limit >= 1 && (limit === Infinity || Number.isSafeInteger(limit)))) {
     throw new Error('[Purity] boundaryConcurrency: limit must be a positive integer or Infinity.');
   }
-  return async function* concurrent<T>(
+  const scheduler: BoundaryScheduler & { limit?: number } = async function* concurrent<T>(
     jobs: IterableIterator<[number, () => Promise<T>]>,
   ): AsyncGenerator<[number, T]> {
     const active = new Map<number, Promise<[number, T]>>();
@@ -61,4 +61,6 @@ export function boundaryConcurrency(limit: number): BoundaryScheduler {
       ended = true;
     }
   };
+  scheduler.limit = limit;
+  return scheduler;
 }

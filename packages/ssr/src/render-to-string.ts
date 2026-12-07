@@ -15,8 +15,12 @@
 
 import { popSSRRenderContext, pushSSRRenderContext } from '@purityjs/core/ssr-bridge';
 import { valueToHtml } from './runtime.ts';
-import { createRenderContext, createRenderSession, isSSRPending } from './render-session.ts';
-import { boundaryDeadline } from './boundary-deadline.ts';
+import {
+  awaitPass,
+  createRenderContext,
+  createRenderSession,
+  isSSRPending,
+} from './render-session.ts';
 import { ensureSSRComponentRendererInstalled } from './component.ts';
 import { buildResourceScript } from './resource-script.ts';
 import { renderCancellation } from './render-cancellation.ts';
@@ -227,77 +231,12 @@ async function renderString(
     // remaining global budget, we race against it and mark the boundary
     // timed-out when it fires — letting the next pass render its
     // fallback while the rest of the page keeps progressing.
-
-    // Each race branch resolves with its own discriminator so the winning
-    // value is captured by the await. Mutating a shared `let` from inside
-    // the inner promises bypasses TS's flow narrowing across the await.
-    type RaceResult = 'settled' | 'boundary' | 'global' | 'aborted';
-    // Capture the timer so we can clear it when the promises win the race.
-    // Otherwise a ref'd timer stays armed until the deadline after the
-    // render already finished — on every pass, accumulating under load and
-    // keeping the event loop alive (notably on serverless/edge).
-    let clearDeadline: (() => void) | undefined;
-    let onAbort: (() => void) | undefined;
-    let raceResult: RaceResult;
-    try {
-      // Defensive `.catch`: resource()'s SSR branch wraps the user fetcher
-      // in a Promise.resolve(...).then(ok, err) handler that *never*
-      // rejects — both success and failure write back to the resolved-
-      // data/error caches and resolve `undefined`. But anything else a
-      // user might push onto `ctx.pendingPromises` (a custom directive,
-      // a future primitive) could reject. We can't let that reject the
-      // outer race promise: a rejection would escape the await as a throw
-      // and bypass the `boundary`/`global` discriminator logic, *and*
-      // surface as an unhandled rejection on the race's loser branch.
-      // Treat any rejection as "settled" — the next pass renders against
-      // whatever state the failing promise left in the cache.
-      const settledPromise = Promise.all(ctx.pendingPromises).then(
-        () => 'settled' as const,
-        () => 'settled' as const,
-      );
-      const racers: Promise<RaceResult>[] = [
-        settledPromise,
-        new Promise<RaceResult>((resolve) => {
-          clearDeadline = boundaryDeadline(ctx, start + timeout, (id) =>
-            resolve(id === undefined ? 'global' : 'boundary'),
-          );
-        }),
-      ];
-      if (signal) {
-        // The caller can yank us out of the await as soon as they
-        // give up — no need to wait for the next boundary deadline or
-        // the global timeout. Without this, an aborted HTTP request
-        // still holds onto its server-side render slot for up to
-        // `timeout`ms while fetches it triggered keep running.
-        racers.push(
-          new Promise<RaceResult>((resolve) => {
-            onAbort = () => resolve('aborted');
-            signal.addEventListener('abort', onAbort, { once: true });
-          }),
-        );
-      }
-      raceResult = await Promise.race<RaceResult>(racers);
-    } finally {
-      // The cycle-4 fix cleared the timer on the happy path only; if
-      // Promise.all rejected (a user fetcher errored), the await threw
-      // and the post-await clear was skipped. The timer then stayed
-      // armed until the deadline — exactly the "ref'd timer keeps
-      // the event loop alive on serverless/edge" hazard cycle 4 was
-      // meant to close. try/finally guarantees cleanup on every path.
-      clearDeadline?.();
-      // Detach the abort listener so the AbortSignal doesn't retain a
-      // reference to this render's closure once we move on. Listeners
-      // registered with `{ once: true }` self-detach on fire, but a
-      // race that wins via the resources/timer never fires the abort
-      // branch — and a leaked listener pins the SSRRenderContext for
-      // every still-living AbortSignal in the process.
-      if (signal && onAbort) signal.removeEventListener('abort', onAbort);
-    }
-
-    if (raceResult === 'aborted') {
-      throw abortReason(signal as AbortSignal);
-    }
-    if (raceResult === 'global') {
+    let timedOut = false;
+    await awaitPass(ctx, start + timeout, signal, (id) => {
+      if (id === undefined) timedOut = true;
+    });
+    if (signal.aborted) throw abortReason(signal);
+    if (timedOut) {
       throw new SSRTimeoutError(
         'render',
         timeout,

@@ -1,4 +1,5 @@
 import type { SSRRenderContext } from '@purityjs/core/ssr-bridge';
+import { boundaryDeadline } from './boundary-deadline.ts';
 
 // One session per string render, stream shell or streamed boundary. Only the
 // boundary marker namespace is shared between a shell and its boundaries.
@@ -16,9 +17,13 @@ type RenderSession = Required<
     | 'pendingResources'
     | 'boundaryIds'
   >
->;
+> &
+  Pick<SSRRenderContext, 'islandIds'>;
 
-export function createRenderSession(boundaryIds = new Map<string, number>()): RenderSession {
+export function createRenderSession(
+  boundaryIds = new Map<string, number>(),
+  islandIds?: Map<string, number>,
+): RenderSession {
   return {
     resolvedData: [],
     resolvedErrors: [],
@@ -31,6 +36,7 @@ export function createRenderSession(boundaryIds = new Map<string, number>()): Re
     boundaryAborts: new Map(),
     pendingResources: new Map(),
     boundaryIds,
+    islandIds,
   };
 }
 
@@ -41,7 +47,7 @@ export function createRenderContext(
   request: Request | undefined,
   signal: AbortSignal | undefined,
 ): SSRRenderContext {
-  return {
+  const ctx: SSRRenderContext = {
     pendingPromises: [],
     resolvedData: session.resolvedData,
     resolvedErrors: session.resolvedErrors,
@@ -58,6 +64,8 @@ export function createRenderContext(
     request,
     signal,
   };
+  if (session.islandIds !== undefined) ctx.islandIds = session.islandIds;
+  return ctx;
 }
 
 /** True when `PendingError` should pause only for an SSR pass retry. */
@@ -69,4 +77,61 @@ export function isSSRPending(err: unknown, ctx: SSRRenderContext, before = 0): b
     ctx.pendingPromises.length > before;
   if (pending) ctx.pendingUnwound = true;
   return pending;
+}
+
+/** Invoke a boundary `onError` hook without letting hook errors abort rendering. */
+export function reportSuspenseError(
+  onError: ((err: unknown, info: { boundaryId: number; phase: string }) => void) | undefined,
+  boundaryId: number,
+  err: unknown,
+  phase: string,
+): void {
+  if (!onError) return;
+  try {
+    onError(err, { boundaryId, phase });
+  } catch (hookErr) {
+    console.error(
+      `[Purity] suspense() onError hook threw (boundary ${boundaryId}, phase ${phase}):`,
+      hookErr,
+    );
+  }
+}
+
+/** Race pending SSR promises against the next deadline and optional abort signal. */
+export async function awaitPass(
+  ctx: SSRRenderContext,
+  deadline: number,
+  signal: AbortSignal | undefined,
+  onTimeout: (id: number | undefined) => void,
+  rejectOnAbort = false,
+): Promise<void> {
+  let clearDeadline: (() => void) | undefined;
+  let onAbort: (() => void) | undefined;
+  try {
+    const waits: Promise<unknown>[] = [
+      Promise.all(ctx.pendingPromises).then(
+        () => {},
+        () => {},
+      ),
+      new Promise<void>((resolve) => {
+        clearDeadline = boundaryDeadline(ctx, deadline, (id) => {
+          onTimeout(id);
+          resolve();
+        });
+      }),
+    ];
+    if (signal) {
+      waits.push(
+        new Promise<void>((resolve, reject) => {
+          onAbort = () => (rejectOnAbort ? reject(signal.reason) : resolve());
+          signal.addEventListener('abort', onAbort, { once: true });
+          if (signal.aborted) onAbort();
+        }),
+      );
+    }
+    await Promise.race(waits);
+  } finally {
+    clearDeadline?.();
+    if (signal && onAbort) signal.removeEventListener('abort', onAbort);
+  }
 }

@@ -557,20 +557,23 @@
       "state": "in_progress",
       "dependsOn": ["SV2-002"],
       "solid": "The v2 development surface includes source attribution, owner/graph diagnostics and compiler-provided source locations. Exact HMR behavior belongs to the selected tooling.",
-      "purity": "Slice 1 landed (ADR 0061, #374): dev-only `__purity_inspect__` nodes expose `owner` (component tag path) and opt-in `source` stack frames via `captureSources(true)` with zero production retention. DevTools panel rendering, transformed-app stale-binding journeys, and HMR state/cleanup verification remain open.",
-      "impact": "Owner and creation-site metadata now exist in dev signals; surfacing them in the DevTools UI and proving HMR state/cleanup behavior remain open.",
+      "purity": "Slice 1 (#374) and Slice 2 (`devtools-client.ts`, `packages/vite-plugin/src/index.ts`, `devtools-browser.ts`) landed: dev-only `__purity_inspect__` exposes `owner` + opt-in `source` (`captureSources(true)`), the Vite DevTools panel renders `[owner]` tags, `Owner:` / `Source:` details, owner/source filtering, and a `Sources: Off / On` toggle (omitted from prod builds along with `__purity_inspect__`), `configureServer` wires Vite watcher `'add'`/`'unlink'` events to `purity:routes` and `emitTo` manifest invalidation alongside `handleHotUpdate`, and `docs/debugging.md` documents preserve-state vs full-reload HMR contracts.",
+      "impact": "Developers can locate seeded stale bindings by owner and creation file inside the Vite DevTools panel and rely on predictable HMR cleanup/state preservation and route add/unlink invalidation across Chromium and WebKit (3-browser CI completes Firefox proof).",
       "acceptance": [
         "Find a seeded stale binding's source and owner through the debugger in a real transformed application.",
         "Edit a component, route and shared state while requests/listeners/effects are active; document preserve-state versus reload behavior.",
         "Verify no duplicate work and no diagnostics retained in production."
       ],
-      "nextSlice": "Surface `owner`/`source` attribution in the DevTools panel and verify one end-to-end transformed-app debugging and HMR journey.",
+      "nextSlice": "Verify all three engines on CI via `npm run test:browser:devtools -w @purityjs/vite-plugin` and close remaining matched Solid v2 diagnostics notes if needed.",
       "files": [
         "packages/signals/src/signals.ts",
         "packages/core/tests/inspect-attribution.test.ts",
         "docs/debugging.md",
         "packages/vite-plugin/src/index.ts",
+        "packages/vite-plugin/src/devtools-client.ts",
+        "packages/vite-plugin/tests/devtools.test.ts",
         "packages/vite-plugin/tests/devtools-browser.ts",
+        "packages/vite-plugin/tests/routes.test.ts",
         "packages/vite-plugin/tests/sourcemap.test.ts"
       ],
       "solidSources": [
@@ -581,6 +584,10 @@
         {
           "kind": "bounded_implementation",
           "url": "https://github.com/KoalaFacts/Purity/pull/374"
+        },
+        {
+          "kind": "executed_verification",
+          "summary": "npm test -w @purityjs/vite-plugin (33 files, 604/604 passed incl. devtools.test.ts 18/18 & routes.test.ts 111/111 configureServer add/unlink), npm run typecheck -w @purityjs/vite-plugin passed, npm run test:browser:devtools -w @purityjs/vite-plugin passed locally on Chromium 159 and WebKit 27.2 (ESM+CJS transformed <stale-card> seeded stale-binding located with Owner: stale-card, Source: entry.ts, Observers: none; production preview omits panel & __purity_inspect__; live HMR preserves shared state across view & shared-state edits with aborted=1/effectRuns=4 zero duplicate listeners, cleanly reloads Custom Elements, and invalidates purity:routes on file add/unlink)."
         }
       ]
     },

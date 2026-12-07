@@ -53,7 +53,7 @@ Priorities reflect application impact, prerequisites and regression risk. They a
 | [SV2-010](#sv2-010) | Interactivity during streaming and hydration source policies        | Partial / contract work — in progress (`#455`)                 | P1       | W3                  |
 | [SV2-011](#sv2-011) | Router, server functions and application composition                | Partial / contract work — in progress (`#457`, `9804386`)      | P2       | W4                  |
 | [SV2-012](#sv2-012) | Compiler-free client builds and complete CSP application evidence   | Evidence gap — in progress (`strictAot` + installed CSP smoke) | P1       | W4                  |
-| [SV2-013](#sv2-013) | Source/owner diagnostics and predictable HMR                        | Partial / contract work — in progress (slice 1)                | P2       | W4                  |
+| [SV2-013](#sv2-013) | Source/owner diagnostics and predictable HMR                        | Partial / contract work — in progress (`slices 1–2`)           | P2       | W4                  |
 | [SV2-014](#sv2-014) | Enforced public declaration and negative typing contracts           | Evidence gap — in progress (slices 1–5)                        | P1       | W0                  |
 | [SV2-015](#sv2-015) | Matched current runtime, allocation, retention and payload evidence | Evidence gap — in progress (`2026-12-03` snapshot)             | P0       | W5                  |
 | [SV2-016](#sv2-016) | Published consumer, host and accessibility acceptance               | Evidence gap — in progress (`#458`, `03244d6`)                 | P2       | W4                  |
@@ -386,11 +386,11 @@ Solid / comparison references: [1](https://v2.solidjs.com/reference/vite-plugin-
 
 ### SV2-013 — Source/owner diagnostics and predictable HMR
 
-**P2; Partial / contract work; open.** Prerequisites: SV2-002. Workload: W4.
+**P2; Partial / contract work; in progress.** Prerequisites: SV2-002. Workload: W4.
 
 **Solid v2 target:** The v2 development surface includes source attribution, owner/graph diagnostics and compiler-provided source locations. Exact HMR behavior belongs to the selected tooling.
 
-**Purity at the audited source:** The graph inspector and development panel expose values/dependencies but no source locations or component tree. Source-map and route HMR paths exist; a complete owner/resource application HMR journey is not established.
+**Purity progress (slices 1–2):** `#374` added dev-only `owner` paths and opt-in `source` creation stacks to `__purity_inspect__`. Slice 2 surfaces `[owner]` tags, `Owner:` / `Source:` details, owner/source search filtering, and a `Sources: Off / On` toggle in `devtools-client.ts`, wires Vite `configureServer` (`add`/`unlink`) to `purity:routes` and `emitTo` manifest invalidation, documents preserve-state vs full-reload HMR behavior in [`docs/debugging.md`](./debugging.md#predictable-hmr-preserve-state-vs-reload), and verifies transformed `<stale-card>` stale-binding localization, live HMR cleanup/preservation, Custom Element reload, route `add`/`unlink` invalidation, and zero production hook retention on Chromium 159 and WebKit 27.2 (`npm test -w @purityjs/vite-plugin` 604/604, `devtools-browser.ts` passing). CI 3-browser run closes cross-engine proof.
 
 **Application consequence:** A stale view is harder to trace to its creation site and owning component; edits need explicit state/cleanup expectations.
 

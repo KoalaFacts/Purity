@@ -452,16 +452,15 @@ export function purity(options?: PurityPluginOptions) {
       };
     },
 
+    configureServer(this: unknown, server: RoutesDevServer) {
+      routes.configureServer(this, server);
+    },
+
     handleHotUpdate(
       this: unknown,
       ctx: {
         file: string;
-        server: {
-          moduleGraph: {
-            getModuleById(id: string): object | null | undefined;
-            invalidateModule(mod: object): void;
-          };
-        };
+        server: RoutesDevServer;
       },
     ) {
       routes.handleHotUpdate(this, ctx.file, ctx.server);
@@ -497,6 +496,11 @@ interface RoutesDevServer {
     getModuleById(id: string): object | null | undefined;
     invalidateModule(mod: object): void;
   };
+  watcher?:
+    | {
+        on(event: 'add' | 'unlink', listener: (file: string) => void): unknown;
+      }
+    | undefined;
 }
 
 /**
@@ -586,6 +590,15 @@ function createRoutesWiring(opt: PurityPluginOptions['routes']) {
         const sources = generateManifestSources(hookContext(ctx), routesAbsDir, routesExt);
         emitManifestFiles(emitToAbs, sources, hookWarn(ctx));
       }
+    },
+
+    configureServer(ctx: unknown, server: RoutesDevServer): void {
+      if (!routesAbsDir || !server.watcher) return;
+      const invalidate = (file: string) => {
+        this.handleHotUpdate(ctx, file, server);
+      };
+      server.watcher.on('add', invalidate);
+      server.watcher.on('unlink', invalidate);
     },
   };
 }

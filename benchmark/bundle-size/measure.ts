@@ -236,6 +236,11 @@ const packageEntries = [
     specifier: '@purityjs/platform/query',
     dist: 'packages/platform/dist/',
   },
+  {
+    name: 'platform-streaming',
+    specifier: '@purityjs/platform/streaming',
+    dist: 'packages/platform/dist/',
+  },
   { name: 'reactive-signals', specifier: '@purityjs/signals', dist: 'packages/signals/dist/' },
   { name: 'core-forms', specifier: '@purityjs/core/forms', dist: 'packages/core/dist/' },
   {

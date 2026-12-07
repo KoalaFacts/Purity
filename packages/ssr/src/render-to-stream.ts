@@ -32,7 +32,7 @@ import {
   popSSRRenderContext,
   pushSSRRenderContext,
 } from '@purityjs/core/ssr-bridge';
-import { valueToHtml } from './runtime.ts';
+import { escAttr, valueToHtml } from './runtime.ts';
 import {
   awaitPass,
   copyRouteMeta,
@@ -97,6 +97,11 @@ export interface RenderToStreamOptions {
    * writes each chunk as its view settles (ADR 0062).
    */
   boundaries?: BoundaryScheduler;
+  /**
+   * Module scripts emitted at the end of the shell so client hydration or
+   * `mountIslands()` can boot before slower streamed boundaries complete.
+   */
+  bootstrapModules?: readonly string[];
 }
 
 /**
@@ -137,13 +142,12 @@ export function renderToStream(
   component: () => unknown,
   options: RenderToStreamOptions = {},
 ): ReadableStream<Uint8Array> {
-  const schedule = options.boundaries ?? inOrder;
-  options = snapshotRenderOptions(options, 'stream');
-  validateRenderOptions(options, 'renderToStream');
+  const [snap, schedule, bootstrapModules] = readStreamOptions(options, 'renderToStream');
   return createStream(
-    (signal) => renderShell(component, options.timeout ?? DEFAULT_TIMEOUT, options.request, signal),
-    options,
+    (signal) => renderShell(component, snap.timeout ?? DEFAULT_TIMEOUT, snap.request, signal),
+    snap,
     schedule,
+    bootstrapModules,
   );
 }
 
@@ -156,16 +160,14 @@ export async function renderToStreamResponse(
   component: () => unknown,
   options: RenderToStreamOptions = {},
 ): Promise<RenderToStreamResponse> {
-  const schedule = options.boundaries ?? inOrder;
-  options = snapshotRenderOptions(options, 'stream');
-  validateRenderOptions(options, 'renderToStreamResponse');
-  const cancellation = renderCancellation(options.request, options.signal);
+  const [snap, schedule, bootstrapModules] = readStreamOptions(options, 'renderToStreamResponse');
+  const cancellation = renderCancellation(snap.request, snap.signal);
   let shell: ShellResult;
   try {
     shell = await renderShell(
       component,
-      options.timeout ?? DEFAULT_TIMEOUT,
-      options.request,
+      snap.timeout ?? DEFAULT_TIMEOUT,
+      snap.request,
       cancellation.signal,
     );
     cancellation.signal.throwIfAborted();
@@ -176,33 +178,56 @@ export async function renderToStreamResponse(
     cancellation.finish();
   }
   const result: RenderToStreamResponse = {
-    body: createStream(() => Promise.resolve(shell), options, schedule),
+    body: createStream(() => Promise.resolve(shell), snap, schedule, bootstrapModules),
     head: shell.head,
   };
   copyRouteMeta(result, shell);
   return result;
 }
 
+function readStreamOptions(
+  options: RenderToStreamOptions,
+  renderer: string,
+): [RenderToStreamOptions, BoundaryScheduler, string[] | undefined] {
+  const schedule = options.boundaries ?? inOrder;
+  const rawMods = options.bootstrapModules as unknown;
+  const snap = snapshotRenderOptions(options, 'stream');
+  validateRenderOptions(snap, renderer);
+  if (rawMods === undefined) return [snap, schedule, undefined];
+  if (
+    !Array.isArray(rawMods) ||
+    rawMods.some(
+      (s) =>
+        typeof s !== 'string' || !s.trim() || /[\r\n]|^\s*(?:javascript|vbscript|data):/i.test(s),
+    )
+  ) {
+    throw new Error(`[Purity] ${renderer}: invalid bootstrapModules.`);
+  }
+  return [snap, schedule, [...rawMods]];
+}
+
 function createStream(
   getShell: (signal: AbortSignal) => Promise<ShellResult>,
   options: RenderToStreamOptions,
   schedule: BoundaryScheduler,
+  bootstrapModules?: string[],
 ): ReadableStream<Uint8Array> {
-  const timeout = options.timeout ?? DEFAULT_TIMEOUT;
-  const serialize = options.serializeResources ?? true;
-  const prefix = options.doctype ?? '';
-  const nonce = options.nonce;
+  const {
+    timeout = DEFAULT_TIMEOUT,
+    serializeResources: serialize = true,
+    doctype: prefix = '',
+    nonce,
+    request,
+  } = options;
   const nestedStreaming = schedule !== inOrder;
   const concurrencyLimit = (schedule as { limit?: number }).limit ?? Infinity;
   const cancellation = renderCancellation(options.request, options.signal);
   const signal = cancellation.signal;
-  const request = options.request;
   const encoder = new TextEncoder();
   const bufferBytes = 64 * 1024;
   let cancelled = false;
   const workAbort = new AbortController();
   let onAbort: (() => void) | undefined;
-  let pendingBoundaries: ShellResult['boundaries'] | undefined;
   let activeShell: ShellResult | undefined;
   let inFlight = 0;
   let heldCount = 0;
@@ -213,15 +238,11 @@ function createStream(
   const nested = new Map<number, DeferredBoundary>();
   const activeRevealGroups = new Set<ActiveRevealGroup>();
   const memberToGroup = new Map<number, ActiveRevealGroup>();
-  // finish() aborts the internal scope after success too; only a consumer or
-  // external signal cancellation should suppress the final close or error.
-  const isAborted = (): boolean => cancelled;
 
   function finish(): void {
     if (onAbort) signal.removeEventListener('abort', onAbort);
     workAbort.abort();
     cancellation.finish();
-    pendingBoundaries?.clear();
     nested.clear();
     memberToGroup.clear();
     for (const g of activeRevealGroups) {
@@ -231,7 +252,10 @@ function createStream(
     activeRevealGroups.clear();
     inFlight = 0;
     heldCount = 0;
-    if (activeShell) releaseShellResources(activeShell);
+    if (activeShell) {
+      activeShell.boundaries.clear();
+      releaseShellResources(activeShell);
+    }
   }
 
   function* encodeChunks(text: string): Generator<Uint8Array> {
@@ -266,15 +290,17 @@ function createStream(
       // view via streamingBoundaries instead of awaiting inline.
       const shell = await getShell(workAbort.signal);
       activeShell = shell;
-      pendingBoundaries = shell.boundaries;
       const islandCounter = { n: shell.islandCount };
-      if (isAborted()) return;
+      if (cancelled) return;
 
       // The encoder owns the assembled string only while draining the shell.
       let head = prefix + shell.html;
       if (serialize)
         head += buildResourceScript(shell.resolvedData, shell.resolvedDataByKey, nonce);
-      if (shell.boundaries.size > 0) head += scriptTag(PURITY_SWAP_SOURCE, nonce);
+      if (shell.boundaries.size > 0)
+        head += scriptTag(swapBootstrap(shell.boundaries.keys()), nonce);
+      for (const src of bootstrapModules ?? [])
+        head += scriptTag('', nonce, ` type="module" async src="${escAttr(src)}"`);
       releaseShellResources(shell);
       shell.html = '';
       yield* encodeChunks(head);
@@ -358,7 +384,10 @@ function createStream(
           const cache = serialize
             ? buildBoundaryResourceScript(emitId, emitResult.resolvedDataByKey, nonce)
             : '';
-          chunk = formatSwapChunk(emitId, emitResult.html, nonce, cache);
+          const childIds = emitResult.boundaries.size
+            ? [...emitResult.boundaries.keys()]
+            : undefined;
+          chunk = formatSwapChunk(emitId, emitResult.html, nonce, cache, childIds);
         }
         if (chunk !== null && emitResult) {
           yield* encodeChunks(chunk);
@@ -376,7 +405,7 @@ function createStream(
       const jobs: IterableIterator<[number, () => Promise<BoundaryResult | null>]> = {
         next(): IteratorResult<[number, () => Promise<BoundaryResult | null>]> {
           while (nested.size > 0 || shell.boundaries.size > 0) {
-            if (isAborted()) return { value: undefined, done: true };
+            if (cancelled) return { value: undefined, done: true };
             const saturated = inFlight + heldCount >= concurrencyLimit;
             if (saturated && inFlight > 0) return { value: undefined, done: true };
             let entry: [number, DeferredBoundary] | undefined;
@@ -428,18 +457,20 @@ function createStream(
         },
       };
 
-      while ((nested.size > 0 || shell.boundaries.size > 0) && !isAborted()) {
+      while (nested.size > 0 || shell.boundaries.size > 0) {
+        if (cancelled) break;
         for await (const [id, result] of schedule(jobs)) {
           inFlight--;
-          if (isAborted()) break;
+          if (cancelled) break;
           for (const [emitId, emitResult] of releaseSettled(id, result)) {
-            if (isAborted()) break;
+            if (cancelled) break;
             yield* emitResolved(emitId, emitResult);
           }
-          if (promote && !isAborted()) {
+          if (promote && !cancelled) {
             const [promoId, fb] = promote;
             promote = undefined;
-            const promoChunk = formatSwapChunk(promoId, fb.html, nonce);
+            const childIds = fb.children.length ? fb.children.map((e) => e[0]) : undefined;
+            const promoChunk = formatSwapChunk(promoId, fb.html, nonce, '', childIds, true);
             if (promoChunk !== null) {
               yield* encodeChunks(promoChunk);
               if (fb.groups.length) registerRevealGroups(fb.groups);
@@ -450,7 +481,7 @@ function createStream(
       }
     } catch (error) {
       workAbort.abort(error);
-      if (!isAborted()) throw error;
+      if (!cancelled) throw error;
     } finally {
       finish();
     }
@@ -475,11 +506,11 @@ function createStream(
         // do not start the next boundary while queued output is backpressured.
         try {
           const next = await output.next();
-          if (isAborted()) return;
+          if (cancelled) return;
           if (next.done) controller.close();
           else controller.enqueue(next.value);
         } catch (error) {
-          if (!isAborted()) controller.error(error);
+          if (!cancelled) controller.error(error);
         }
       },
       cancel(reason) {
@@ -498,7 +529,14 @@ function createStream(
 
 function releaseShellResources(shell: ShellResult): void {
   shell.resolvedData.length = 0;
-  for (const key of Object.keys(shell.resolvedDataByKey)) delete shell.resolvedDataByKey[key];
+  for (const key in shell.resolvedDataByKey) delete shell.resolvedDataByKey[key];
+}
+
+function swapBootstrap(ids: Iterable<number>): string {
+  return (
+    PURITY_SWAP_SOURCE +
+    `{let w=window,s=w.__purity_swap,p=new Set([${[...ids]}]),r=(n,c,k)=>{c&&c.map(p.add,p);s(n);k||(p.delete(n),r.l?.(n))};r.p=p;w.__purity_swap=r}`
+  );
 }
 
 function formatSwapChunk(
@@ -506,6 +544,8 @@ function formatSwapChunk(
   bodyHtml: string,
   nonce: string | undefined,
   cacheScript = '',
+  childIds?: readonly number[],
+  promote = false,
 ): string | null {
   if (UNSAFE_TEMPLATE.test(bodyHtml)) {
     console.error(
@@ -514,7 +554,12 @@ function formatSwapChunk(
     );
     return null;
   }
-  return `<template id="purity-s-${id}">${bodyHtml}</template>${cacheScript}${scriptTag(`__purity_swap(${id});`, nonce)}`;
+  const extra = promote
+    ? `,${childIds?.length ? `[${childIds}]` : 0},1`
+    : childIds?.length
+      ? `,[${childIds}]`
+      : '';
+  return `<template id="purity-s-${id}">${bodyHtml}</template>${cacheScript}${scriptTag(`__purity_swap(${id}${extra});`, nonce)}`;
 }
 
 type DeferredBoundary = {
@@ -540,7 +585,7 @@ function finalizePass(
   boundaries: Map<number, DeferredBoundary>,
 ): { html: string; groups: FinalizedRevealGroup[] } {
   if (ctx.hiddenBoundaries) {
-    const visible = new Set(Array.from(html.matchAll(MARKER_OPEN), (m) => Number(m[1])));
+    const visible = new Set([...html.matchAll(MARKER_OPEN)].map((m) => +m[1]!));
     for (const id of ctx.hiddenBoundaries) if (!visible.has(id)) boundaries.delete(id);
   }
   const groups = ctx.revealGroups;
@@ -663,7 +708,7 @@ async function renderShell(
       const finalized = finalizePass(html, ctx, streamingBoundaries);
       const out: ShellResult = {
         html: finalized.html,
-        head: (ctx.head ?? []).join(''),
+        head: ctx.head.join(''),
         resolvedData,
         resolvedDataByKey,
         boundaryIds,
@@ -932,12 +977,11 @@ function buildBoundaryResourceScript(
   keyed: Record<string, unknown>,
   nonce: string | undefined,
 ): string {
-  const keys = Object.keys(keyed);
-  if (keys.length === 0) return '';
-  return serializeResourceScriptPayload({ keyed }, `__purity_resources_${boundaryId}__`, nonce);
+  return Object.keys(keyed).length
+    ? serializeResourceScriptPayload({ keyed }, `__purity_resources_${boundaryId}__`, nonce)
+    : '';
 }
 
-function scriptTag(body: string, nonce: string | undefined): string {
-  const nonceAttr = nonce ? ` nonce="${nonce}"` : '';
-  return `<script${nonceAttr}>${body}</script>`;
+function scriptTag(body: string, nonce: string | undefined, attrs = ''): string {
+  return `<script${attrs}${nonce ? ` nonce="${nonce}"` : ''}>${body}</script>`;
 }

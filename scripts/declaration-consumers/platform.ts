@@ -7,6 +7,14 @@ import {
   optimistic,
   serverAction,
 } from '@purityjs/platform/actions';
+import {
+  type IslandManifest,
+  type ObserveIslandsOptions,
+  island,
+  mountIslands,
+  observeIslands,
+} from '@purityjs/platform/islands';
+import { enableStreamingHydration, hydrateStream } from '@purityjs/platform/streaming';
 
 const save = serverAction('/api/save', async (request: Request) => {
   const body: string = await request.text();
@@ -42,4 +50,29 @@ updateTitle.invoke({ id: 'one', title: 'ok' });
 // @ts-expect-error optimistic body must return BodyInit | null
 optimistic<{ id: number }>(save, { body: (a) => a.id });
 
-void [action, url, pending, optPending];
+// Named islands, manifest records, and streamed observation (ADR 0063).
+const namedCard = island(() => document.createElement('div'), {
+  hydrate: 'visible',
+  name: 'card',
+});
+const manifest: IslandManifest = { card: namedCard };
+const stopObserving: () => void = observeIslands(manifest, {
+  signal: new AbortController().signal,
+} satisfies ObserveIslandsOptions);
+mountIslands([namedCard]);
+// @ts-expect-error island name must be a string
+island(() => document.createElement('div'), { name: 123 });
+// @ts-expect-error observeIslands requires a named manifest record
+observeIslands([namedCard]);
+
+// Opt-in incremental streaming hydration (ADR 0063).
+enableStreamingHydration();
+enableStreamingHydration(false);
+const streamMount = hydrateStream(document.createElement('div'), () =>
+  document.createElement('div'),
+);
+// @ts-expect-error hydrateStream component must return Node | DocumentFragment
+hydrateStream(document.createElement('div'), () => 'ok');
+streamMount.unmount();
+
+void [action, url, pending, optPending, stopObserving];

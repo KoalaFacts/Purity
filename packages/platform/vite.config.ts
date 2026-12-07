@@ -18,6 +18,14 @@ export default defineConfig({
         replacement: resolve(import.meta.dirname, '../core/src/ssr-bridge.ts'),
       },
       {
+        find: /^@purityjs\/core\/jit$/,
+        replacement: resolve(import.meta.dirname, '../core/src/compiler/jit.ts'),
+      },
+      {
+        find: /^@purityjs\/core\/runtime$/,
+        replacement: resolve(import.meta.dirname, '../core/src/compiler/runtime.ts'),
+      },
+      {
         find: /^@purityjs\/core\/hydration-bridge$/,
         replacement: resolve(import.meta.dirname, '../core/src/hydrate.ts'),
       },
@@ -42,6 +50,7 @@ export default defineConfig({
         signals: 'src/browser-signals/index.ts',
         query: 'src/query-entry.ts',
         islands: 'src/islands.ts',
+        streaming: 'src/streaming.ts',
       },
       formats: ['es', 'cjs'],
       fileName: (format, entryName) => `${entryName}.${format === 'es' ? 'js' : 'cjs'}`,

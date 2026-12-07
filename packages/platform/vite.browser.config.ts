@@ -25,6 +25,7 @@ export default defineConfig({
         signals: 'src/browser-signals/index.ts',
         query: 'src/query-entry.ts',
         islands: 'src/islands.ts',
+        streaming: 'src/streaming.ts',
       },
       formats: ['es', 'cjs'],
       fileName: (format, entryName) => `${entryName}.${format === 'es' ? 'js' : 'cjs'}`,

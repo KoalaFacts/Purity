@@ -19,6 +19,42 @@
 
 ### Added
 
+- Early interactivity during SSR streaming and named/streamed islands
+  ([ADR 0063](./docs/decisions/0063-streaming-early-hydration.md) `SV2-010`):
+  - `renderToStream()` and `renderToStreamResponse()` accept
+    `bootstrapModules?: readonly string[]` (snapshotted, validated against
+    empty/multiline and `javascript:`/`vbscript:`/`data:` URLs, emitted as
+    `<script type="module" async>` with strict-CSP `nonce` at the end of the
+    shell) and wrap `window.__purity_swap` with a `.p` pending boundary `Set`
+    and `.l` post-swap callback hook (extended on nested child chunks and
+    preserved across collapsed-fallback promotions).
+  - Opt-in `@purityjs/platform/streaming` (`hydrateStream`,
+    `enableStreamingHydration`) adopts painted shell controls and fast
+    out-of-order `suspense()` boundaries immediately while slower boundaries
+    stay pending, preserving DOM node identity, pre-hydration `<input>` edits,
+    array views, reactive accessor slots, `each()` fragment-row ownership on
+    settle/reorder, nested `<!--s:N-->` markers, custom-element DSD trees, keyed
+    boundary resource priming (`#__purity_resources_N__`, 0 client refetches),
+    enclosing error-boundary propagation on stream view failures, mismatch
+    diagnostics, and walk-error fresh-mount recovery.
+  - `@purityjs/platform/islands` adds optional `name?: string` on
+    `island(view, options)` (`data-pi-name`), named manifests
+    (`Record<string, IslandEntry>`) in `mountIslands()`, `WeakMap` lazy-thunk
+    deduplication with failure eviction, named-only `observeIslands()` with
+    `MutationObserver` + `AbortSignal` cleanup and enclosing `<!--s:N-->`
+    boundary script binding (`islandResourceScripts`) for pre-swapped and
+    late-streamed islands, root-scoped `#__purity_resources*` shared resource
+    priming in `hydrate()` (isolated across independent SSR roots, read-only,
+    with island-local precedence), and documented `'interact'`
+    trusted-activation limits.
+  - Added opt-in bundle budget entry `platform-streaming` (`2,368 / 2,112` B;
+    measured `2,339 / 2,082` B) without raising any existing budget (`core`
+    `12,221 / 11,077`, `core-runtime` `2,019 / 1,778`, `core-ssr-bridge`
+    `1,569 / 1,388`, `core-hydration-bridge` `2,572 / 2,294`,
+    `platform-islands` `3,441 / 3,059`, `ssr` `10,223 / 9,247`,
+    `runtime-all` `52,486 / 46,442`; core tarball total `464,086` B with
+    `+9,644` B headroom under `473,730` B).
+
 - Nested boundary independent streaming and streaming `reveal()` ordering groups
   ([ADR 0062](./docs/decisions/0062-independent-boundary-progress.md) `SV2-009`
   slice 2): `renderToStream()` and `renderToStreamResponse()` keep default

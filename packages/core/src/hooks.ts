@@ -166,8 +166,11 @@ export type CaptureEachHydrationFn = <T>(
   adapter?: unknown,
 ) => unknown;
 
+export type CaptureSuspenseHydrationFn = <T>(view: () => T) => unknown;
+
 export let captureHydratingMatch: CaptureMatchHydrationFn | null = null;
 export let captureHydratingEach: CaptureEachHydrationFn | null = null;
+export let captureHydratingSuspense: CaptureSuspenseHydrationFn | null = null;
 
 /** @internal Optional control-flow ownership notification for template slots. */
 export let slotNodesReplaced: ((oldNodes: Node[], newNodes: Node[]) => void) | null = null;
@@ -175,6 +178,11 @@ export let slotNodesReplaced: ((oldNodes: Node[], newNodes: Node[]) => void) | n
 /** @internal */
 export function setSlotNodesReplaced(fn: (oldNodes: Node[], newNodes: Node[]) => void): void {
   slotNodesReplaced = fn;
+}
+
+/** @internal */
+export function notifySlotNodesReplaced(oldNodes: Node[], newNodes: Node[]): void {
+  slotNodesReplaced?.(oldNodes, newNodes);
 }
 
 /** @internal */
@@ -186,6 +194,19 @@ export function setMatchHydrationHook(matchHook: CaptureMatchHydrationFn | null)
 export function setEachHydrationHook(eachHook: CaptureEachHydrationFn | null): void {
   captureHydratingEach = eachHook;
 }
+
+/** @internal */
+export function getSuspenseHydrationHook(): CaptureSuspenseHydrationFn | null {
+  return captureHydratingSuspense;
+}
+
+/** @internal */
+export function setSuspenseHydrationHook(suspenseHook: CaptureSuspenseHydrationFn | null): void {
+  captureHydratingSuspense = suspenseHook;
+}
+
+/** @internal Streamed boundary resource scripts associated with nested `<purity-island>` roots. */
+export const islandResourceScripts = new WeakMap<Element, Element[]>();
 
 // A custom element installs this when component() is registered. Resources
 // used outside custom elements need no CSS custom-state implementation.

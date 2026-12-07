@@ -636,6 +636,21 @@ function ssrSlice2Example() {
   return next;
 }
 
+function streamingEntryExample() {
+  const next = structuredClone(ssrSlice2Example());
+  Object.assign(next.budgets.packages, {
+    'platform-streaming': { gzipBytes: 2368, brotliBytes: 2112 },
+  });
+  next.packages.push({
+    entry: 'platform-streaming',
+    functionConstructorCalls: 0,
+    rawBytes: 100,
+    gzipBytes: 50,
+    brotliBytes: 40,
+  });
+  return next;
+}
+
 function approvedV7Examples() {
   return [
     splitPackageExamples().base,
@@ -648,6 +663,7 @@ function approvedV7Examples() {
     asyncSlice3Example(),
     transactionSlice3Example(),
     ssrSlice2Example(),
+    streamingEntryExample(),
   ];
 }
 
@@ -673,7 +689,7 @@ function compareCLI(base: unknown, candidate: unknown) {
   }
 }
 
-it('CLI pairs frozen 21 through 30 entry inventories with their exact v7 budgets', () => {
+it('CLI pairs frozen 21 through 31 entry inventories with their exact v7 budgets', () => {
   const approved = approvedV7Examples();
   for (const base of approved) {
     const result = compareCLI(base, base);
@@ -690,11 +706,11 @@ it('CLI pairs frozen 21 through 30 entry inventories with their exact v7 budgets
   }
 }, 240_000);
 
-it('pins current 30-entry budgets independently of historical budget contracts', () => {
+it('pins current 31-entry budgets independently of historical budget contracts', () => {
   const baseline = approvedV7Examples().at(-1)!;
-  expect(Object.keys(clientBudgets.packages)).toHaveLength(30);
+  expect(Object.keys(clientBudgets.packages)).toHaveLength(31);
   expect(clientBudgets).toEqual(baseline.budgets);
-  expect(compareSizeReports(baseline, structuredClone(baseline)).packages).toHaveLength(30);
+  expect(compareSizeReports(baseline, structuredClone(baseline)).packages).toHaveLength(31);
 
   const tampered = latestSplitExample();
   tampered.budgets.packages['core-async'].brotliBytes++;
@@ -716,6 +732,7 @@ it('rejects missing and budget-tampered entries for every additional v7 schema',
     loadingSlice23Example(),
     asyncSlice3Example(),
     transactionSlice3Example(),
+    streamingEntryExample(),
   ]) {
     const missing = structuredClone(current);
     missing.packages.pop();

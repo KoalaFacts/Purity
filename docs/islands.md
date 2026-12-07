@@ -28,16 +28,16 @@ see no change in build output, bundle size, or runtime behaviour.
 ## The API
 
 ```ts
-import { island, mountIslands } from '@purityjs/platform/islands';
+import { island, mountIslands, observeIslands } from '@purityjs/platform/islands';
 ```
 
 ### `island(view, options?)`
 
 Brands a view function as an island. On the server, the rendered output
-is wrapped in `<purity-island data-pi-id="N" data-pi-trigger="…"
-style="display:contents">…</purity-island>`. On the client, the brand
-is a no-op when called directly — `mountIslands()` is what makes the
-trigger fire.
+is wrapped in `<purity-island data-pi-id="N" data-pi-name="…" data-pi-trigger="…"
+style="display:contents">…</purity-island>` (`data-pi-name` is omitted when
+`name` is not set). On the client, the brand is a no-op when called directly —
+`mountIslands()` or `observeIslands()` is what makes the trigger fire.
 
 ```ts
 import { island } from '@purityjs/platform/islands'; import { component, state } from '@purityjs/core'; import { html } from '@purityjs/core/jit';
@@ -47,19 +47,27 @@ const Counter = component('my-counter', () => {
   return html`<button onclick=${() => n.update((v) => v + 1)}>${n}</button>`;
 });
 
-export const Interactive = island(Counter, { hydrate: 'visible' });
+export const Interactive = island(Counter, { hydrate: 'visible', name: 'counter' });
 ```
 
-| Option    | Type                                                                 | Default  | Effect                                                          |
-| --------- | -------------------------------------------------------------------- | -------- | --------------------------------------------------------------- |
-| `hydrate` | `'load' \| 'idle' \| 'visible' \| 'interact' \| \`media:${string}\`` | `'load'` | When the island's chunk hydrates. See the trigger matrix below. |
+| Option    | Type                                                                 | Default  | Effect                                                                                  |
+| --------- | -------------------------------------------------------------------- | -------- | --------------------------------------------------------------------------------------- |
+| `hydrate` | `'load' \| 'idle' \| 'visible' \| 'interact' \| \`media:${string}\`` | `'load'` | When the island's chunk hydrates. See the trigger matrix below.                         |
+| `name`    | `string`                                                             | _none_   | Emits `data-pi-name` during SSR for named `mountIslands()` / `observeIslands()` lookup. |
 
 ### `mountIslands(views, options?)`
 
 Client-side runtime that finds every `<purity-island>` wrapper in the
-document and schedules its hydration. Entries match by 1-based ID —
-the first island SSR-rendered on the page is `views[0]`, the second
-is `views[1]`, and so on.
+document and schedules its hydration. `views` can be either a positional
+array (matching 1-based `data-pi-id`, where the first SSR-rendered island
+is `views[0]`) or a named manifest object (`Record<string, IslandEntry>`
+matching each wrapper's `data-pi-name` so conditionally omitted islands
+never shift subsequent lookups). Lazy thunks are deduplicated in a
+module-level `WeakMap` across repeated instances and evicted on failure
+so retries can re-import. When an island lives inside a streamed
+`suspense()` boundary, its client root reads document-level
+`#__purity_resources*` keyed caches alongside island-local scripts
+without removing shared document scripts before sibling islands hydrate.
 
 Each entry can be either:
 
@@ -87,6 +95,25 @@ mountIslands([
 | --------- | ------------------------------------- | -------------------------- | ------------------------------------------------------------------ |
 | `root`    | `ParentNode`                          | `document.documentElement` | Scope the wrapper scan to a subtree. Useful for tests.             |
 | `onMount` | `(id: number, root: Element) => void` | _none_                     | Called once per island after `hydrate()` returns. Instrumentation. |
+
+### `observeIslands(views, options?)`
+
+Stream-aware wrapper around `mountIslands()`. Scans `root` immediately,
+then installs a `MutationObserver` so `<purity-island>` subtrees swapped in
+by progressive SSR chunks (`renderToStream`) hydrate as soon as their
+chunk arrives while slower boundaries remain pending. Requires a named
+manifest (`Record<string, IslandEntry>`) and throws on positional arrays
+so out-of-order chunks never misalign by SSR index. Returns a cleanup
+function and also accepts `signal?: AbortSignal`.
+
+```ts
+import { observeIslands } from '@purityjs/platform/islands';
+
+const stop = observeIslands(
+  { like: () => import('./islands/like.ts') },
+  { signal: navigationController.signal },
+);
+```
 
 ## The trigger matrix
 

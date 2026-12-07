@@ -68,6 +68,11 @@ export function consumeHydrationValue(key?: string): unknown {
   return hydrationCache[hydrationCursor++];
 }
 
+/** @internal Merge streamed per-boundary keyed entries without resetting prior cache state. */
+export function mergeHydrationCacheKeyed(keyed: Record<string, unknown>): void {
+  Object.assign((hydrationCacheByKey ??= Object.create(null)), keyed);
+}
+
 /** @internal Capture module-global resource hydration state before a root attempts adoption. */
 export function checkpointHydrationCache(): () => void {
   const values = hydrationCache;

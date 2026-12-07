@@ -138,6 +138,36 @@
       },
       "import": "./dist/islands.js",
       "require": "./dist/islands.cjs"
+    },
+    "./streaming": {
+      "purity-server": {
+        "development": {
+          "node": {
+            "types": "./dist/streaming.d.ts",
+            "import": "./dist/streaming.js",
+            "require": "./dist/streaming.cjs"
+          },
+          "default": "./src/streaming.ts"
+        },
+        "types": "./dist/streaming.d.ts",
+        "import": "./dist/streaming.js",
+        "require": "./dist/streaming.cjs"
+      },
+      "development": {
+        "node": {
+          "types": "./dist/streaming.d.ts",
+          "import": "./dist/streaming.js",
+          "require": "./dist/streaming.cjs"
+        },
+        "default": "./src/streaming.ts"
+      },
+      "types": "./dist/streaming.d.ts",
+      "browser": {
+        "import": "./dist/browser/streaming.js",
+        "require": "./dist/browser/streaming.cjs"
+      },
+      "import": "./dist/streaming.js",
+      "require": "./dist/streaming.cjs"
     }
   },
   "publishConfig": {

@@ -161,11 +161,8 @@ async function renderString(
   const request = options.request;
   // Fail fast if the caller is already gone — no point pushing a context
   // or invoking the user component. Mirrors fetch's pre-flight abort
-  // check. `signal.reason` defaults to a DOMException('…','AbortError')
-  // when AbortController.abort() is called without an argument.
-  if (signal?.aborted) {
-    throw abortReason(signal);
-  }
+  // check.
+  signal.throwIfAborted();
   const start = Date.now();
 
   const session = createRenderSession();
@@ -197,9 +194,7 @@ async function renderString(
     // Abort observed mid-render (a sibling fetch triggered the signal
     // while the synchronous render was running). Bail before we award
     // resources to a render no one is listening for.
-    if (signal?.aborted) {
-      throw abortReason(signal);
-    }
+    signal.throwIfAborted();
 
     if (ctx.pendingPromises.length === 0) {
       // Quiescent — no pending fetches triggered during this pass.
@@ -233,7 +228,7 @@ async function renderString(
     await awaitPass(ctx, start + timeout, signal, (id) => {
       if (id === undefined) timedOut = true;
     });
-    if (signal.aborted) throw abortReason(signal);
+    signal.throwIfAborted();
     if (timedOut) {
       throw new SSRTimeoutError(
         'render',
@@ -253,23 +248,4 @@ async function renderString(
     `[Purity] renderToString did not converge within ${MAX_PASSES} passes — ` +
       'a resource is likely creating new resources on every pass.',
   );
-}
-
-// Normalise the AbortSignal's reason into something throwable. Modern
-// runtimes (Node 18+, Bun, Deno, browsers) populate `signal.reason` with
-// a `DOMException('…','AbortError')` when `AbortController.abort()` is
-// called without an argument, or whatever value the caller passed. If
-// `reason` is missing (very old runtimes) we synthesise one so the
-// rejection still has `name === 'AbortError'` for the standard
-// `err.name === 'AbortError'` consumer pattern.
-function abortReason(signal: AbortSignal): unknown {
-  const reason = signal.reason;
-  if (reason !== undefined) return reason;
-  // Synthesised fallback.
-  if (typeof DOMException === 'function') {
-    return new DOMException('renderToString aborted', 'AbortError');
-  }
-  const err = new Error('renderToString aborted');
-  (err as Error & { name: string }).name = 'AbortError';
-  return err;
 }

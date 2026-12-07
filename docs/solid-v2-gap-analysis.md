@@ -48,7 +48,7 @@ Priorities reflect application impact, prerequisites and regression risk. They a
 | [SV2-005](#sv2-005) | Property-granular structured state and keyed adoption               | Partial / contract work — in progress (slice 1)                | P1       | W2                  |
 | [SV2-006](#sv2-006) | Reactive error fallback and retry/reset boundaries                  | Partial / contract work — in progress (slice 1)                | P1       | W1                  |
 | [SV2-007](#sv2-007) | Async transaction visibility and optimistic overlays                | Partial / contract work — in progress (slices 1–2)             | P1       | W2                  |
-| [SV2-008](#sv2-008) | Current keyed position and editing-state preservation               | Partial / contract work — in progress (slices 1–2)             | P1       | W2                  |
+| [SV2-008](#sv2-008) | Current keyed position and editing-state preservation               | Partial / contract work — in progress (slices 1–3)             | P1       | W2                  |
 | [SV2-009](#sv2-009) | Independent SSR boundary progress                                   | Partial / contract work — in progress (slice 1)                | P1       | W3                  |
 | [SV2-010](#sv2-010) | Interactivity during streaming and hydration source policies        | Partial / contract work — in progress (`#455`)                 | P1       | W3                  |
 | [SV2-011](#sv2-011) | Router, server functions and application composition                | Partial / contract work — in progress (`#457`, `9804386`)      | P2       | W4                  |
@@ -266,13 +266,13 @@ Solid / comparison references: [1](https://v2.solidjs.com/reference/solid-js/lif
 
 ### SV2-008 — Current keyed position and editing-state preservation
 
-**P1; Partial / contract work; open.** Prerequisites: SV2-002. Workload: W2.
+**P1; Partial / contract work; in progress (slices 1–3).** Prerequisites: SV2-002. Workload: W2.
 
 **Solid v2 target:** Custom-key For supplies item and current-index accessors; positional mode supplies an item accessor and fixed slot index.
 
-**Purity at the audited source:** each preserves keyed row identity and updates item accessors, but its renderer receives a creation-time numeric index. Position-keyed reuse is expressible with the index as key. Multi-root native movement was fixed in #291; focus preservation has a documented fallback limit.
+**Purity current implementation:** Slices 1–3 landed (#353, #370, #402): `each()` and `virtualEach()` preserve keyed row identity, update `item()` in place on same-ID object replacement, and pass a reactive third argument `position: () => number` across CSR, SSR, and hydration. Multi-root movement uses native `Element.prototype.moveBefore` when available (retaining focus and text selection) and `DocumentFragment` batch insertion as a documented fallback (retaining focus/selection for LIS-anchored/untouched rows while preserving DOM node identity and edited `<input>` values for moved rows). `multi-root.ts` + `virtual-browser-check.ts` exercise prepend, replace, rotate, reverse, mixed insert/removal, current-position actions, and exact-once `onDispose()` across both modes.
 
-**Application consequence:** Ordinal labels or position-based callbacks can become stale after a keyed reorder; editing focus needs a platform-specific contract.
+**Remaining acceptance:** Cross-engine CI verification (`npm run test:browser:virtual` on Chromium, Firefox, WebKit) and paired Solid v2 `For` notes.
 
 **Acceptance:**
 
@@ -280,7 +280,7 @@ Solid / comparison references: [1](https://v2.solidjs.com/reference/solid-js/lif
 - Cover both native moveBefore and fragment fallback with explicit focus/selection expectations.
 - Verify reorder does not dispose retained rows and removal/unmount releases owned work once.
 
-**Next bounded action:** Specify current-position usage and add the focused-editing scenario to existing production fixtures.
+**Next bounded action:** Confirm all three CI browser engines pass `npm run test:browser:virtual` and attach paired Solid v2 comparator notes.
 
 Purity evidence paths: [packages/core/src/control.ts](https://github.com/KoalaFacts/Purity/blob/58ff714a336ee1fb34a3d9f77f4e0601e64a2d8f/packages/core/src/control.ts) · [packages/core/tests/control.test.ts](https://github.com/KoalaFacts/Purity/blob/58ff714a336ee1fb34a3d9f77f4e0601e64a2d8f/packages/core/tests/control.test.ts) · [packages/core/tests/each-move-before.test.ts](https://github.com/KoalaFacts/Purity/blob/58ff714a336ee1fb34a3d9f77f4e0601e64a2d8f/packages/core/tests/each-move-before.test.ts) · [benchmark/tools/virtual-browser-check.ts](https://github.com/KoalaFacts/Purity/blob/58ff714a336ee1fb34a3d9f77f4e0601e64a2d8f/benchmark/tools/virtual-browser-check.ts) · [docs/reactivity.md](https://github.com/KoalaFacts/Purity/blob/58ff714a336ee1fb34a3d9f77f4e0601e64a2d8f/docs/reactivity.md).
 

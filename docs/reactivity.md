@@ -59,7 +59,16 @@ html`
 `;
 ```
 
-The render callback receives an accessor for the current item. Call `todo()` inside a reactive slot so a changed item with the same key updates its text. For long scrollable lists, use `virtualEach` from `@purityjs/core/virtual`; Purity manages the visible range and spacers.
+The render callback receives three arguments: `(item, initialIndex, position)`.
+
+- `item()` is a reactive signal holding the current row value; when an update replaces same-key objects, calling `item()` inside reactive slots updates text/attributes in place without recreating the row's DOM nodes or discarding uncontrolled `<input>` values.
+- `position()` is a reactive signal holding the row's current zero-based index (`source` index for `virtualEach`), so ordinal labels and event handlers stay accurate after prepends, insertions, deletions, and reorders.
+
+### Focus preservation across keyed moves
+
+Purity uses the native `Element.prototype.moveBefore` API when the browser supports it so moved rows keep their DOM identity, active focus, and text selection range. On engines without native `moveBefore` (falling back to `DocumentFragment` batch insertion), rows untouched by the longest-increasing-subsequence (LIS) anchor — including prepends, same-key object replacements, and LIS-retained rows — preserve focus and selection, while moved rows preserve DOM node identity and `<input>` values but lose focus because fragment insertion detaches moved nodes. Removing a row or unmounting the list disposes each row's watchers and `onDispose()` callbacks once.
+
+For long scrollable lists, use `virtualEach` from `@purityjs/core/virtual`; Purity manages the visible range and spacers.
 
 ## Run an effect only when needed
 

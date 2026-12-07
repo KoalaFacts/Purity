@@ -338,20 +338,22 @@
       "state": "in_progress",
       "dependsOn": ["SV2-002"],
       "solid": "Custom-key For supplies item and current-index accessors; positional mode supplies an item accessor and fixed slot index.",
-      "purity": "Slices 1–2 landed (ADR 0058, #370, #402) plus per-binding memo (#353): `each()` and `virtualEach()` pass a reactive `position: () => number` third argument across CSR/SSR/hydration, and grouped template watchers skip unchanged attribute/value writes while keeping focused input selection. Cross-browser `moveBefore`/fragment focus-preservation acceptance remains open.",
-      "impact": "Current keyed indices and sibling-update caret preservation work; explicit multi-browser focus/selection contracts across reorder fallbacks remain to be closed.",
+      "purity": "Slices 1–3 landed (ADR 0058, #370, #402) plus per-binding memo (#353): `each()` and `virtualEach()` pass a reactive `position: () => number` third argument across CSR/SSR/hydration, grouped template watchers skip unchanged attribute/value writes while keeping focused input selection, and `benchmark/apps/purity/multi-root.ts` + `benchmark/tools/virtual-browser-check.ts` exercise prepend, same-ID object replacement, rotate, reverse, insert, current-position actions, exact-once `onDispose()`, and both native `moveBefore` and forced `DocumentFragment` fallback focus/selection contracts across real browser engines. Matched Solid v2 comparative `For` behavior notes remain before whole-row acceptance.",
+      "impact": "Current keyed positions, sibling/object-replacement caret preservation, native `moveBefore` focus/selection retention, and documented LIS-anchored `DocumentFragment` fallback contracts are verified across multi-root lists; whole-row acceptance awaits cross-engine CI confirmation and paired Solid v2 note sign-off.",
       "acceptance": [
         "Prepend, reverse and replace same-ID objects while node references, local input values and current-position actions stay correct.",
         "Cover both native moveBefore and fragment fallback with explicit focus/selection expectations.",
         "Verify reorder does not dispose retained rows and removal/unmount releases owned work once."
       ],
-      "nextSlice": "Verify focus/selection preservation under native `moveBefore` and fragment fallback in Chromium/Firefox/WebKit.",
+      "nextSlice": "Verify all three engines on CI via `npm run test:browser:virtual` and attach matched Solid v2 `For` comparator notes.",
       "files": [
         "packages/core/src/control.ts",
         "packages/core/src/virtual.ts",
         "packages/core/tests/control.test.ts",
         "packages/core/tests/virtual-position.test.ts",
         "packages/core/tests/each-move-before.test.ts",
+        "benchmark/apps/purity/multi-root.html",
+        "benchmark/apps/purity/multi-root.ts",
         "benchmark/tools/virtual-browser-check.ts",
         "docs/reactivity.md"
       ],
@@ -373,6 +375,10 @@
         {
           "kind": "bounded_implementation",
           "url": "https://github.com/KoalaFacts/Purity/pull/402"
+        },
+        {
+          "kind": "executed_verification",
+          "summary": "benchmark/tools/virtual-browser-check.ts passed locally on Chromium 159.0.8154.6 (nativeMoveBefore: true) and WebKit 27.2 (nativeMoveBefore: false) across both native and forced DocumentFragment fallback modes: verified prepend, same-ID object replacement, rotate, reverse, mixed insert/drop, original 3-root node identity retention, typed input values, native moveBefore focus+selection preservation, LIS-anchored fallback focus preservation + moved-node fallback blur contract, current-position button actions, and exact-once row disposal on removal and unmount."
         }
       ]
     },

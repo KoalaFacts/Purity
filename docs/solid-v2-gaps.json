@@ -469,22 +469,25 @@
       "title": "Router, server functions and application composition",
       "kind": "partial",
       "priority": "P2",
-      "state": "open",
+      "state": "in_progress",
       "dependsOn": ["SV2-004", "SV2-007"],
       "solid": "Compare the named v2 router, web server-function support and Vite start-mode stack. SolidStart 2.1.0 targets Solid 1 and is excluded from this v2 baseline.",
-      "purity": "Route manifests, layouts, loaders, cancellation, native/enhanced forms, server actions and invalidation exist. The mixed-delivery starter deliberately uses document navigation; applications assemble SPA navigation when wanted.",
-      "impact": "A team needs a coherent installed application journey, not a list of separate primitives.",
+      "purity": "Route manifests, layouts, loaders, cancellation, native/enhanced forms, server actions, targeted query invalidation, and explicit SPA navigation opt-in (`configureNavigation` + keyed `each(() => [routeKey()])` + `asyncRoute`) work together in an installed `--app` application (`packages/cli/scripts/app-composition-smoke.ts`, `npm run test:browser:app-composition`), with `docs/server-rendering.md` documenting when to choose document vs SPA navigation and `packages/router/src/async-route.ts` restricting client loader `3xx` redirects to `http:` / `https:` URLs (unsafe or malformed `Location` headers fall through safely).",
+      "impact": "Proves one coherent installed `--app` consumer across no-JS POST/PRG, enhanced form field errors/focus/retry/invalidation, layout+page header/cookie merge, HTTP 404/302/500/403 contracts, nested `/admin/_404`, back/forward params/search, stale-loader cancellation, and server-only stripping with pinned Solid v2 comparator metadata (`benchmark/solid-v2/sv2-011-app-composition-report.json`); a side-by-side Solid v2 runtime comparison and full CI cross-browser verification remain before whole-row acceptance.",
       "acceptance": [
         "Run back/forward, stale navigation, route errors/redirects/statuses and header handling in the same installed application.",
         "Verify no-JS POST, enhanced field errors/retry/input retention, write invalidation and server-only stripping.",
         "Choose document or SPA navigation explicitly and pin the v2-compatible ecosystem packages used for comparison."
       ],
-      "nextSlice": "Use one realistic installed application for matched navigation and mutation acceptance.",
+      "nextSlice": "Verify all three engines on CI via `npm run test:browser:app-composition` and run a matched side-by-side W4 runtime comparison against the pinned Solid 2.0.0-rc.18 + `@solidjs/router@2.0.0-next.42` tuple.",
       "files": [
         "packages/router/src/async-route.ts",
+        "packages/router/tests/async-route.test.ts",
         "packages/router/src/router-configure.ts",
         "packages/cli/template/app/src/entry.server.ts",
         "packages/cli/scripts/app-actions-smoke.ts",
+        "packages/cli/scripts/app-composition-smoke.ts",
+        "benchmark/solid-v2/sv2-011-app-composition-report.json",
         "docs/server-rendering.md"
       ],
       "solidSources": [
@@ -493,7 +496,12 @@
         "https://v2.solidjs.com/reference/vite-plugin-solid"
       ],
       "workload": "W4",
-      "evidence": []
+      "evidence": [
+        {
+          "kind": "executed_verification",
+          "summary": "npm test -w @purityjs/router (13 files, 263/263 passed incl. SV2-011 client 3xx redirect protocol guard in packages/router/tests/async-route.test.ts), npm run typecheck -w @purityjs/router passed, npm run check:bundle passed (router 14,937 raw / 5,416 gzip / 4,811 Brotli vs 6,016/5,376; runtime-all 52,523/46,437 vs 52,736/46,464; 0 budget raises), npm run test:browser:app-composition passed locally on Chromium and WebKit (8 candidate tarballs via purity app --app, zero SV2_011_SERVER_SECRET_MARKER in client assets, HTTP layout+page header/cookie merge + 404/302/500/403, no-JS 422/303 PRG, enhanced 422 focus+retry+targeted ['notes'] invalidation, SPA /items/1 -> /items/2 -> /items/2?tab=details + goBack/goForward + /broken -> back + /admin/missing + stale /slow cancellation while preserving outer #shell-note node identity, report archived at benchmark/solid-v2/sv2-011-app-composition-report.json)"
+        }
+      ]
     },
     {
       "id": "SV2-012",

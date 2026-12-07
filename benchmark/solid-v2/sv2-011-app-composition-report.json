@@ -1,0 +1,62 @@
+{
+  "schemaVersion": 1,
+  "gap": "SV2-011",
+  "scope": "Outside-monorepo CLI --app installed-tarball composition: explicit opt-in SPA navigation, back/forward, same-pattern param/search updates, stale-loader abort, nested error/404, HTTP header/cookie merge, no-JS POST, enhanced form retry/invalidation & server stripping",
+  "sourceRef": "67ed6bc6a249c710482e492e6606ecd07874458a",
+  "node": "v24.22.1",
+  "candidateVersion": "0.6.0",
+  "packages": [
+    "@purityjs/core",
+    "@purityjs/signals",
+    "@purityjs/compiler",
+    "@purityjs/platform",
+    "@purityjs/router",
+    "@purityjs/ssr",
+    "@purityjs/vite-plugin",
+    "@purityjs/cli"
+  ],
+  "navigationMode": {
+    "starterDefault": "document",
+    "verifiedAppChoice": "spa",
+    "note": "Scaffolded --app starter defaults to document navigation; this app explicitly opts into configureNavigation() + keyed each() routeKey() outlet for in-app navigation and cancellation."
+  },
+  "pinnedSolidV2Comparator": {
+    "baseline": "Solid 2.0.0-rc.18",
+    "appFixturePackages": {
+      "@solidjs/babel-plugin": "2.0.0-rc.18",
+      "@solidjs/compiler": "2.0.0-rc.18",
+      "@solidjs/router": "2.0.0-next.42",
+      "@solidjs/signals": "2.0.0-rc.18",
+      "@solidjs/vite-plugin": "3.0.0-next.51",
+      "@solidjs/web": "2.0.0-rc.18",
+      "solid-js": "2.0.0-rc.18",
+      "vite": "8.3.5"
+    },
+    "benchmarkComparatorPackages": {
+      "solid-js": "2.0.4",
+      "@solidjs/web": "2.0.4",
+      "@solidjs/signals": "2.0.4",
+      "@solidjs/vite-plugin": "3.0.1"
+    },
+    "excluded": ["@solidjs/start@2.1.0 (targets Solid 1, excluded from v2 baseline)"]
+  },
+  "serverOnlyStrippingPassed": true,
+  "clientAssetCount": 10,
+  "httpChecks": {
+    "layoutAndPageHeaderMerge": true,
+    "itemMissing404": true,
+    "loaderRedirect302": true,
+    "loaderError500": true,
+    "nestedNotFound404": true,
+    "crossOriginAction403": true
+  },
+  "browserEngines": ["chromium"],
+  "journeys": [
+    "HTTP/SSR: layout + page header/cookie merge (Set-Cookie multi-append, X-Shared page override), status 404 from routeData, 302 Response redirect, 500 error boundary, root vs nested /admin/_404, 403 cross-origin POST guard",
+    "No-JS: invalid POST -> 303/?error=1 -> status 422 role=alert + aria-invalid=true; valid POST -> 303 PRG redirect + persisted count increment",
+    "Enhanced SPA: outer #shell-note DOM identity & unsaved draft preserved; invalid 422 retains focus & input; aborted action retries with preserved input and invalidates only [notes] query; /items/1 -> /items/2 -> /items/2?tab=details + goBack/goForward + /broken -> back + /admin/missing + stale /slow cancellation; zero console/page errors"
+  ],
+  "notClaimed": [
+    "Does not run a side-by-side Solid 2.0.0-rc.18 + @solidjs/router@2.0.0-next.42 server-function runtime comparison; pinned versions are recorded here for matched W4 benchmarking"
+  ]
+}

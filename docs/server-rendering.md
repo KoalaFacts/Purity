@@ -52,6 +52,32 @@ generated app uses normal document navigation so the browser receives each
 page's HTTP status and headers. Server pages stream the shell first, then
 deferred `suspense()` regions. Static pages continue to render at build time.
 
+### Choosing document vs SPA navigation
+
+The `--app` starter defaults to document navigation across multi-page routes so
+HTTP status codes, response headers, cookies, and full document CSP headers work
+without client routing setup.
+
+When an application intentionally wants client-side SPA transitions that keep
+an outer shell DOM and unsaved input state intact, opt in explicitly in your
+root shell and client entry:
+
+- Call `configureNavigation({ scroll: false, transitions: false })` (or your
+  chosen navigation policy) in client startup so internal `<a href>` links
+  intercept navigation on the client.
+- Render the matched route inside a keyed `each(() => [routeKey()], () => renderMatchedRoute(), (k) => k)`
+  outlet using `asyncRoute(...)` with manifest loaders so param/search changes,
+  back/forward history, `errorBoundary`, `notFoundChain`, and stale-loader
+  cancellation compose inside one shell.
+- Pass `enhanceForms(root)` on the shell root for in-place progressive form
+  validation, input/focus retention, and targeted query invalidation (`{ invalidate }`),
+  while keeping native `<form method="post">` `303` / `422` document fallbacks
+  intact when JavaScript is disabled.
+- Client-side `asyncRoute()` loader `3xx` `Response` redirects only follow
+  `http:` / `https:` URLs; unsafe schemes (`javascript:`, `data:`, `vbscript:`)
+  or malformed `Location` headers fall through safely to route error/non-redirect
+  handling.
+
 ### Slow readers and stream buffering
 
 `renderToStream()` and `renderToStreamResponse()` honor reader demand: their

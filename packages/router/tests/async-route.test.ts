@@ -973,3 +973,78 @@ describe('asyncRoute — audit-v2 tokened loaderData balance', () => {
     expect(loaderDataStackDepth()).toBe(0);
   });
 });
+
+describe('asyncRoute — client loader redirect protocol guard (SV2-011)', () => {
+  it('blocks unsafe or malformed client 3xx Location redirects and falls back without navigating', async () => {
+    const navErr = vi.spyOn(console, 'error').mockImplementation(() => {});
+    for (const [label, location] of [
+      ['javascript', 'javascript:alert(1)'],
+      ['data', 'data:text/html,x'],
+      ['vbscript', 'vbscript:msgbox(1)'],
+      ['malformed', 'http://[::1'],
+    ] as const) {
+      const boundaryCalled = vi.fn((err: unknown) =>
+        document.createTextNode(`boundary:${(err as Response).status}`),
+      );
+      const entry: AsyncRouteEntry = {
+        pattern: `/unsafe-${label}`,
+        filePath: `unsafe-${label}.ts`,
+        hasLoader: true,
+        layouts: [],
+        importFn: async () => ({
+          default: () => document.createTextNode('never'),
+          loader: () =>
+            new Response(`${label}-body`, { status: 302, headers: { Location: location } }),
+        }),
+        errorBoundary: {
+          filePath: '_error.ts',
+          importFn: async () => ({ default: boundaryCalled }),
+        },
+      };
+      const { root } = mountRoute(entry, new Request('http://localhost/'));
+      await vi.waitFor(() => expect(root.textContent).toBe('boundary:302'));
+      expect(boundaryCalled).toHaveBeenCalledTimes(1);
+    }
+
+    // Without an error boundary, an unsafe redirect renders response text rather than navigating.
+    const noBoundaryEntry: AsyncRouteEntry = {
+      pattern: '/unsafe-noboundary',
+      filePath: 'unsafe-noboundary.ts',
+      hasLoader: true,
+      layouts: [],
+      importFn: async () => ({
+        default: () => document.createTextNode('never'),
+        loader: () =>
+          new Response('safe-fallback-text', {
+            status: 303,
+            headers: { Location: 'javascript:alert(2)' },
+          }),
+      }),
+    };
+    const { root: noBoundaryRoot } = mountRoute(noBoundaryEntry, new Request('http://localhost/'));
+    await vi.waitFor(() => expect(noBoundaryRoot.textContent).toBe('safe-fallback-text'));
+    expect(navErr).not.toHaveBeenCalled();
+
+    // Valid relative or http(s) redirects attempt navigation without invoking the error boundary.
+    const safeBoundary = vi.fn(() => document.createTextNode('unexpected'));
+    const safeEntry: AsyncRouteEntry = {
+      pattern: '/safe-redirect',
+      filePath: 'safe-redirect.ts',
+      hasLoader: true,
+      layouts: [],
+      importFn: async () => ({
+        default: () => document.createTextNode('never'),
+        loader: () =>
+          new Response('should-not-render', { status: 302, headers: { Location: '/target?ok=1' } }),
+      }),
+      errorBoundary: {
+        filePath: '_error.ts',
+        importFn: async () => ({ default: safeBoundary }),
+      },
+    };
+    const { root: safeRoot } = mountRoute(safeEntry, new Request('http://localhost/from'));
+    await new Promise((done) => setTimeout(done, 20));
+    expect(safeBoundary).not.toHaveBeenCalled();
+    expect(safeRoot.textContent).toBe('');
+  });
+});

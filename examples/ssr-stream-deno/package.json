@@ -6,6 +6,7 @@
   "type": "module",
   "scripts": {
     "build": "cross-env NODE_OPTIONS=--conditions=development vp build --logLevel info",
+    "test:compat": "node scripts/verify-deno-bundle.mjs",
     "dev": "npm run build && deno run --allow-net dist/serve.js",
     "deploy": "echo 'Push dist/serve.js (built via npm run build) to Deno Deploy.'"
   },

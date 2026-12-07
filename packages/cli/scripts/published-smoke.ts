@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 // Exercise the published CLI and packages from outside the monorepo.
 import assert from 'node:assert/strict';
+import { createHash } from 'node:crypto';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
 import { createServer } from 'node:net';
@@ -13,7 +14,7 @@ import { browserEngines } from '../../../benchmark/tools/browser-engines.ts';
 const npmCli = process.env.npm_execpath;
 if (!npmCli) throw new Error('Run this check through npm run test:published-cli');
 
-type Mode = 'client' | 'ssr';
+type Mode = 'client' | 'ssr' | 'app';
 const basePackages = ['@purityjs/cli', '@purityjs/core', '@purityjs/ssr', '@purityjs/vite-plugin'];
 const splitPackages = [
   '@purityjs/signals',
@@ -136,6 +137,34 @@ async function checkBrowser(
     const page = await browser.newPage();
     const errors: string[] = [];
     page.on('pageerror', (error) => errors.push(error.message));
+    if (mode === 'app') {
+      const aboutRes = await page.goto(new URL('about', url).href, { waitUntil: 'networkidle' });
+      assert.equal(aboutRes?.status(), 200);
+      await page.locator('h1').filter({ hasText: 'About' }).waitFor();
+      const greetingRes = await page.goto(new URL('greeting', url).href, {
+        waitUntil: 'networkidle',
+      });
+      assert.equal(greetingRes?.status(), 200);
+      await page.getByLabel('Your name').fill('   ');
+      const invalidRes = page.waitForResponse(
+        (r) => r.request().method() === 'POST' && r.url().endsWith('/actions/greet'),
+      );
+      await page.getByRole('button', { name: 'Send greeting' }).click();
+      assert.equal((await invalidRes).status(), 422);
+      await page.getByRole('alert').waitFor();
+      assert.equal(await page.getByLabel('Your name').getAttribute('aria-invalid'), 'true');
+      await page.getByLabel('Your name').fill('Ada');
+      await page.getByRole('button', { name: 'Send greeting' }).click();
+      await page.waitForFunction(
+        () => document.querySelector('[data-purity-form-status]')?.textContent === 'Hello, Ada!',
+      );
+      assert.equal(await page.getByRole('status').textContent(), 'Hello, Ada!');
+      assert.deepEqual(errors, []);
+      console.log(
+        `${mode} ${browserType.name()}: mixed-delivery --app greeting enhancement passed`,
+      );
+      return;
+    }
     let releaseScripts: (() => void) | undefined;
     if (expectNodeRetention) {
       const scriptsReleased = new Promise<void>((resolve) => {
@@ -202,6 +231,7 @@ async function checkProject(
   root: string,
   mode: Mode,
   versions: Map<string, string>,
+  lockfiles: Map<Mode, string>,
 ): Promise<void> {
   const name = `purity-smoke-${mode}`;
   await runNpm(
@@ -212,7 +242,7 @@ async function checkProject(
       '--',
       'purity',
       name,
-      ...(mode === 'ssr' ? ['--ssr'] : []),
+      ...(mode === 'ssr' ? ['--ssr'] : mode === 'app' ? ['--app'] : []),
     ],
     root,
   );
@@ -222,16 +252,23 @@ async function checkProject(
     dependencies: Record<string, string>;
     devDependencies: Record<string, string>;
   };
-  const directPackages = [
-    '@purityjs/core',
-    '@purityjs/vite-plugin',
-    ...(mode === 'ssr' ? ['@purityjs/ssr'] : []),
-  ];
+  const directPackages =
+    mode === 'app'
+      ? [
+          '@purityjs/core',
+          '@purityjs/router',
+          '@purityjs/platform',
+          '@purityjs/ssr',
+          '@purityjs/vite-plugin',
+        ]
+      : ['@purityjs/core', '@purityjs/vite-plugin', ...(mode === 'ssr' ? ['@purityjs/ssr'] : [])];
   for (const pkg of directPackages) {
     const spec = manifest.dependencies[pkg] ?? manifest.devDependencies[pkg];
     assert.ok(spec && !spec.startsWith('file:'), `${pkg} must come from npm`);
   }
   await runNpm(['install', '--no-audit', '--no-fund'], project);
+  const lockBytes = await readFile(join(project, 'package-lock.json'));
+  lockfiles.set(mode, createHash('sha256').update(lockBytes).digest('hex'));
   for (const pkg of directPackages) {
     const installed = JSON.parse(
       await readFile(join(project, 'node_modules', ...pkg.split('/'), 'package.json'), 'utf8'),
@@ -271,14 +308,14 @@ async function checkProject(
   const url = `http://127.0.0.1:${port}/`;
   const args = [
     'run',
-    mode === 'ssr' && manifest.scripts.start ? 'start' : 'preview',
+    mode !== 'client' && manifest.scripts.start ? 'start' : 'preview',
     ...(mode === 'client'
       ? ['--', '--host', '127.0.0.1', '--port', String(port), '--strictPort']
       : []),
   ];
   const preview = spawn(process.execPath, [npmCli!, ...args], {
     cwd: project,
-    env: { ...npmEnv, ...(mode === 'ssr' ? { PORT: String(port) } : {}) },
+    env: { ...npmEnv, ...(mode !== 'client' ? { PORT: String(port) } : {}) },
     detached: process.platform !== 'win32',
     stdio: ['ignore', 'pipe', 'pipe'],
     windowsHide: true,
@@ -291,6 +328,19 @@ async function checkProject(
       assert.match(html, /shadowrootmode="open"/);
       assert.match(html, /Count:\s*<!--\[-->0<!--\]-->/);
       assert.match(html, /<button[^>]*>\+1<\/button>/);
+    } else if (mode === 'app') {
+      for (const [path, marker] of [
+        ['/', 'Purity app'],
+        ['/about', '<div id="app">'],
+        ['/time', '<main'],
+        ['/posts/hello', '<main'],
+        ['/greeting', 'data-purity-enhance'],
+      ] as const) {
+        const res = await fetch(new URL(path, url));
+        assert.equal(res.status, 200, `Expected 200 on ${path}`);
+        const text = await res.text();
+        assert.ok(text.includes(marker), `Expected "${marker}" in ${path}`);
+      }
     }
     // 0.2.3 predates the AOT DSD fix; releases from 0.2.4 must retain nodes.
     const versionParts = /^(\d+)\.(\d+)\.(\d+)/.exec(versions.get('@purityjs/core')!);
@@ -315,11 +365,18 @@ assert.ok(
 );
 try {
   const versions = new Map<string, string>();
+  const integrities = new Map<string, string>();
+  const lockfiles = new Map<Mode, string>();
   for (const pkg of basePackages) {
     const spec = requestedVersion ? `${pkg}@${requestedVersion}` : pkg;
     const version = (await runNpm(['view', spec, 'version', '--prefer-online'], root)).trim();
     assert.match(version, /^\d+\.\d+\.\d+(?:-[\w.-]+)?$/, `Invalid npm version for ${pkg}`);
+    const integrity = (
+      await runNpm(['view', `${pkg}@${version}`, 'dist.integrity', '--prefer-online'], root)
+    ).trim();
+    assert.ok(integrity.startsWith('sha'), `Missing dist.integrity for ${pkg}@${version}`);
     versions.set(pkg, version);
+    integrities.set(pkg, integrity);
   }
   // Releases before the package split have no separate signals/compiler/router/platform.
   const cliVersion = versions.get('@purityjs/cli')!;
@@ -329,14 +386,25 @@ try {
       const spec = requestedVersion ? `${pkg}@${requestedVersion}` : pkg;
       const version = (await runNpm(['view', spec, 'version', '--prefer-online'], root)).trim();
       assert.match(version, /^\d+\.\d+\.\d+(?:-[\w.-]+)?$/, `Invalid npm version for ${pkg}`);
+      const integrity = (
+        await runNpm(['view', `${pkg}@${version}`, 'dist.integrity', '--prefer-online'], root)
+      ).trim();
+      assert.ok(integrity.startsWith('sha'), `Missing dist.integrity for ${pkg}@${version}`);
       versions.set(pkg, version);
+      integrities.set(pkg, integrity);
     }
   }
   console.log(
-    `Published packages: ${[...versions].map(([pkg, version]) => `${pkg}@${version}`).join(', ')}`,
+    `Published packages: ${[...versions].map(([pkg, version]) => `${pkg}@${version} (${integrities.get(pkg)!.slice(0, 18)}...)`).join(', ')}`,
   );
-  await checkProject(root, 'client', versions);
-  await checkProject(root, 'ssr', versions);
+  await checkProject(root, 'client', versions, lockfiles);
+  await checkProject(root, 'ssr', versions, lockfiles);
+  if (major > 0 || minor >= 5) {
+    await checkProject(root, 'app', versions, lockfiles);
+  }
+  console.log(
+    `Published lockfile SHA-256: ${[...lockfiles].map(([m, sha]) => `${m}=${sha.slice(0, 16)}`).join(', ')}`,
+  );
 } finally {
   // Only remove the specific directory created by mkdtemp under the OS temp root.
   await rm(target, { recursive: true, force: true, maxRetries: 5, retryDelay: 500 });

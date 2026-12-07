@@ -39,25 +39,25 @@ Priorities reflect application impact, prerequisites and regression risk. They a
 
 `dependsOn` names prerequisites for **whole-row acceptance**, not a ban on starting a bounded slice. A correctness or evidence slice may run earlier when its own inputs are sufficient. In particular, finish the already active #294 before taking another implementation slice; SV2-001 remaining open does not block that repair.
 
-| ID                  | Work to close                                                       | Classification                                                        | Priority | Acceptance workload |
-| ------------------- | ------------------------------------------------------------------- | --------------------------------------------------------------------- | -------- | ------------------- |
-| [SV2-001](#sv2-001) | Frozen comparator and reproducible comparison inputs                | Evidence gap — in progress (`app-fixture`, `#430`)                    | P0       | W0                  |
-| [SV2-002](#sv2-002) | Reactive correctness, scheduling and effect observations            | Partial / contract work — in progress (`#294`/`#299`)                 | P0       | W0                  |
-| [SV2-003](#sv2-003) | Async derivation through the reactive graph                         | Partial / contract work — in progress (slices 1–2)                    | P1       | W1                  |
-| [SV2-004](#sv2-004) | Client loading, retained content and coordinated reveal             | Partial / contract work — in progress (slice 1)                       | P1       | W1                  |
-| [SV2-005](#sv2-005) | Property-granular structured state and keyed adoption               | Partial / contract work — in progress (slice 1)                       | P1       | W2                  |
-| [SV2-006](#sv2-006) | Reactive error fallback and retry/reset boundaries                  | Partial / contract work — in progress (slice 1)                       | P1       | W1                  |
-| [SV2-007](#sv2-007) | Async transaction visibility and optimistic overlays                | Partial / contract work — in progress (slices 1–2)                    | P1       | W2                  |
-| [SV2-008](#sv2-008) | Current keyed position and editing-state preservation               | Partial / contract work — in progress (slices 1–2)                    | P1       | W2                  |
-| [SV2-009](#sv2-009) | Independent SSR boundary progress                                   | Partial / contract work — in progress (slice 1)                       | P1       | W3                  |
-| [SV2-010](#sv2-010) | Interactivity during streaming and hydration source policies        | Partial / contract work — in progress (`#455`)                        | P1       | W3                  |
-| [SV2-011](#sv2-011) | Router, server functions and application composition                | Partial / contract work — in progress (`app-composition`, PR pending) | P2       | W4                  |
-| [SV2-012](#sv2-012) | Compiler-free client builds and complete CSP application evidence   | Evidence gap — in progress (`strictAot` + installed CSP smoke)        | P1       | W4                  |
-| [SV2-013](#sv2-013) | Source/owner diagnostics and predictable HMR                        | Partial / contract work — in progress (slice 1)                       | P2       | W4                  |
-| [SV2-014](#sv2-014) | Enforced public declaration and negative typing contracts           | Evidence gap — in progress (slices 1–5)                               | P1       | W0                  |
-| [SV2-015](#sv2-015) | Matched current runtime, allocation, retention and payload evidence | Evidence gap — in progress (`2026-12-03` snapshot)                    | P0       | W5                  |
-| [SV2-016](#sv2-016) | Published consumer, host and accessibility acceptance               | Evidence gap — open                                                   | P2       | W4                  |
-| [SV2-017](#sv2-017) | Public owner composition and external-source lifetime               | Partial / contract work — in progress (slices 1–2)                    | P2       | W1                  |
+| ID                  | Work to close                                                       | Classification                                                 | Priority | Acceptance workload |
+| ------------------- | ------------------------------------------------------------------- | -------------------------------------------------------------- | -------- | ------------------- |
+| [SV2-001](#sv2-001) | Frozen comparator and reproducible comparison inputs                | Evidence gap — in progress (`app-fixture`, `#430`)             | P0       | W0                  |
+| [SV2-002](#sv2-002) | Reactive correctness, scheduling and effect observations            | Partial / contract work — in progress (`#294`/`#299`)          | P0       | W0                  |
+| [SV2-003](#sv2-003) | Async derivation through the reactive graph                         | Partial / contract work — in progress (slices 1–2)             | P1       | W1                  |
+| [SV2-004](#sv2-004) | Client loading, retained content and coordinated reveal             | Partial / contract work — in progress (slice 1)                | P1       | W1                  |
+| [SV2-005](#sv2-005) | Property-granular structured state and keyed adoption               | Partial / contract work — in progress (slice 1)                | P1       | W2                  |
+| [SV2-006](#sv2-006) | Reactive error fallback and retry/reset boundaries                  | Partial / contract work — in progress (slice 1)                | P1       | W1                  |
+| [SV2-007](#sv2-007) | Async transaction visibility and optimistic overlays                | Partial / contract work — in progress (slices 1–2)             | P1       | W2                  |
+| [SV2-008](#sv2-008) | Current keyed position and editing-state preservation               | Partial / contract work — in progress (slices 1–2)             | P1       | W2                  |
+| [SV2-009](#sv2-009) | Independent SSR boundary progress                                   | Partial / contract work — in progress (slice 1)                | P1       | W3                  |
+| [SV2-010](#sv2-010) | Interactivity during streaming and hydration source policies        | Partial / contract work — in progress (`#455`)                 | P1       | W3                  |
+| [SV2-011](#sv2-011) | Router, server functions and application composition                | Partial / contract work — in progress (`#457`, `9804386`)      | P2       | W4                  |
+| [SV2-012](#sv2-012) | Compiler-free client builds and complete CSP application evidence   | Evidence gap — in progress (`strictAot` + installed CSP smoke) | P1       | W4                  |
+| [SV2-013](#sv2-013) | Source/owner diagnostics and predictable HMR                        | Partial / contract work — in progress (slice 1)                | P2       | W4                  |
+| [SV2-014](#sv2-014) | Enforced public declaration and negative typing contracts           | Evidence gap — in progress (slices 1–5)                        | P1       | W0                  |
+| [SV2-015](#sv2-015) | Matched current runtime, allocation, retention and payload evidence | Evidence gap — in progress (`2026-12-03` snapshot)             | P0       | W5                  |
+| [SV2-016](#sv2-016) | Published consumer, host and accessibility acceptance               | Evidence gap — in progress (`sv2-016`, PR pending)             | P2       | W4                  |
+| [SV2-017](#sv2-017) | Public owner composition and external-source lifetime               | Partial / contract work — in progress (slices 1–2)             | P2       | W1                  |
 
 All rows remain open at the broad acceptance level. That does **not** mean Purity has no implementation in those areas. The detailed rows credit existing behavior and the bounded fixes already delivered.
 
@@ -462,11 +462,11 @@ Solid / comparison references: [1](https://github.com/KoalaFacts/Purity/issues/2
 
 ### SV2-016 — Published consumer, host and accessibility acceptance
 
-**P2; Evidence gap; open.** Prerequisites: SV2-011, SV2-012, SV2-014. Workload: W4.
+**P2; Evidence gap; in progress.** Prerequisites: SV2-011, SV2-012, SV2-014. Workload: W4.
 
 **Solid v2 target:** Production-choice comparisons must name the actual package stack, hosts and accessibility journeys. No ecosystem-size or reliability ranking is inferred from package names.
 
-**Purity at the audited source:** The audited main is unreleased 0.5.0; registry 0.4.0 client/SSR and candidate tarball app checks have different scopes. Node deployment and isolated Edge checks exist. Per-host live evidence and specified assistive-technology journeys remain incomplete.
+**Purity progress:** [`published-smoke.ts`](../packages/cli/scripts/published-smoke.ts) (`npm run test:published-cli`) now verifies live npm (`0.5.2`) `client`, `ssr`, and mixed-delivery `--app` consumers with `dist.integrity` and lockfile SHA-256 checksums. [`sv2-016-acceptance.ts`](../packages/cli/scripts/sv2-016-acceptance.ts) (`npm run test:browser:sv2-016`) verifies in-place `0.5.2 -> 0.6.0` candidate tarball `--app` upgrades, Node host contracts, local Cloudflare Workers / Vercel Edge / Deno bundle compat checks (including mid-stream cancel checks), and real upgraded `--app` multi-engine `axe-core` + keyboard-only + `320px`/`200%` + emulated `forced-colors` checks (passing locally on Chromium and WebKit, archived in [`sv2-016-consumer-host-a11y-report.json`](../benchmark/solid-v2/sv2-016-consumer-host-a11y-report.json)). Post-publish `0.6.0` npm registry smoke, live remote Edge/Workers deployments, and real NVDA/VoiceOver/400% zoom/OS High Contrast runs remain open before whole-row acceptance.
 
 **Application consequence:** Repository success alone does not establish a usable upgrade and deployment path for the version customers install.
 

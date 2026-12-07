@@ -102,8 +102,26 @@ try {
     }
     console.log(`Edge isolate ${path}: ${chunks.length} chunks; response assertions passed`);
   }
+  // Mid-stream reader cancellation on /stream stops before resolving the deferred boundary.
+  const cancelRes = await runtime.dispatchFetch('https://example.test/stream');
+  const cancelReader = cancelRes.body.getReader();
+  const cancelDecoder = new TextDecoder();
+  let cancelledHtml = '';
+  while (true) {
+    const { value, done } = await cancelReader.read();
+    if (done) break;
+    cancelledHtml += cancelDecoder.decode(value, { stream: true });
+    if (cancelledHtml.includes('loading the slow region')) {
+      await cancelReader.cancel('client-disconnect');
+      break;
+    }
+  }
+  assert.ok(cancelledHtml.includes('loading the slow region'));
+  assert.ok(!cancelledHtml.includes('Vercel Edge runs on V8 isolates'));
   const cli = JSON.parse(await readFile(exampleRequire.resolve('vercel/package.json'), 'utf8'));
-  console.log(`Vercel ${cli.version}: EdgeFunction builder and isolated streaming checks passed`);
+  console.log(
+    `Vercel ${cli.version}: EdgeFunction builder, streaming, and stream cancel checks passed`,
+  );
 } finally {
   await rm(scratch, { recursive: true, force: true });
 }

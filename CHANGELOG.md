@@ -31,6 +31,25 @@
 
 ### Added
 
+- Published consumer upgrade, host adapter compatibility, and upgraded `--app`
+  accessibility acceptance (`SV2-016`):
+  - [published-smoke.ts](./packages/cli/scripts/published-smoke.ts)
+    (`npm run test:published-cli`) now verifies live npm mixed-delivery
+    `--app` scaffolding alongside `client` and `ssr`, recording `dist.integrity`
+    and `package-lock.json` SHA-256 digests.
+  - Host compatibility scripts
+    ([verify-worker.mjs](./examples/ssr-stream-cf-workers/scripts/verify-worker.mjs),
+    [verify-edge.mjs](./examples/ssr-stream-vercel-edge/scripts/verify-edge.mjs),
+    [verify-deno-bundle.mjs](./examples/ssr-stream-deno/scripts/verify-deno-bundle.mjs))
+    verify zero `node:` imports and streaming/mid-stream cancellation locally and
+    in CI.
+  - [sv2-016-acceptance.ts](./packages/cli/scripts/sv2-016-acceptance.ts)
+    (`npm run test:browser:sv2-016`) verifies in-place `0.5.2 -> 0.6.0`
+    candidate tarball `--app` upgrades, Node host contracts, and multi-engine
+    `axe-core` / keyboard-only `422`+status / `320px` reflow / `200%` text-size /
+    emulated `forced-colors` checks, archived at
+    [benchmark/solid-v2/sv2-016-consumer-host-a11y-report.json](./benchmark/solid-v2/sv2-016-consumer-host-a11y-report.json).
+
 - Installed-app routing, mutation, and composition acceptance (`SV2-011`,
   [packages/cli/scripts/app-composition-smoke.ts](./packages/cli/scripts/app-composition-smoke.ts),
   `npm run test:browser:app-composition` in CI): scaffolds `purity app --app`

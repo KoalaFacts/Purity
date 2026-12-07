@@ -133,6 +133,16 @@ jobs:
       - name: Verify Vercel Edge builder and isolated streaming
         run: npm run test:compat -w examples/ssr-stream-vercel-edge
 
+      - name: 🏗️ Build and verify Cloudflare Workers SSR bundle
+        run: |
+          npm run build -w examples/ssr-stream-cf-workers
+          npm run test:compat -w examples/ssr-stream-cf-workers
+
+      - name: 🏗️ Build and verify Deno SSR bundle
+        run: |
+          npm run build -w examples/ssr-stream-deno
+          npm run test:compat -w examples/ssr-stream-deno
+
       - name: 🏗️ Build benchmark (verifies AOT compilation)
         # Runs the workspace Vite+ build — proves the AOT plugin compiles html`` templates.
         # Benchmark is a workspace member so deps are already installed.
@@ -237,3 +247,6 @@ jobs:
 
       - name: 🧪 Check strict-AOT lazy app and restrictive CSP
         run: npm run test:browser:strict-aot-csp
+
+      - name: 🧪 Check consumer upgrade, host adapters, and app accessibility
+        run: npm run test:browser:sv2-016

@@ -1379,4 +1379,67 @@ describe.each(renderers)('SV2-009 slice 2 nested streaming & reveal — $name', 
     expect(host.querySelector('#rb')?.textContent).toBe('REV-B-2');
     expect(vi.getTimerCount()).toBe(0);
   });
+
+  it('offsets real streamed islands without rewriting literal island tags inside textarea', async () => {
+    vi.useFakeTimers();
+    const labelA = state('SHELL-1');
+    const labelB = state('BOUNDARY-2');
+    const IslandA = island(() => clientHtml`<button id="sa-raw">${() => labelA()}</button>`);
+    const IslandB = island(() => clientHtml`<button id="sb-raw">${() => labelB()}</button>`);
+    const SSRIslandA = island(
+      () => ssrHtml`<button id="sa-raw"><!--[-->${() => labelA()}<!--]--></button>`,
+    );
+    const SSRIslandB = island(
+      () => ssrHtml`<button id="sb-raw"><!--[-->${() => labelB()}<!--]--></button>`,
+    );
+
+    const stream = await render(
+      () =>
+        ssrHtml`<main>${SSRIslandA()}${suspense(
+          () => {
+            const slow = delayed('RAW-DONE', 20);
+            return ssrHtml`<section>${() =>
+              slow()}${SSRIslandB()}<textarea id="raw-pi"><purity-island data-pi-id="1" data-pi-trigger="load"></textarea></section>`;
+          },
+          () => ssrHtml`<section>WAIT-RAW</section>`,
+        )}</main>`,
+      { boundaries: boundaryConcurrency(2) },
+    );
+
+    const reader = stream.getReader();
+    const decoder = new TextDecoder();
+    let out = decoder.decode((await reader.read()).value); // shell
+    const restPromise = (async () => {
+      let rest = '';
+      while (true) {
+        const { value, done } = await reader.read();
+        if (done) break;
+        rest += decoder.decode(value, { stream: true });
+      }
+      reader.releaseLock();
+      return rest + decoder.decode();
+    })();
+    await vi.advanceTimersByTimeAsync(25);
+    out += await restPromise;
+
+    applyStreamHtml(host, out);
+    expect(
+      host.querySelector('#sa-raw')?.closest('purity-island')?.getAttribute('data-pi-id'),
+    ).toBe('1');
+    expect(
+      host.querySelector('#sb-raw')?.closest('purity-island')?.getAttribute('data-pi-id'),
+    ).toBe('2');
+    expect((host.querySelector('#raw-pi') as HTMLTextAreaElement).value).toBe(
+      '<purity-island data-pi-id="1" data-pi-trigger="load">',
+    );
+
+    mountIslands([IslandA, IslandB]);
+    await Promise.resolve();
+    labelA('SHELL-1-UPD');
+    labelB('BOUNDARY-2-UPD');
+    await Promise.resolve();
+    expect(host.querySelector('#sa-raw')?.textContent).toBe('SHELL-1-UPD');
+    expect(host.querySelector('#sb-raw')?.textContent).toBe('BOUNDARY-2-UPD');
+    expect(vi.getTimerCount()).toBe(0);
+  });
 });

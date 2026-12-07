@@ -32,14 +32,14 @@
   `'collapsed'` fallbacks (isolating fallback children, deferring collapsed
   fallback children and inner `reveal()` groups until promotion, enforcing
   `inFlight + held <= limit`, promoting collapsed fallbacks as the cursor
-  advances, and pairing collision-free server `islandOffset` IDs with
-  `__purity_swap` document-order DOM re-indexing so neither fast islands nor
-  `'backwards'` leaders stall) with zero browser bytes in `core-loading`
-  (`2,568 / 2,330` B unchanged); `platform-islands` stays `3,119 / 2,713` B,
-  `core-ssr-bridge` measures `1,569 / 1,388` B (budget `1,664 / 1,408`),
-  `ssr-concurrency` measures `389 / 328` B (budget `448 / 384`), and the
-  server-only `ssr` entry measures `26,751` raw / `10,038` gzip / `9,077`
-  Brotli (budget `10,240 / 9,280`).
+  advances, and pairing a stream-shared `islandCounter` — without regex-rewriting
+  raw HTML — with `__purity_swap` document-order DOM re-indexing so neither fast
+  islands nor `'backwards'` leaders stall) with zero browser bytes in
+  `core-loading` (`2,568 / 2,330` B unchanged); `platform-islands` stays
+  `3,119 / 2,713` B, `core-ssr-bridge` measures `1,569 / 1,388` B (budget
+  `1,664 / 1,408`), `ssr-concurrency` measures `389 / 328` B (budget
+  `448 / 384`), and the server-only `ssr` entry measures `26,591` raw / `9,977`
+  gzip / `9,022` Brotli (budget `10,240 / 9,280`).
 
 - `transaction()` integration with `store()` drafts (`tx.update()` /
   `tx.optimisticUpdate()`) and `@purityjs/platform/actions` `optimistic()`

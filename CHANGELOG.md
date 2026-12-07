@@ -41,15 +41,19 @@
     `island(view, options)` (`data-pi-name`), named manifests
     (`Record<string, IslandEntry>`) in `mountIslands()`, `WeakMap` lazy-thunk
     deduplication with failure eviction, named-only `observeIslands()` with
-    `MutationObserver` + `AbortSignal` cleanup for streamed islands, read-only
-    document-level resource priming in `hydrate()` with island-local
-    precedence, and documented `'interact'` trusted-activation limits.
+    `MutationObserver` + `AbortSignal` cleanup and enclosing `<!--s:N-->`
+    boundary script binding (`islandResourceScripts`) for pre-swapped and
+    late-streamed islands, root-scoped `#__purity_resources*` shared resource
+    priming in `hydrate()` (isolated across independent SSR roots, read-only,
+    with island-local precedence), and documented `'interact'`
+    trusted-activation limits.
   - Added opt-in bundle budget entry `platform-streaming` (`2,368 / 2,112` B;
-    measured `2,225 / 1,987` B) without raising any existing budget (`core`
-    `12,160 / 11,007`, `core-runtime` `2,019 / 1,778`, `core-ssr-bridge`
-    `1,569 / 1,388`, `core-hydration-bridge` `2,484 / 2,205`,
-    `platform-islands` `3,419 / 3,036`, `ssr` `10,223 / 9,247`,
-    `runtime-all` `52,488 / 46,426`).
+    measured `2,339 / 2,082` B) without raising any existing budget (`core`
+    `12,221 / 11,077`, `core-runtime` `2,019 / 1,778`, `core-ssr-bridge`
+    `1,569 / 1,388`, `core-hydration-bridge` `2,572 / 2,294`,
+    `platform-islands` `3,441 / 3,059`, `ssr` `10,223 / 9,247`,
+    `runtime-all` `52,486 / 46,442`; core tarball total `464,086` B with
+    `+9,644` B headroom under `473,730` B).
 
 - Nested boundary independent streaming and streaming `reveal()` ordering groups
   ([ADR 0062](./docs/decisions/0062-independent-boundary-progress.md) `SV2-009`

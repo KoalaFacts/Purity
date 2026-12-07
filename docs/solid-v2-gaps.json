@@ -430,8 +430,8 @@
       "state": "in_progress",
       "dependsOn": ["SV2-009", "SV2-004"],
       "solid": "Hydration adopts server DOM and serialized state with explicit server/hybrid/client source policies. The selected streaming integration must be exercised for early interactivity.",
-      "purity": "ADR 0063 shipped `bootstrapModules` + `window.__purity_swap` `.p`/`.l` pending boundary hooks in `renderToStream()`/`renderToStreamResponse()`, opt-in `@purityjs/platform/streaming` (`hydrateStream`, `enableStreamingHydration`) adopting shell controls and fast out-of-order boundaries while slower boundaries remain pending (with `<input>` identity/value preservation, array/cyclic view hydration, reactive accessor slots, `each()` fragment-row ownership propagation, `#__purity_resources_N__` priming for 0 client refetches, owner error-boundary dispatch, mismatch warnings, and fresh-mount walk recovery), `island(view, { name })` + named manifests + `WeakMap` lazy-thunk deduplication with sync/async retry eviction + named-only `observeIslands()` (`MutationObserver` + `AbortSignal`) + read-only document `#__purity_resources*` priming in `hydrate()`, and documented `'interact'` trusted-activation limits.",
-      "impact": "Already-painted shells, fast out-of-order boundaries, and streamed/conditional islands become interactive before slower streamed boundaries complete without raising any existing bundle budget (`platform-streaming` added as an opt-in 2,368 / 2,112 B entry, measured 2,225 / 1,987 B; core tarball total 455,110 B with +18,620 B headroom); full main/CI verification and starter template adoption remain.",
+      "purity": "ADR 0063 shipped `bootstrapModules` + `window.__purity_swap` `.p`/`.l` pending boundary hooks in `renderToStream()`/`renderToStreamResponse()`, opt-in `@purityjs/platform/streaming` (`hydrateStream`, `enableStreamingHydration`) adopting shell controls and fast out-of-order boundaries while slower boundaries remain pending (with `<input>` identity/value preservation, array/cyclic view hydration, reactive accessor slots, `each()` fragment-row ownership propagation, `#__purity_resources_N__` priming for 0 client refetches, owner error-boundary dispatch, mismatch warnings, and fresh-mount walk recovery), `island(view, { name })` + named manifests + `WeakMap` lazy-thunk deduplication with sync/async retry eviction + named-only `observeIslands()` (`MutationObserver` + `AbortSignal` + enclosing `<!--s:N-->` boundary binding) + root-scoped `#__purity_resources*` priming in `hydrate()` (isolated across independent SSR roots), and documented `'interact'` trusted-activation limits.",
+      "impact": "Already-painted shells, fast out-of-order boundaries, and streamed/conditional islands become interactive before slower streamed boundaries complete without raising any existing bundle budget (`platform-streaming` added as an opt-in 2,368 / 2,112 B entry, measured 2,339 / 2,082 B; core tarball total 464,086 B with +9,644 B headroom under 473,730 B); full main/CI verification and starter template adoption remain.",
       "acceptance": [
         "With one boundary still pending, an already painted shell control and ready region respond correctly.",
         "Preserve node identity, pre-hydration input edits, resource fetch counts, nonce/CSP behavior and mismatch diagnostics.",
@@ -441,6 +441,7 @@
       "files": [
         "docs/decisions/0063-streaming-early-hydration.md",
         "packages/platform/src/streaming.ts",
+        "packages/core/src/hooks.ts",
         "packages/core/src/hydrate.ts",
         "packages/core/src/runtime/hydrate-runtime.ts",
         "packages/ssr/src/render-to-stream.ts",
@@ -459,7 +460,7 @@
       "evidence": [
         {
           "kind": "executed_verification",
-          "summary": "stream-early-hydration.test.ts (13/13), island-streaming.test.ts (8/8), island-mount.test.ts (48/48), strict-CSP Chromium blocked-stream run (sameNode: true, value: 'edited', fetches: 0, cspViolations: 0), platform-streaming 2,225/1,987 B (budget 2,368/2,112), runtime-all 52,488/46,426 B, ssr 10,223/9,247 B, core tarball 455,110 B (+18,620 B headroom)"
+          "summary": "stream-early-hydration.test.ts (13/13), island-streaming.test.ts (10/10), island-mount.test.ts (48/48), strict-CSP Chromium blocked-stream run (sameNode: true, value: 'edited', fetches: 0, cspViolations: 0), platform-streaming 2,339/2,082 B (budget 2,368/2,112), platform-islands 3,441/3,059 B, runtime-all 52,486/46,442 B, ssr 10,223/9,247 B, core tarball 464,086 B (+9,644 B headroom)"
         }
       ]
     },

@@ -25,6 +25,7 @@ import {
   getSuspenseHydrationHook,
   hydrate,
   hydratePendingCustomElements,
+  islandResourceScripts,
   mergeHydrationCacheKeyed,
   type MountResult,
   notifySlotNodesReplaced,
@@ -320,6 +321,25 @@ function failContext(ctx: ComponentContext, err: unknown): void {
   }
 }
 
+function pushIslandScript(el: Element, script: Element): void {
+  const list = islandResourceScripts.get(el);
+  if (list) {
+    if (!list.includes(script)) list.push(script);
+  } else {
+    islandResourceScripts.set(el, [script]);
+  }
+}
+
+function bindIslandScript(nodes: Node[], script: Element): void {
+  for (let i = 0; i < nodes.length; i++) {
+    const node = nodes[i]!;
+    if (!(node instanceof Element)) continue;
+    if (node.tagName === 'PURITY-ISLAND') pushIslandScript(node, script);
+    const nested = node.querySelectorAll('purity-island');
+    for (let j = 0; j < nested.length; j++) pushIslandScript(nested[j]!, script);
+  }
+}
+
 function finishMarkers(
   open: Comment,
   close: Comment,
@@ -332,7 +352,10 @@ function finishMarkers(
   open.parentNode?.removeChild(open);
   close.parentNode?.removeChild(close);
   notifySlotNodesReplaced(initialOwned, next);
-  if (clearInner || !hasIsland(next)) script?.remove();
+  if (script) {
+    if (!clearInner && hasIsland(next)) bindIslandScript(next, script);
+    else script.remove();
+  }
   return next;
 }
 

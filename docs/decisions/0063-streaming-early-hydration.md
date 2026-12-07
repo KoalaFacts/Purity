@@ -29,7 +29,7 @@
 ### 3. Opt-in incremental full-page `suspense()` hydration (`@purityjs/platform/streaming`)
 
 - Keep default `hydrate()` and `@purityjs/core/csr` free of streaming-boundary
-  marker deferral (`core` `12,160 / 11,007`, `core-runtime` `2,019 / 1,778`, `core-hydration-bridge` `2,484 / 2,205`, `core-csr` `7,600 / 6,885`, and `runtime-all` `52,488 / 46,426` stay within their unchanged budgets, and `@purityjs/core` retains positive tarball headroom). Provide the opt-in `@purityjs/platform/streaming` entry (budget `2,368 / 2,112`, measured `2,225 / 1,987` B)
+  marker deferral (`core` `12,221 / 11,077`, `core-runtime` `2,019 / 1,778`, `core-hydration-bridge` `2,572 / 2,294`, `core-csr` `7,600 / 6,885`, and `runtime-all` `52,486 / 46,442` stay within their unchanged budgets, and `@purityjs/core` retains `+9,644` B tarball headroom under `473,730` B). Provide the opt-in `@purityjs/platform/streaming` entry (budget `2,368 / 2,112`, measured `2,339 / 2,082` B)
   exporting `hydrateStream(container, component)` and `enableStreamingHydration(enabled?)`:
   - Scopes `setSuspenseHydrationHook` during `hydrateStream()` (and re-arms it for nested `suspense()` during incremental boundary callbacks without leaking to subsequent plain `hydrate()` calls), while checking `!captureHydratingSuspense` inside `inflateDeferred()` so pending `<!--s:N-->` markers survive root-fragment and shadow-root inflation.
 - During `hydrateStream()`, `suspense(view, fallback)` returns a `DeferredTemplate` whose hydration step locates its outer `<!--s:N-->` / `<!--/s:N-->` marker pair:
@@ -47,8 +47,8 @@
 - Extend `mountIslands(views, { root?, onMount? })` and add `observeIslands(views, { root?, onMount?, signal? })` in `@purityjs/platform/islands`:
   - `mountIslands()` accepts either positional arrays (`IslandEntry[]`) or named manifests (`Record<string, IslandEntry>` matched via `data-pi-name`), while `observeIslands()` requires a named manifest (`Record<string, IslandEntry>`) and throws on positional arrays so out-of-order chunks never misalign by index.
   - Both deduplicate lazy `() => import(...)` / loader thunks per `IslandEntry` in a module-level `WeakMap` (evicting rejected or `null` resolutions so retries succeed).
-  - `observeIslands()` runs an initial `mountIslands()` pass and attaches a `MutationObserver` on `root` (torn down by the returned cleanup function or `signal`) so newly swapped `<purity-island>` elements hydrate automatically while slower regions remain pending, while leaving `runtime-all` able to tree-shake the observer path.
-- In `hydrate.ts` (`prepareResourceHydrationCache`), when hydrating a `<purity-island>` root, merge document-level `#__purity_resources*` `keyed` entries (`closest('purity-island') === null`) alongside island-local scripts (island-local keys winning on collision) in read-only mode (document-level scripts are never removed by an individual island).
+  - `observeIslands()` runs an initial `mountIslands()` pass and attaches a `MutationObserver` on `root` (torn down by the returned cleanup function or `signal`), binding enclosing `<!--s:N-->` boundary resource scripts (`islandResourceScripts` `WeakMap`) both on initial scan (for already-swapped chunks) and on subsequent mutations while ignoring prior closed sibling boundaries, so newly swapped `<purity-island>` elements hydrate automatically while slower regions remain pending and `runtime-all` stays within its unchanged budget.
+- In `hydrate.ts` (`prepareResourceHydrationCache`), when hydrating a `<purity-island>` root, scope shared `#__purity_resources*` `keyed` lookup to the island's ancestor SSR root (direct children + consecutive adjacent scripts, without scanning the whole document or crossing into independent sibling roots) plus enclosing streamed boundary scripts from `islandResourceScripts`, merged read-only alongside island-local scripts (island-local keys winning on collision).
 
 ### 5. Trusted-activation limits
 

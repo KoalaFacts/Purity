@@ -205,6 +205,9 @@ export function setSuspenseHydrationHook(suspenseHook: CaptureSuspenseHydrationF
   captureHydratingSuspense = suspenseHook;
 }
 
+/** @internal Streamed boundary resource scripts associated with nested `<purity-island>` roots. */
+export const islandResourceScripts = new WeakMap<Element, Element[]>();
+
 // A custom element installs this when component() is registered. Resources
 // used outside custom elements need no CSS custom-state implementation.
 export let resourceStateBinder: ((name: string, accessor: () => unknown) => void) | null = null;

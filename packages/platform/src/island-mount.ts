@@ -39,10 +39,14 @@
 // server round-trips for shared state. See ADR 0038.
 // ---------------------------------------------------------------------------
 
-import { FAILED_HYDRATION, hydrate } from '@purityjs/core/hydration-bridge';
+import { FAILED_HYDRATION, hydrate, islandResourceScripts } from '@purityjs/core/hydration-bridge';
 import { getIslandBrand, ISLAND_TRIGGERS, type IslandTrigger } from './island.ts';
 
 const WRAPPER_SELECTOR = 'purity-island[data-pi-id]';
+const warn = (msg: string, ...args: unknown[]): void =>
+  console.warn('[Purity] mountIslands: ' + msg, ...args);
+const logErr = (msg: string, ...args: unknown[]): void =>
+  console.error('[Purity] mountIslands: ' + msg, ...args);
 
 /** A view function — what `island(...)` wraps. */
 type View = (...args: never[]) => unknown;
@@ -147,7 +151,7 @@ export function mountIslands(views: IslandManifest, options: MountIslandsOptions
     if (hydrated.has(el)) return;
     const id = Number(el.getAttribute('data-pi-id'));
     if (!Number.isInteger(id) || id < 1) {
-      console.warn('[Purity] mountIslands: skipping <purity-island> with invalid data-pi-id');
+      warn('invalid data-pi-id');
       return;
     }
     const name = byPosition ? null : el.getAttribute('data-pi-name');
@@ -157,8 +161,8 @@ export function mountIslands(views: IslandManifest, options: MountIslandsOptions
         ? (views as Readonly<Record<string, IslandEntry>>)[name]
         : undefined;
     if (typeof entry !== 'function') {
-      console.warn(
-        `[Purity] mountIslands: no view ${byPosition ? `at index ${id - 1}` : `named ${JSON.stringify(name)}`} for <purity-island data-pi-id="${id}">`,
+      warn(
+        `no view ${byPosition ? `at index ${id - 1}` : `named ${JSON.stringify(name)}`} for <purity-island data-pi-id="${id}">`,
       );
       return;
     }
@@ -176,27 +180,50 @@ export function mountIslands(views: IslandManifest, options: MountIslandsOptions
  * for newly inserted SSR islands streamed in later chunks. Requires a named
  * manifest (`{ name: view }`) so out-of-order chunks never misalign by index.
  */
+function bindBoundary(el: Element): void {
+  const doc = el.ownerDocument;
+  let list = islandResourceScripts.get(el);
+  for (let cur: Element | null = el; cur && cur !== doc.body; cur = cur.parentElement) {
+    for (let depth = 0, p = cur.previousSibling; p; p = p.previousSibling) {
+      if (p.nodeType !== 8) continue;
+      const d = (p as Comment).data;
+      if (d.startsWith('/s:')) depth++;
+      else if (d.startsWith('s:')) {
+        if (depth) depth--;
+        else {
+          const s = doc.getElementById(`__purity_resources_${d.slice(2)}__`);
+          if (s) {
+            if (!list) islandResourceScripts.set(el, (list = []));
+            if (!list.includes(s)) list.unshift(s);
+          }
+        }
+      }
+    }
+  }
+}
+
 export function observeIslands(
   views: Readonly<Record<string, IslandEntry>>,
   options: ObserveIslandsOptions = {},
 ): () => void {
   if (Array.isArray(views)) {
-    throw new Error(
-      '[Purity] observeIslands() requires a named manifest ({ name: view }); positional arrays cannot match out-of-order streamed islands.',
-    );
+    throw new Error('[Purity] observeIslands() requires a named manifest');
   }
   if (options.signal?.aborted) return () => {};
   const root = options.root ?? globalThis.document?.documentElement;
   if (!root) return () => {};
-  mountIslands(views, { root, onMount: options.onMount });
+  const scan = (target: ParentNode): void => {
+    if (target instanceof Element && target.matches(WRAPPER_SELECTOR)) bindBoundary(target);
+    for (const el of target.querySelectorAll(WRAPPER_SELECTOR)) bindBoundary(el);
+    mountIslands(views, { root: target, onMount: options.onMount });
+  };
+  scan(root);
   const MO = (globalThis as { MutationObserver?: typeof MutationObserver }).MutationObserver;
   if (typeof MO !== 'function') return () => {};
   const mo = new MO((records) => {
-    for (let i = 0; i < records.length; i++) {
-      const added = records[i]!.addedNodes;
-      for (let j = 0; j < added.length; j++) {
-        const node = added[j]!;
-        if (node instanceof Element) mountIslands(views, { root: node, onMount: options.onMount });
+    for (const r of records) {
+      for (const node of r.addedNodes) {
+        if (node instanceof Element) scan(node);
       }
     }
   });
@@ -224,9 +251,7 @@ function readTrigger(el: Element): IslandTrigger {
   if (raw.startsWith('media:') && raw.length > 'media:'.length) {
     return raw as `media:${string}`;
   }
-  console.warn(
-    `[Purity] mountIslands: unknown data-pi-trigger=${JSON.stringify(raw)}, falling back to 'load'.`,
-  );
+  warn(`unknown data-pi-trigger=${raw}`);
   return 'load';
 }
 
@@ -247,12 +272,12 @@ function scheduleHydration(
       try {
         onSettled?.(ready);
       } catch (err) {
-        console.error(`[Purity] mountIslands: interaction replay threw for island ${id}:`, err);
+        logErr('replay:', err);
       }
       try {
         done();
       } catch (err) {
-        console.error(`[Purity] mountIslands: onMount threw for island ${id}:`, err);
+        logErr(`onMount threw for island ${id}:`, err);
       }
     };
     resolveEntry(entry, id)
@@ -286,12 +311,12 @@ function scheduleHydration(
         } catch (err) {
           // A rejected adoption leaves the original SSR wrapper intact.
           // Release the scheduling claim so a corrected view can retry.
-          console.error('[Purity] mountIslands: hydrate() threw for island', el, err);
+          logErr('hydrate() threw', el, err);
           finish(false);
         }
       })
       .catch((err) => {
-        console.error(`[Purity] mountIslands: failed to resolve island ${id}:`, err);
+        logErr('resolve:', err);
         finish(false);
       });
   };
@@ -349,7 +374,7 @@ async function resolveLazyEntry(
     produced = entry();
   } catch (err) {
     onFail();
-    console.error(`[Purity] mountIslands: island ${id} thunk threw:`, err);
+    logErr(`island ${id} thunk threw:`, err);
     return null;
   }
   if (produced != null && typeof (produced as { then?: unknown }).then === 'function') {
@@ -357,7 +382,7 @@ async function resolveLazyEntry(
       produced = await (produced as Promise<unknown>);
     } catch (err) {
       onFail();
-      console.error(`[Purity] mountIslands: island ${id} import rejected:`, err);
+      logErr(`island ${id} import rejected:`, err);
       return null;
     }
   }
@@ -391,15 +416,10 @@ function unwrapModule(value: unknown, id: number): View | null {
       }
     }
     if (count === 1) return candidate;
-    console.warn(
-      `[Purity] mountIslands: island ${id} resolved to a module with ${count} function exports; ` +
-        'expected exactly one, or a `default` export. Returning null.',
-    );
+    warn(`island ${id} has ${count} function exports`);
     return null;
   }
-  console.warn(
-    `[Purity] mountIslands: island ${id} resolved to ${typeof value}; expected a function or module.`,
-  );
+  warn(`island ${id} expected a function or module`);
   return null;
 }
 
@@ -594,7 +614,7 @@ function waitForInteract(el: Element, run: (onSettled: (ready: boolean) => void)
         try {
           replay();
         } catch (err) {
-          console.error('[Purity] mountIslands: interaction replay failed:', err);
+          logErr('replay failed:', err);
         }
       });
     }
@@ -728,11 +748,11 @@ function waitForInteract(el: Element, run: (onSettled: (ready: boolean) => void)
     }
     start();
   };
-  el.addEventListener('pointerdown', start, { capture: true });
-  el.addEventListener('focusin', start, { capture: true });
-  el.addEventListener('keydown', onKeydown, { capture: true });
-  el.addEventListener('click', onClick, { capture: true });
-  el.addEventListener('submit', onSubmit, { capture: true });
+  el.addEventListener('pointerdown', start, true);
+  el.addEventListener('focusin', start, true);
+  el.addEventListener('keydown', onKeydown, true);
+  el.addEventListener('click', onClick, true);
+  el.addEventListener('submit', onSubmit, true);
   // submit is not composed, so a wrapper cannot see a form inside DSD.
   // Capture it in each open shadow root already rendered in the island.
   const roots: ParentNode[] = [el];
@@ -761,7 +781,7 @@ function waitForMedia(query: string, run: () => void): void {
     // function reference is detached from the global.
     mql = mm.call(g, query);
   } catch (err) {
-    console.warn(`[Purity] mountIslands: invalid media query ${JSON.stringify(query)}:`, err);
+    warn(`invalid media query ${JSON.stringify(query)}:`, err);
     waitForLoad(run);
     return;
   }

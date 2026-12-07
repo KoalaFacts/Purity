@@ -389,16 +389,16 @@ describe('SV2-010 — streaming islands, named manifests & activation limits', (
     docBoundary.textContent = JSON.stringify({
       keyed: { 'collision-key': 'from-document-boundary', 'doc-only': 'still-readable' },
     });
-    document.body.appendChild(docShell);
-    document.body.appendChild(docBoundary);
 
     appHost.innerHTML =
       '<purity-island data-pi-id="1" data-pi-name="pref" data-pi-trigger="load">' +
-      '<span id="local-val">from-island</span><span id="doc-val">still-readable</span>' +
+      '<span id="local-val"><!--[-->from-island<!--]--></span><span id="doc-val"><!--[-->still-readable<!--]--></span>' +
       '<script id="__purity_resources__" type="application/json">' +
       JSON.stringify({ ordered: ['island-ord'], keyed: { 'collision-key': 'from-island' } }) +
       '</script>' +
       '</purity-island>';
+    appHost.appendChild(docShell);
+    appHost.appendChild(docBoundary);
 
     let fetches = 0;
     const seen: Record<string, string | undefined> = {};
@@ -432,8 +432,118 @@ describe('SV2-010 — streaming islands, named manifests & activation limits', (
     expect(seen.local).toBe('from-island');
     expect(seen.docOnly).toBe('still-readable');
     expect(document.body.contains(docShell)).toBe(true);
-    docShell.remove();
-    docBoundary.remove();
+  });
+
+  it('isolates shared resource scripts across independent SSR roots', async () => {
+    const rootA = document.createElement('div');
+    const rootB = document.createElement('div');
+    document.body.appendChild(rootA);
+    document.body.appendChild(rootB);
+
+    const makeCard = (seen: string[], onFetch: () => void) =>
+      island(
+        () => {
+          const user = resource(
+            () => {
+              onFetch();
+              return Promise.resolve('fetched-client');
+            },
+            { key: 'user' },
+          );
+          const v = user();
+          if (v !== undefined) seen.push(v);
+          return html`<span class="u">${() => user() ?? ''}</span>`;
+        },
+        { name: 'user-card' },
+      );
+
+    try {
+      // 1. In-root scripts: each root reads its own `user` even when another root appears later.
+      rootA.innerHTML =
+        '<purity-island data-pi-id="1" data-pi-name="user-card" data-pi-trigger="load"><span class="u"><!--[-->root-a<!--]--></span></purity-island>' +
+        '<script id="__purity_resources__" type="application/json">{"keyed":{"user":"root-a"}}</script>';
+      rootB.innerHTML =
+        '<purity-island data-pi-id="1" data-pi-name="user-card" data-pi-trigger="load"><span class="u"><!--[-->root-b<!--]--></span></purity-island>' +
+        '<script id="__purity_resources__" type="application/json">{"keyed":{"user":"root-b"}}</script>';
+
+      const seenA: string[] = [];
+      const seenB: string[] = [];
+      let fetches = 0;
+      mountIslands({ 'user-card': makeCard(seenA, () => fetches++) }, { root: rootA });
+      mountIslands({ 'user-card': makeCard(seenB, () => fetches++) }, { root: rootB });
+      await tick();
+      await tick();
+
+      expect(fetches).toBe(0);
+      expect(seenA).toEqual(['root-a']);
+      expect(seenB).toEqual(['root-b']);
+
+      // 2. Adjacent sibling scripts: rootA uses its own adjacent script and ignores rootB's.
+      rootA.innerHTML =
+        '<purity-island data-pi-id="1" data-pi-name="user-card" data-pi-trigger="load"><span class="u"><!--[-->adj-a<!--]--></span></purity-island>';
+      rootB.innerHTML =
+        '<purity-island data-pi-id="1" data-pi-name="user-card" data-pi-trigger="load"><span class="u"><!--[-->adj-b<!--]--></span></purity-island>';
+      rootA.insertAdjacentHTML(
+        'afterend',
+        '<script id="__purity_resources__" type="application/json">{"keyed":{"user":"adj-a"}}</script>',
+      );
+      rootB.insertAdjacentHTML(
+        'afterend',
+        '<script id="__purity_resources__" type="application/json">{"keyed":{"user":"adj-b"}}</script>',
+      );
+
+      const adjSeenA: string[] = [];
+      mountIslands({ 'user-card': makeCard(adjSeenA, () => fetches++) }, { root: rootA });
+      await tick();
+      await tick();
+      expect(fetches).toBe(0);
+      expect(adjSeenA).toEqual(['adj-a']);
+
+      // Remove adjacent scripts before scenario 3.
+      while (rootA.nextElementSibling?.tagName === 'SCRIPT') rootA.nextElementSibling.remove();
+      while (rootB.nextElementSibling?.tagName === 'SCRIPT') rootB.nextElementSibling.remove();
+
+      // 3. Unprimed rootA must not steal rootB's shell or boundary script.
+      rootA.innerHTML =
+        '<purity-island data-pi-id="1" data-pi-name="user-card" data-pi-trigger="load"><span class="u"><!--[--><!--]--></span></purity-island>';
+      rootB.innerHTML =
+        '<purity-island data-pi-id="1" data-pi-name="user-card" data-pi-trigger="load"><span class="u"><!--[-->root-b<!--]--></span></purity-island>' +
+        '<script id="__purity_resources__" type="application/json">{"keyed":{"user":"steal-me"}}</script>' +
+        '<script id="__purity_resources_1__" type="application/json">{"keyed":{"user":"steal-boundary"}}</script>';
+
+      const isolatedSeen: string[] = [];
+      let isoFetches = 0;
+      const IsolatedCard = island(
+        () => {
+          const user = resource(
+            () => {
+              isoFetches++;
+              return Promise.resolve('fetched-client');
+            },
+            { key: 'user' },
+          );
+          return html`<span class="u">${() => {
+            const v = user();
+            if (v !== undefined) isolatedSeen.push(v);
+            return v ?? '';
+          }}</span>`;
+        },
+        { name: 'user-card' },
+      );
+      mountIslands({ 'user-card': IsolatedCard }, { root: rootA });
+      await tick();
+      await tick();
+      expect(isoFetches).toBe(1);
+      expect(rootA.querySelector('.u')?.textContent).toBe('fetched-client');
+      expect(isolatedSeen).toContain('fetched-client');
+      expect(isolatedSeen).not.toContain('steal-me');
+      expect(isolatedSeen).not.toContain('steal-boundary');
+    } finally {
+      while (rootA.nextElementSibling?.tagName === 'SCRIPT') rootA.nextElementSibling.remove();
+      while (rootB.nextElementSibling?.tagName === 'SCRIPT') rootB.nextElementSibling.remove();
+      rootA.remove();
+      rootB.remove();
+    }
   });
 
   it('evicts synchronously failing or invalid lazy thunks so retry succeeds', async () => {
@@ -499,5 +609,69 @@ describe('SV2-010 — streaming islands, named manifests & activation limits', (
     (appHost.querySelector('#oo-b') as HTMLElement).click();
     (appHost.querySelector('#oo-a') as HTMLElement).click();
     expect(hits).toEqual(['b', 'a']);
+  });
+
+  it('observeIslands binds enclosing pre-swapped boundary resources and ignores prior closed boundaries', async () => {
+    const prevBoundary = document.createElement('script');
+    prevBoundary.id = '__purity_resources_2__';
+    prevBoundary.type = 'application/json';
+    prevBoundary.textContent = JSON.stringify({
+      keyed: { item: 'from-sibling-2', stale: 'should-not-leak' },
+    });
+    const ownBoundary = document.createElement('script');
+    ownBoundary.id = '__purity_resources_3__';
+    ownBoundary.type = 'application/json';
+    ownBoundary.textContent = JSON.stringify({
+      keyed: { item: 'from-own-3' },
+    });
+    document.body.appendChild(prevBoundary);
+    document.body.appendChild(ownBoundary);
+
+    const mountPoint = document.createElement('div');
+    mountPoint.innerHTML =
+      '<!--s:2--><span>done</span><!--/s:2-->' +
+      '<!--s:3--><div id="wrapped"><purity-island data-pi-id="1" data-pi-name="pre-swapped" data-pi-trigger="load">' +
+      '<span id="ps-val"><!--[-->from-own-3<!--]--></span>' +
+      '</purity-island></div><!--/s:3-->';
+    appHost.appendChild(mountPoint);
+
+    let fetches = 0;
+    const seen: Record<string, string | undefined> = {};
+    const PreSwapped = island(
+      () => {
+        const item = resource(
+          () => {
+            fetches++;
+            return Promise.resolve('refetched-item');
+          },
+          { key: 'item' },
+        );
+        const stale = resource(
+          () => {
+            fetches++;
+            return Promise.resolve('client-stale');
+          },
+          { key: 'stale' },
+        );
+        seen.item = item();
+        seen.stale = stale();
+        return html`<span id="ps-val">${() => item() ?? ''}</span>`;
+      },
+      { name: 'pre-swapped' },
+    );
+
+    try {
+      cleanups.push(observeIslands({ 'pre-swapped': PreSwapped }, { root: mountPoint }));
+      await tick();
+      await tick();
+
+      expect(seen.item).toBe('from-own-3');
+      expect(seen.stale).not.toBe('should-not-leak');
+      expect(fetches).toBe(1);
+      expect(document.body.contains(ownBoundary)).toBe(true);
+    } finally {
+      prevBoundary.remove();
+      ownBoundary.remove();
+    }
   });
 });

@@ -16,10 +16,21 @@ import {
 } from './component.ts';
 import { ComponentContext, attachToOwner, pushContext, popContext } from '@purityjs/signals';
 import { checkpointHydrationCache, primeHydrationCache } from './ssr/hydration-cache.ts';
+import { islandResourceScripts } from './hooks.ts';
 
-// A successful nested root supersedes an older cache checkpoint. No per-root
-// script journal is needed because failed preparation did not mutate scripts.
+// Per-root checkpointing / independent-root isolation (ADR 0006, ADR 0063).
 let hydrationRevision = 0;
+
+const RESOURCE_PREFIX = '__purity_resources_';
+const SHELL_RESOURCE_ID = '__purity_resources__';
+
+function isResourceScript(el: Element | null): el is Element {
+  return (
+    el?.tagName === 'SCRIPT' &&
+    el.id.startsWith(RESOURCE_PREFIX) &&
+    el.getAttribute('type') === 'application/json'
+  );
+}
 
 /** @internal A handled render failed without adopting SSR DOM. */
 export const FAILED_HYDRATION: MountResult = { unmount: () => {} };
@@ -135,7 +146,7 @@ export function hydrate(container: Element, component: ComponentFn): MountResult
   }
   // Commit only after every adoption hook succeeded. Preparation never
   // removed these nodes, so rejection needs no DOM journal or reinsertion.
-  for (let i = 0; i < scripts.length; i++) scripts[i]!.remove();
+  for (const s of scripts) s.remove();
   ctx.nodes = Array.from(container.childNodes);
   hydrationRevision++;
   ctx._isMounted = true;
@@ -148,56 +159,46 @@ export function hydrate(container: Element, component: ComponentFn): MountResult
 function prepareResourceHydrationCache(container: Element): Element[] {
   // Collect only this root's serialization. In-root streamed chunks precede
   // its consecutive adjacent scripts; unrelated roots are never searched.
-  const prefix = '__purity_resources_';
-  const sel = `script[type="application/json"][id^="${prefix}"]`;
-  // Nested SSR islands own their resource scripts. A parent shell must not
-  // prime or consume a deferred island before its own hydration trigger.
   const ownerIsland = container.closest('purity-island');
-  const inRoot = container.querySelectorAll(sel);
   const scripts: Element[] = [];
-  for (let i = 0; i < inRoot.length; i++) {
-    const script = inRoot[i]!;
+  for (const script of container.querySelectorAll(
+    `script[type="application/json"][id^="${RESOURCE_PREFIX}"]`,
+  )) {
     if (script.closest('purity-island') === ownerIsland) scripts.push(script);
-  }
-  let sibling = container.nextElementSibling;
-  // An unrelated script ends this root's streaming chunk sequence; scanning
-  // past it would adopt and delete serialization owned by another source.
-  while (
-    sibling?.tagName === 'SCRIPT' &&
-    sibling.id.startsWith(prefix) &&
-    sibling.getAttribute('type') === 'application/json'
-  ) {
-    scripts.push(sibling);
-    sibling = sibling.nextElementSibling;
   }
   const docScripts: Element[] = [];
   if (ownerIsland === container) {
-    const allDoc = container.ownerDocument.querySelectorAll(sel);
-    for (let i = 0; i < allDoc.length; i++) {
-      if (allDoc[i]!.closest('purity-island') === null) docScripts.push(allDoc[i]!);
+    const doc = container.ownerDocument;
+    const add = (el: Element | null): void => {
+      if (isResourceScript(el) && !el.closest('purity-island') && !docScripts.includes(el)) {
+        if (el.id === SHELL_RESOURCE_ID) docScripts.unshift(el);
+        else docScripts.push(el);
+      }
+    };
+    for (let cur: Element | null = container; cur && cur !== doc.body; cur = cur.parentElement) {
+      for (let c = cur.firstElementChild; c; c = c.nextElementSibling) add(c);
+      for (let s = cur.nextElementSibling; isResourceScript(s); s = s.nextElementSibling) add(s);
+    }
+    islandResourceScripts.get(container)?.forEach(add);
+  } else {
+    // An unrelated script ends this root's streaming chunk sequence; scanning
+    // past it would adopt and delete serialization owned by another source.
+    for (let s = container.nextElementSibling; isResourceScript(s); s = s.nextElementSibling) {
+      scripts.push(s);
     }
   }
-  const all = [...docScripts, ...scripts];
-  if (!all.length) {
+  const ownShell = scripts.find((s) => s.id === SHELL_RESOURCE_ID);
+  if (ownShell) docScripts.push(ownShell);
+  for (const s of scripts) if (s !== ownShell) docScripts.push(s);
+  if (!docScripts.length) {
     primeHydrationCache([]);
     return scripts;
   }
-  // Decode document-level entries first (read-only keyed values), then any
-  // island-local shell (`__purity_resources__`, including ordered slots), then
-  // remaining island-local/adjacent keyed scripts so island-local keys always win.
   const merged = {
     ordered: [] as unknown[],
     keyed: Object.create(null) as Record<string, unknown>,
   };
-  const ownShell = scripts.find((s) => s.id === '__purity_resources__');
-  const orderedScripts: Element[] = [...docScripts];
-  if (ownShell) orderedScripts.push(ownShell);
-  for (let i = 0; i < scripts.length; i++) {
-    const s = scripts[i]!;
-    if (s !== ownShell) orderedScripts.push(s);
-  }
-  for (let i = 0; i < orderedScripts.length; i++) {
-    const script = orderedScripts[i]!;
+  for (const script of docScripts) {
     if (script.textContent == null) continue;
     const allowOrdered = script === ownShell;
     try {
@@ -213,9 +214,7 @@ function prepareResourceHydrationCache(container: Element): Element[] {
       }
     } catch (err) {
       console.error(
-        allowOrdered
-          ? '[Purity] Failed to parse hydration cache:'
-          : '[Purity] Failed to parse per-boundary hydration cache:',
+        `[Purity] Failed to parse ${allowOrdered ? '' : 'per-boundary '}hydration cache:`,
         err,
       );
     }
@@ -251,6 +250,7 @@ export {
 export { checkpointHydrationCache, mergeHydrationCacheKeyed } from './ssr/hydration-cache.ts';
 export {
   getSuspenseHydrationHook,
+  islandResourceScripts,
   notifySlotNodesReplaced,
   setSuspenseHydrationHook,
   type CaptureSuspenseHydrationFn,

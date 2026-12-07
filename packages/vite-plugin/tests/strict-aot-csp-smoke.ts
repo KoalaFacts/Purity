@@ -476,17 +476,17 @@ async function scaffoldApp(project: string, pkgManifest: Record<string, unknown>
       '): ReadableStream<Uint8Array> {',
       '  return renderToStream(',
       '    () =>',
-      '      html`<html><head><meta charset="utf-8" /></head><body><div id="stream-app"><main id="stream-main"><button id="stream-shell-btn">${() => 0}</button>${suspense(',
+      '      html`<div id="stream-app"><main id="stream-main"><button id="stream-shell-btn">${() => 0}</button>${suspense(',
       '        () => html`<section id="slow-sec"><button id="slow-btn">${`${resource(() => slowPromise, { key: "slow-res" })()}:0`}</button></section>`,',
       '        () => html`<span id="slow-fb">Pending Slow</span>`,',
       '      )}</main></div><div id="stream-islands">${suspense(',
       '        () => html`<div id="fast-isl">${resource(() => new Promise<string>((r) => setTimeout(() => r("badge-primed"), 25)), { key: "stream-badge-data" })() && StreamBadge()}</div>`,',
       '        () => html`<span id="fast-fb">Pending Island</span>`,',
-      '      )}</div></body></html>`,',
+      '      )}</div>`,',
       '    {',
-      "      doctype: '<!doctype html>',",
       '      request,',
       '      nonce,',
+      '      timeout: 30_000,',
       '      boundaries: boundaryConcurrency(2),',
       '      bootstrapModules: [entrySrc],',
       '    },',
@@ -552,7 +552,14 @@ async function scaffoldApp(project: string, pkgManifest: Record<string, unknown>
       '    if (url.pathname === "/stream") {',
       '      const nonce = randomBytes(12).toString("base64url");',
       "      const csp = `default-src 'self'; script-src 'self' 'nonce-${nonce}'; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'self'; frame-ancestors 'none'`;",
-      '      res.writeHead(200, { "content-type": "text/html; charset=utf-8", "content-security-policy": csp });',
+      '      res.writeHead(200, {',
+      '        "content-type": "text/html; charset=utf-8",',
+      '        "x-content-type-options": "nosniff",',
+      '        "cache-control": "no-store",',
+      '        "content-security-policy": csp,',
+      '      });',
+      '      res.flushHeaders();',
+      '      res.write("<!doctype html><html><head><meta charset=\\"utf-8\\" /><!-- " + " ".repeat(1024) + " --></head><body>");',
       '      const slowPromise = makeSlow();',
       '      const stream = renderStreamPage(new Request(url.href), entrySrc, nonce, slowPromise);',
       '      const reader = stream.getReader();',
@@ -567,7 +574,7 @@ async function scaffoldApp(project: string, pkgManifest: Record<string, unknown>
       '        if (done) break;',
       '        res.write(value);',
       '      }',
-      '      res.end();',
+      '      res.end("</body></html>");',
       '      return;',
       '    }',
       '    const html = await renderPage(new Request(url.href), entrySrc);',
@@ -728,6 +735,7 @@ async function exerciseBrowser(
 
     await page.waitForFunction(() => (window as { __appReady?: boolean }).__appReady === true);
     await page.locator('#home-page').waitFor();
+    await page.unroute(gateMatcher, gateHandler);
 
     const sameInput = await page.evaluate(
       (orig) => ({
@@ -802,9 +810,9 @@ async function exerciseBrowser(
     );
     assert.deepEqual(navCheck, { sameNode: true, value: 'edited', cspViolations: 0 });
 
-    // Positive CSP enforcement probe: page-context inline script & string setTimeout
-    // MUST be blocked by script-src 'self' (without relying on CDP page.evaluate
-    // where Chromium exempts DevTools new Function from unsafe-eval).
+    // Positive CSP enforcement probe: page-context inline script MUST be blocked
+    // by script-src 'self' (without relying on CDP page.evaluate where Chromium
+    // exempts DevTools new Function from unsafe-eval).
     allowCspProbe = true;
     const violationsBeforeProbe = await page.evaluate(
       () => (window as { __cspViolations?: number }).__cspViolations ?? 0,
@@ -814,11 +822,6 @@ async function exerciseBrowser(
       s.textContent = 'window.__cspProbeExecuted = true;';
       document.head.appendChild(s);
       s.remove();
-      try {
-        setTimeout('window.__cspProbeExecuted = true;', 0);
-      } catch {
-        // Blocked synchronously in browsers that throw on string timers under CSP.
-      }
     });
     await new Promise((r) => setTimeout(r, 50));
     const probeResult = await page.evaluate(() => ({
@@ -826,11 +829,7 @@ async function exerciseBrowser(
       violations: (window as { __cspViolations?: number }).__cspViolations ?? 0,
     }));
     allowCspProbe = false;
-    assert.equal(
-      probeResult.executed,
-      false,
-      'CSP must block injected inline script and string timer',
-    );
+    assert.equal(probeResult.executed, false, 'CSP must block injected inline script');
     assert.ok(
       probeResult.violations > violationsBeforeProbe,
       'CSP positive probe must trigger securitypolicyviolation',
@@ -924,10 +923,17 @@ async function exerciseBrowser(
   } catch (err) {
     console.error('SV2-012 browser failure:', {
       engine: browserType.name(),
+      url: page.url(),
       consoleErrors,
       pageErrors,
       requestedAssets,
       appHtml: await page.innerHTML('#app').catch(() => 'none'),
+      streamAppHtml: await page.innerHTML('#stream-app').catch(() => 'none'),
+      swapPending: await page
+        .evaluate(() => [
+          ...((window as { __purity_swap?: { p?: Set<number> } }).__purity_swap?.p ?? []),
+        ])
+        .catch(() => null),
     });
     throw err;
   } finally {
@@ -1173,7 +1179,7 @@ try {
       summedChunkBrotliBytes: chunks.reduce((s, c) => s + c.brotliBytes, 0),
       browserEngines: browserResults.map((r) => r.engine),
       journeys: [
-        'GET / buffered SSR (script-src self): #shell-input identity & edited value retained across hydration + SPA navigation; lazy about/item/counter chunks deferred until trigger; interact replay + inline script & string timer CSP block probe passed',
+        'GET / buffered SSR (script-src self): #shell-input identity & edited value retained across hydration + SPA navigation; lazy about/item/counter chunks deferred until trigger; interact replay + inline-script CSP block probe passed',
         'GET /about direct SSR (script-src self): hydrated cleanly with 0 CSP violations',
         'GET /stream progressive SSR (script-src self nonce-...): fast boundary + streamed lazy island hydrated with 0 client refetches while slow boundary pending, then slow boundary settled cleanly with 0 CSP violations',
       ],

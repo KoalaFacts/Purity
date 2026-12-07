@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "gap": "SV2-012",
   "scope": "Outside-monorepo installed candidate tarballs: strict-AOT multi-chunk lazy routes + lazy/streamed islands + SSR under restrictive CSP",
-  "sourceRef": "224c739144f38ec923b29c76a6628cfadf919502",
+  "sourceRef": "f9968fe62a76aa80f11048fc15070190919f6073",
   "node": "v24.22.1",
   "candidateVersion": "0.6.0",
   "packages": [
@@ -106,7 +106,7 @@
   "summedChunkBrotliBytes": 18208,
   "browserEngines": ["chromium"],
   "journeys": [
-    "GET / buffered SSR (script-src self): #shell-input identity & edited value retained across hydration + SPA navigation; lazy about/item/counter chunks deferred until trigger; interact replay + inline script & string timer CSP block probe passed",
+    "GET / buffered SSR (script-src self): #shell-input identity & edited value retained across hydration + SPA navigation; lazy about/item/counter chunks deferred until trigger; interact replay + inline-script CSP block probe passed",
     "GET /about direct SSR (script-src self): hydrated cleanly with 0 CSP violations",
     "GET /stream progressive SSR (script-src self nonce-...): fast boundary + streamed lazy island hydrated with 0 client refetches while slow boundary pending, then slow boundary settled cleanly with 0 CSP violations"
   ],

@@ -2501,3 +2501,106 @@ describe('each() — index-sensitive keys with a dropped duplicate', () => {
     }
   });
 });
+
+describe('each() — reconcileKeys fast paths (SV2-015)', () => {
+  function mountKeyed(initial: number[]) {
+    const items = state(initial);
+    const disposed: number[] = [];
+    const nodes = new Map<number, HTMLLIElement>();
+    const container = document.createElement('ul');
+    const handle = mount(
+      () =>
+        each(
+          () => items(),
+          (item) => {
+            const key = item();
+            const li = document.createElement('li');
+            li.textContent = String(key);
+            nodes.set(key, li);
+            onDispose(() => disposed.push(key));
+            return li;
+          },
+          (item) => item,
+        ),
+      container,
+    );
+    const readOrder = () =>
+      [...container.querySelectorAll('li')].map((li) => Number(li.textContent));
+    return { items, disposed, nodes, container, handle, readOrder };
+  }
+
+  it('pure subset removal preserves DOM node identity and disposes dropped rows once', async () => {
+    const { items, disposed, nodes, handle, readOrder } = mountKeyed([1, 2, 3, 4, 5]);
+    await tick();
+    const n1 = nodes.get(1);
+    const n3 = nodes.get(3);
+    const n5 = nodes.get(5);
+
+    items([1, 3, 5]);
+    await tick();
+
+    expect(readOrder()).toEqual([1, 3, 5]);
+    expect(nodes.get(1)).toBe(n1);
+    expect(nodes.get(3)).toBe(n3);
+    expect(nodes.get(5)).toBe(n5);
+    expect(disposed.sort((a, b) => a - b)).toEqual([2, 4]);
+    handle.unmount();
+  });
+
+  it('combined subset removal + reorder falls back cleanly after matching earlier keys', async () => {
+    const { items, disposed, nodes, container, handle, readOrder } = mountKeyed([1, 2, 3, 4, 5]);
+    await tick();
+    const retained = new Map([
+      [1, nodes.get(1)],
+      [3, nodes.get(3)],
+      [4, nodes.get(4)],
+      [5, nodes.get(5)],
+    ]);
+
+    items([1, 3, 5, 4]);
+    await tick();
+
+    expect(readOrder()).toEqual([1, 3, 5, 4]);
+    const lis = [...container.querySelectorAll('li')];
+    expect(lis[0]).toBe(retained.get(1));
+    expect(lis[1]).toBe(retained.get(3));
+    expect(lis[2]).toBe(retained.get(5));
+    expect(lis[3]).toBe(retained.get(4));
+    expect(disposed).toEqual([2]);
+    handle.unmount();
+  });
+
+  it('interleaved single-node and multi-node insertions place every row in exact order', async () => {
+    const { items, disposed, nodes, container, handle, readOrder } = mountKeyed([1, 3, 6]);
+    await tick();
+    const n1 = nodes.get(1);
+    const n3 = nodes.get(3);
+    const n6 = nodes.get(6);
+
+    items([1, 2, 3, 4, 5, 6]);
+    await tick();
+
+    expect(readOrder()).toEqual([1, 2, 3, 4, 5, 6]);
+    const lis = [...container.querySelectorAll('li')];
+    expect(lis[0]).toBe(n1);
+    expect(lis[2]).toBe(n3);
+    expect(lis[5]).toBe(n6);
+    expect(disposed).toEqual([]);
+    handle.unmount();
+  });
+
+  it('zero-removal reorder preserves exact order and disposes zero rows', async () => {
+    const { items, disposed, nodes, container, handle, readOrder } = mountKeyed([1, 2, 3, 4]);
+    await tick();
+    const orig = [1, 2, 3, 4].map((k) => nodes.get(k));
+
+    items([4, 2, 3, 1]);
+    await tick();
+
+    expect(readOrder()).toEqual([4, 2, 3, 1]);
+    const lis = [...container.querySelectorAll('li')];
+    expect(lis).toEqual([orig[3], orig[1], orig[2], orig[0]]);
+    expect(disposed).toEqual([]);
+    handle.unmount();
+  });
+});

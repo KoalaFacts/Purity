@@ -1,0 +1,698 @@
+{
+  "schemaVersion": 1,
+  "scope": "SV2-001/SV2-015 matched rows and binding timing, forced-GC memory, and deduplicated JS chunk payload comparison: Purity vs frozen Solid 2.0.0-rc.18 app-fixture",
+  "generatedAt": "2026-12-22T17:54:26.794Z",
+  "provenance": {
+    "sourceRevision": "f0426ec5ae5d8f0845e8da11a34af9f4f7798b7f",
+    "sourceDirty": true,
+    "rootLockfileSHA256": "5698cd3def9538949900f1d836574d9a705ef078790cc6df0fe56d3463492f50",
+    "rc18LockfileSHA256": "1fd84c604d4b11246bf2259b5cc69619564172d340d766ec5f01ce39b3a7aa76",
+    "targetMetadataSHA256": "c6eedc3eba172b19507926a5ff4aab6c12509af5c0204feba8e6216b8c5cb306",
+    "browser": "Chromium 159.0.8154.6",
+    "node": "v24.22.1",
+    "platform": "win32 x64",
+    "cpuModel": "AMD Ryzen AI 9 HX PRO 370 w/ Radeon 890M        ",
+    "logicalCpus": 24,
+    "totalMemoryBytes": 94108303360,
+    "parityPrerequisite": "Run SOLID_V2_FIXTURE=1 fixture-parity-browser-check.ts and binding-browser-check.ts before interpreting timings"
+  },
+  "settings": {
+    "warmup": 3,
+    "iterations": 5,
+    "dropOutliers": 1,
+    "memoryIterations": 3
+  },
+  "executionOrder": [
+    {
+      "phase": "timing",
+      "name": "Create 1,000 rows",
+      "frameworks": ["purity", "solid-rc18"]
+    },
+    {
+      "phase": "timing",
+      "name": "Create 10,000 rows",
+      "frameworks": ["solid-rc18", "purity"]
+    },
+    {
+      "phase": "timing",
+      "name": "Append 1,000 rows",
+      "frameworks": ["purity", "solid-rc18"]
+    },
+    {
+      "phase": "timing",
+      "name": "Replace 1,000 rows",
+      "frameworks": ["solid-rc18", "purity"]
+    },
+    {
+      "phase": "timing",
+      "name": "Update every 10th (1k)",
+      "frameworks": ["purity", "solid-rc18"]
+    },
+    {
+      "phase": "timing",
+      "name": "Swap rows (1k)",
+      "frameworks": ["solid-rc18", "purity"]
+    },
+    {
+      "phase": "timing",
+      "name": "Swap rows (10k)",
+      "frameworks": ["purity", "solid-rc18"]
+    },
+    {
+      "phase": "timing",
+      "name": "Select row (1k)",
+      "frameworks": ["solid-rc18", "purity"]
+    },
+    {
+      "phase": "timing",
+      "name": "Remove row (1k)",
+      "frameworks": ["purity", "solid-rc18"]
+    },
+    {
+      "phase": "timing",
+      "name": "Clear 1,000 rows",
+      "frameworks": ["solid-rc18", "purity"]
+    },
+    {
+      "phase": "timing",
+      "name": "Clear 10,000 rows",
+      "frameworks": ["purity", "solid-rc18"]
+    },
+    {
+      "phase": "timing",
+      "name": "Create 100 bound inputs",
+      "frameworks": ["solid-rc18", "purity"]
+    },
+    {
+      "phase": "timing",
+      "name": "Create 1,000 bound inputs",
+      "frameworks": ["purity", "solid-rc18"]
+    },
+    {
+      "phase": "timing",
+      "name": "Create 10,000 bound inputs",
+      "frameworks": ["solid-rc18", "purity"]
+    },
+    {
+      "phase": "timing",
+      "name": "Update all (1k)",
+      "frameworks": ["purity", "solid-rc18"]
+    },
+    {
+      "phase": "timing",
+      "name": "Update all (10k)",
+      "frameworks": ["solid-rc18", "purity"]
+    },
+    {
+      "phase": "timing",
+      "name": "Clear all (1k)",
+      "frameworks": ["purity", "solid-rc18"]
+    },
+    {
+      "phase": "timing",
+      "name": "Clear all (10k)",
+      "frameworks": ["solid-rc18", "purity"]
+    },
+    {
+      "phase": "memory",
+      "name": "Create 1k rows",
+      "frameworks": ["purity", "solid-rc18"]
+    },
+    {
+      "phase": "memory",
+      "name": "Create 10k rows",
+      "frameworks": ["solid-rc18", "purity"]
+    },
+    {
+      "phase": "memory",
+      "name": "Create 1k bound inputs",
+      "frameworks": ["purity", "solid-rc18"]
+    }
+  ],
+  "timings": [
+    {
+      "workload": "rows",
+      "op": "Create 1,000 rows",
+      "purity": {
+        "medianMs": 54.9,
+        "minMs": 50.9,
+        "maxMs": 86.8,
+        "rawMs": [86.8, 53.2, 54.9, 50.9, 60.5]
+      },
+      "solidRc18": {
+        "medianMs": 55.9,
+        "minMs": 48.6,
+        "maxMs": 74.2,
+        "rawMs": [74.2, 62.7, 54, 55.9, 48.6]
+      },
+      "faster": "purity"
+    },
+    {
+      "workload": "rows",
+      "op": "Create 10,000 rows",
+      "purity": {
+        "medianMs": 628.4,
+        "minMs": 528.3,
+        "maxMs": 733.4,
+        "rawMs": [733.4, 528.3, 713.6, 581, 628.4]
+      },
+      "solidRc18": {
+        "medianMs": 705.3,
+        "minMs": 524.3,
+        "maxMs": 729.8,
+        "rawMs": [729.8, 628.5, 705.3, 524.3, 709.2]
+      },
+      "faster": "purity"
+    },
+    {
+      "workload": "rows",
+      "op": "Append 1,000 rows",
+      "purity": {
+        "medianMs": 71.4,
+        "minMs": 57.1,
+        "maxMs": 89,
+        "rawMs": [63.3, 89, 71.4, 57.1, 71.7]
+      },
+      "solidRc18": {
+        "medianMs": 77.4,
+        "minMs": 54.7,
+        "maxMs": 102.2,
+        "rawMs": [72.7, 102.2, 78, 54.7, 77.4]
+      },
+      "faster": "purity"
+    },
+    {
+      "workload": "rows",
+      "op": "Replace 1,000 rows",
+      "purity": {
+        "medianMs": 82.8,
+        "minMs": 60,
+        "maxMs": 110.2,
+        "rawMs": [110.2, 88.4, 66.9, 60, 82.8]
+      },
+      "solidRc18": {
+        "medianMs": 88.2,
+        "minMs": 73.2,
+        "maxMs": 111.4,
+        "rawMs": [97.8, 73.2, 88.2, 111.4, 84.9]
+      },
+      "faster": "purity"
+    },
+    {
+      "workload": "rows",
+      "op": "Update every 10th (1k)",
+      "purity": {
+        "medianMs": 20.2,
+        "minMs": 17.2,
+        "maxMs": 25.3,
+        "rawMs": [19.5, 25.3, 20.2, 17.2, 24.2]
+      },
+      "solidRc18": {
+        "medianMs": 21.6,
+        "minMs": 19.8,
+        "maxMs": 30.1,
+        "rawMs": [20.1, 22.5, 21.6, 19.8, 30.1]
+      },
+      "faster": "purity"
+    },
+    {
+      "workload": "rows",
+      "op": "Swap rows (1k)",
+      "purity": {
+        "medianMs": 11.1,
+        "minMs": 8.4,
+        "maxMs": 13.9,
+        "rawMs": [13.9, 12.4, 8.4, 9.6, 11.1]
+      },
+      "solidRc18": {
+        "medianMs": 10,
+        "minMs": 8.8,
+        "maxMs": 14,
+        "rawMs": [8.8, 11.8, 8.8, 10, 14]
+      },
+      "faster": "solid-rc18"
+    },
+    {
+      "workload": "rows",
+      "op": "Swap rows (10k)",
+      "purity": {
+        "medianMs": 117.3,
+        "minMs": 83.3,
+        "maxMs": 136.2,
+        "rawMs": [117.3, 88.2, 119.4, 83.3, 136.2]
+      },
+      "solidRc18": {
+        "medianMs": 114.6,
+        "minMs": 92.6,
+        "maxMs": 127.1,
+        "rawMs": [114.6, 100.1, 123.7, 92.6, 127.1]
+      },
+      "faster": "solid-rc18"
+    },
+    {
+      "workload": "rows",
+      "op": "Select row (1k)",
+      "purity": {
+        "medianMs": 4.6,
+        "minMs": 2.9,
+        "maxMs": 6.1,
+        "rawMs": [5.1, 6.1, 3, 4.6, 2.9]
+      },
+      "solidRc18": {
+        "medianMs": 0.8,
+        "minMs": 0.7,
+        "maxMs": 2.1,
+        "rawMs": [2.1, 0.7, 1.4, 0.8, 0.7]
+      },
+      "faster": "solid-rc18"
+    },
+    {
+      "workload": "rows",
+      "op": "Remove row (1k)",
+      "purity": {
+        "medianMs": 11,
+        "minMs": 8.3,
+        "maxMs": 12.6,
+        "rawMs": [12.1, 11, 8.3, 9.8, 12.6]
+      },
+      "solidRc18": {
+        "medianMs": 8.2,
+        "minMs": 7.6,
+        "maxMs": 9.8,
+        "rawMs": [8.8, 9.8, 7.8, 7.6, 8.2]
+      },
+      "faster": "solid-rc18"
+    },
+    {
+      "workload": "rows",
+      "op": "Clear 1,000 rows",
+      "purity": {
+        "medianMs": 7.4,
+        "minMs": 7.3,
+        "maxMs": 12.4,
+        "rawMs": [7.4, 10, 12.4, 7.3, 7.4]
+      },
+      "solidRc18": {
+        "medianMs": 8.6,
+        "minMs": 6.5,
+        "maxMs": 10.7,
+        "rawMs": [8.7, 8.6, 10.7, 6.5, 8.2]
+      },
+      "faster": "purity"
+    },
+    {
+      "workload": "rows",
+      "op": "Clear 10,000 rows",
+      "purity": {
+        "medianMs": 114.6,
+        "minMs": 88.2,
+        "maxMs": 129,
+        "rawMs": [129, 97.3, 114.6, 88.2, 127.4]
+      },
+      "solidRc18": {
+        "medianMs": 104.8,
+        "minMs": 80.6,
+        "maxMs": 113.6,
+        "rawMs": [104.8, 101.8, 113.6, 80.6, 113]
+      },
+      "faster": "solid-rc18"
+    },
+    {
+      "workload": "binding",
+      "op": "Create 100 bound inputs",
+      "purity": {
+        "medianMs": 6.8,
+        "minMs": 4.7,
+        "maxMs": 7.2,
+        "rawMs": [6.8, 7, 6, 7.2, 4.7]
+      },
+      "solidRc18": {
+        "medianMs": 6,
+        "minMs": 4.5,
+        "maxMs": 7.1,
+        "rawMs": [5.4, 7.1, 6.4, 6, 4.5]
+      },
+      "faster": "solid-rc18"
+    },
+    {
+      "workload": "binding",
+      "op": "Create 1,000 bound inputs",
+      "purity": {
+        "medianMs": 40.8,
+        "minMs": 32.3,
+        "maxMs": 60.1,
+        "rawMs": [32.3, 38.9, 40.8, 60.1, 43.3]
+      },
+      "solidRc18": {
+        "medianMs": 41.9,
+        "minMs": 40.4,
+        "maxMs": 44.8,
+        "rawMs": [40.4, 41.1, 42.2, 41.9, 44.8]
+      },
+      "faster": "purity"
+    },
+    {
+      "workload": "binding",
+      "op": "Create 10,000 bound inputs",
+      "purity": {
+        "medianMs": 510.3,
+        "minMs": 430.8,
+        "maxMs": 549.5,
+        "rawMs": [545.2, 430.8, 510.3, 431.3, 549.5]
+      },
+      "solidRc18": {
+        "medianMs": 524,
+        "minMs": 412.4,
+        "maxMs": 534.6,
+        "rawMs": [529.5, 412.4, 534.6, 500.5, 524]
+      },
+      "faster": "purity"
+    },
+    {
+      "workload": "binding",
+      "op": "Update all (1k)",
+      "purity": {
+        "medianMs": 23.5,
+        "minMs": 19.1,
+        "maxMs": 34.6,
+        "rawMs": [34.6, 22.7, 25.8, 23.5, 19.1]
+      },
+      "solidRc18": {
+        "medianMs": 23.2,
+        "minMs": 17.4,
+        "maxMs": 30,
+        "rawMs": [30, 23.2, 19.5, 25.4, 17.4]
+      },
+      "faster": "solid-rc18"
+    },
+    {
+      "workload": "binding",
+      "op": "Update all (10k)",
+      "purity": {
+        "medianMs": 256.1,
+        "minMs": 250.2,
+        "maxMs": 415,
+        "rawMs": [315.3, 250.2, 254.7, 415, 256.1]
+      },
+      "solidRc18": {
+        "medianMs": 324.5,
+        "minMs": 233.3,
+        "maxMs": 385.2,
+        "rawMs": [324.5, 233.3, 332.6, 249.2, 385.2]
+      },
+      "faster": "purity"
+    },
+    {
+      "workload": "binding",
+      "op": "Clear all (1k)",
+      "purity": {
+        "medianMs": 23.1,
+        "minMs": 19.7,
+        "maxMs": 30,
+        "rawMs": [25.4, 19.7, 21.6, 30, 23.1]
+      },
+      "solidRc18": {
+        "medianMs": 31.3,
+        "minMs": 26.7,
+        "maxMs": 39.5,
+        "rawMs": [31.3, 28.4, 26.7, 35.7, 39.5]
+      },
+      "faster": "purity"
+    },
+    {
+      "workload": "binding",
+      "op": "Clear all (10k)",
+      "purity": {
+        "medianMs": 204.4,
+        "minMs": 201.9,
+        "maxMs": 251.3,
+        "rawMs": [202.4, 201.9, 204.4, 245, 251.3]
+      },
+      "solidRc18": {
+        "medianMs": 276.8,
+        "minMs": 269.4,
+        "maxMs": 330.6,
+        "rawMs": [304.1, 276.8, 273.3, 330.6, 269.4]
+      },
+      "faster": "purity"
+    }
+  ],
+  "memory": [
+    {
+      "workload": "rows",
+      "op": "Create 1k rows",
+      "purity": {
+        "createKB": 1436,
+        "retainedKB": 39,
+        "createSamplesKB": [1436, 1692, 1273],
+        "retainedSamplesKB": [39, 39, 40]
+      },
+      "solidRc18": {
+        "createKB": 1388,
+        "retainedKB": 53,
+        "createSamplesKB": [1388, 1398, 1385],
+        "retainedSamplesKB": [53, 53, 52]
+      }
+    },
+    {
+      "workload": "rows",
+      "op": "Create 10k rows",
+      "purity": {
+        "createKB": 12093,
+        "retainedKB": 48,
+        "createSamplesKB": [12093, 12092, 12093],
+        "retainedSamplesKB": [48, 48, 48]
+      },
+      "solidRc18": {
+        "createKB": 12169,
+        "retainedKB": 73,
+        "createSamplesKB": [12157, 12279, 12169],
+        "retainedSamplesKB": [77, 73, 73]
+      }
+    },
+    {
+      "workload": "binding",
+      "op": "Create 1k bound inputs",
+      "purity": {
+        "createKB": 1017,
+        "retainedKB": 70,
+        "createSamplesKB": [1017, 1017, 1027],
+        "retainedSamplesKB": [70, 70, 70]
+      },
+      "solidRc18": {
+        "createKB": 1174,
+        "retainedKB": 87,
+        "createSamplesKB": [1170, 1246, 1174],
+        "retainedSamplesKB": [87, 88, 87]
+      }
+    }
+  ],
+  "payloads": {
+    "purity": {
+      "rows": {
+        "totals": {
+          "chunkCount": 6,
+          "rawBytes": 32329,
+          "gzipBytes": 12254,
+          "brotliBytes": 10916
+        },
+        "chunks": [
+          {
+            "file": "assets/component-DLNJdy9d.js",
+            "sha256": "b11a0086cf693c24eb82f4e022e707e194f2fdb3e779ab277d2ea2c5a87ada08",
+            "rawBytes": 1766,
+            "gzipBytes": 843,
+            "brotliBytes": 762
+          },
+          {
+            "file": "assets/control-DZx9sEHU.js",
+            "sha256": "17ae77cc2ba0760eefc7b72c6a84ae24fd5faff35b909500ea876220dc433aef",
+            "rawBytes": 7302,
+            "gzipBytes": 3131,
+            "brotliBytes": 2858
+          },
+          {
+            "file": "assets/csr-runtime-DnNPXCqG.js",
+            "sha256": "4ddba80dc5ab017931ecb13da26f3cdfd050d2f450f90442c8e712816309337d",
+            "rawBytes": 1741,
+            "gzipBytes": 903,
+            "brotliBytes": 808
+          },
+          {
+            "file": "assets/modulepreload-polyfill-CWIbYaaI.js",
+            "sha256": "d2a32840421496e872ade591618d2fa5c33797605d1aec04301717e5a90757d0",
+            "rawBytes": 711,
+            "gzipBytes": 399,
+            "brotliBytes": 331
+          },
+          {
+            "file": "assets/purity-index-NSY6JKlp.js",
+            "sha256": "d33662e5508047c8c0ea9b9044e89c30021a3617ec8161ee392c30788460a9e5",
+            "rawBytes": 7922,
+            "gzipBytes": 2450,
+            "brotliBytes": 2061
+          },
+          {
+            "file": "assets/src-B4av2ODd.js",
+            "sha256": "632a481a829e6b6250cd6fbe8d2c52421382251736db5fcaf391b2d3d141c282",
+            "rawBytes": 12887,
+            "gzipBytes": 4528,
+            "brotliBytes": 4096
+          }
+        ]
+      },
+      "binding": {
+        "totals": {
+          "chunkCount": 6,
+          "rawBytes": 29307,
+          "gzipBytes": 11486,
+          "brotliBytes": 10262
+        },
+        "chunks": [
+          {
+            "file": "assets/component-DLNJdy9d.js",
+            "sha256": "b11a0086cf693c24eb82f4e022e707e194f2fdb3e779ab277d2ea2c5a87ada08",
+            "rawBytes": 1766,
+            "gzipBytes": 843,
+            "brotliBytes": 762
+          },
+          {
+            "file": "assets/control-DZx9sEHU.js",
+            "sha256": "17ae77cc2ba0760eefc7b72c6a84ae24fd5faff35b909500ea876220dc433aef",
+            "rawBytes": 7302,
+            "gzipBytes": 3131,
+            "brotliBytes": 2858
+          },
+          {
+            "file": "assets/csr-runtime-DnNPXCqG.js",
+            "sha256": "4ddba80dc5ab017931ecb13da26f3cdfd050d2f450f90442c8e712816309337d",
+            "rawBytes": 1741,
+            "gzipBytes": 903,
+            "brotliBytes": 808
+          },
+          {
+            "file": "assets/modulepreload-polyfill-CWIbYaaI.js",
+            "sha256": "d2a32840421496e872ade591618d2fa5c33797605d1aec04301717e5a90757d0",
+            "rawBytes": 711,
+            "gzipBytes": 399,
+            "brotliBytes": 331
+          },
+          {
+            "file": "assets/purity-binding-BOcndPmz.js",
+            "sha256": "5ae26fb8ffb81dff7b24cb559f367d864acaa3bf7e2e1a37f519e8b94428611f",
+            "rawBytes": 4900,
+            "gzipBytes": 1682,
+            "brotliBytes": 1407
+          },
+          {
+            "file": "assets/src-B4av2ODd.js",
+            "sha256": "632a481a829e6b6250cd6fbe8d2c52421382251736db5fcaf391b2d3d141c282",
+            "rawBytes": 12887,
+            "gzipBytes": 4528,
+            "brotliBytes": 4096
+          }
+        ]
+      },
+      "combinedDeduplicated": {
+        "totals": {
+          "chunkCount": 7,
+          "rawBytes": 37229,
+          "gzipBytes": 13936,
+          "brotliBytes": 12323
+        },
+        "chunks": [
+          {
+            "file": "assets/component-DLNJdy9d.js",
+            "sha256": "b11a0086cf693c24eb82f4e022e707e194f2fdb3e779ab277d2ea2c5a87ada08",
+            "rawBytes": 1766,
+            "gzipBytes": 843,
+            "brotliBytes": 762
+          },
+          {
+            "file": "assets/control-DZx9sEHU.js",
+            "sha256": "17ae77cc2ba0760eefc7b72c6a84ae24fd5faff35b909500ea876220dc433aef",
+            "rawBytes": 7302,
+            "gzipBytes": 3131,
+            "brotliBytes": 2858
+          },
+          {
+            "file": "assets/csr-runtime-DnNPXCqG.js",
+            "sha256": "4ddba80dc5ab017931ecb13da26f3cdfd050d2f450f90442c8e712816309337d",
+            "rawBytes": 1741,
+            "gzipBytes": 903,
+            "brotliBytes": 808
+          },
+          {
+            "file": "assets/modulepreload-polyfill-CWIbYaaI.js",
+            "sha256": "d2a32840421496e872ade591618d2fa5c33797605d1aec04301717e5a90757d0",
+            "rawBytes": 711,
+            "gzipBytes": 399,
+            "brotliBytes": 331
+          },
+          {
+            "file": "assets/purity-binding-BOcndPmz.js",
+            "sha256": "5ae26fb8ffb81dff7b24cb559f367d864acaa3bf7e2e1a37f519e8b94428611f",
+            "rawBytes": 4900,
+            "gzipBytes": 1682,
+            "brotliBytes": 1407
+          },
+          {
+            "file": "assets/purity-index-NSY6JKlp.js",
+            "sha256": "d33662e5508047c8c0ea9b9044e89c30021a3617ec8161ee392c30788460a9e5",
+            "rawBytes": 7922,
+            "gzipBytes": 2450,
+            "brotliBytes": 2061
+          },
+          {
+            "file": "assets/src-B4av2ODd.js",
+            "sha256": "632a481a829e6b6250cd6fbe8d2c52421382251736db5fcaf391b2d3d141c282",
+            "rawBytes": 12887,
+            "gzipBytes": 4528,
+            "brotliBytes": 4096
+          }
+        ]
+      }
+    },
+    "solidRc18": {
+      "sourceReport": "benchmark/solid-v2/app-fixture/dist-workloads/payload-report.json",
+      "combinedDeduplicated": {
+        "totals": {
+          "chunkCount": 3,
+          "rawBytes": 42902,
+          "gzipBytes": 16872,
+          "brotliBytes": 15338
+        },
+        "chunks": [
+          {
+            "file": "assets/binding-AxRqh8ge.js",
+            "sha256": "c6807f66e9c60178d34c6d1ea56f67fe4f7d307ec8caf61da6af98f9f41fccce",
+            "rawBytes": 2603,
+            "gzipBytes": 976,
+            "brotliBytes": 869
+          },
+          {
+            "file": "assets/rows-1YI5tglv.js",
+            "sha256": "8146fa59fef244209583010a9ac8e136cbd8131547eb21b6ece7ab131ced1e37",
+            "rawBytes": 3992,
+            "gzipBytes": 1542,
+            "brotliBytes": 1351
+          },
+          {
+            "file": "assets/web-CiJg9Am9.js",
+            "sha256": "274fcebe30e40418e953c0dfeef474bad7ec827669613d844987d5dd7c72f9ff",
+            "rawBytes": 36307,
+            "gzipBytes": 14354,
+            "brotliBytes": 13118
+          }
+        ]
+      }
+    }
+  },
+  "summary": {
+    "totalOps": 18,
+    "purityFaster": 11,
+    "solidRc18Faster": 7,
+    "ties": 0
+  },
+  "wholeRowAccepted": false
+}

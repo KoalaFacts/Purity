@@ -89,7 +89,9 @@ describe('check-declarations', () => {
     );
     assert.ok(
       report.problems.some(
-        (p) => p.includes('resolved package source') && p.includes('packages/signals/src/'),
+        (p) =>
+          p.includes('resolved package source') &&
+          p.replaceAll('\\', '/').includes('packages/signals/src/'),
       ),
       report.problems.join('\n'),
     );

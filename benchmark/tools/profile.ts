@@ -15,51 +15,84 @@
 // numbers for RELATIVE comparison between frameworks, not absolute timings.
 
 import { mkdirSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
 
 type Framework = 'purity' | 'solid' | 'svelte' | 'vue' | 'react';
+type ProfileStep =
+  | { click: string; input?: undefined; value?: undefined }
+  | { input: string; value: string; click?: undefined };
 type Scenario = {
   page: string;
-  setup: { click: string; wait: 'paint' }[];
-  capture: { click: string; wait: 'paint' }[];
+  warmup?: ProfileStep[];
+  setup: ProfileStep[];
+  capture: ProfileStep[];
 };
 
 const FRAMEWORKS = new Set<Framework>(['purity', 'solid', 'svelte', 'vue', 'react']);
 
-// scenario → (page, setup steps, capture step). Each step is a CSS selector to
-// click, with optional explicit waits. The capture step is the operation we
-// time and profile; setup runs unmeasured to put the page in the right state.
+// scenario → (page, warmup steps, setup steps, capture step). Each step is a CSS
+// selector click or input update; the capture step is the operation we time and
+// profile while warmup and setup run unmeasured.
 const SCENARIOS: Record<string, Scenario> = {
   create: {
     page: 'index',
     setup: [], // page-load is the create
-    capture: [{ click: '#runlots', wait: 'paint' }],
+    capture: [{ click: '#runlots' }],
   },
   append: {
     page: 'index',
-    setup: [{ click: '#runlots', wait: 'paint' }],
-    capture: [{ click: '#add-10k', wait: 'paint' }],
+    setup: [{ click: '#runlots' }],
+    capture: [{ click: '#add-10k' }],
   },
   replace: {
     page: 'index',
-    setup: [{ click: '#runlots', wait: 'paint' }],
-    capture: [{ click: '#runlots', wait: 'paint' }],
+    setup: [{ click: '#runlots' }],
+    capture: [{ click: '#runlots' }],
   },
   update: {
     page: 'index',
-    setup: [{ click: '#runlots', wait: 'paint' }],
-    capture: [{ click: '#update', wait: 'paint' }],
+    setup: [{ click: '#runlots' }],
+    capture: [{ click: '#update' }],
   },
   swap: {
     page: 'index',
-    setup: [{ click: '#runlots', wait: 'paint' }],
-    capture: [{ click: '#swaprows', wait: 'paint' }],
+    setup: [{ click: '#runlots' }],
+    capture: [{ click: '#swaprows' }],
   },
   'clear-after-create': {
     page: 'index',
-    setup: [{ click: '#runlots', wait: 'paint' }],
-    capture: [{ click: '#clear', wait: 'paint' }],
+    setup: [{ click: '#runlots' }],
+    capture: [{ click: '#clear' }],
+  },
+  'filter-10k': {
+    page: 'filter',
+    warmup: [{ click: '#populate' }, { input: '#search', value: 'e' }, { click: '#clear-search' }],
+    setup: [{ click: '#populate' }, { click: '#clear-search' }],
+    capture: [{ input: '#search', value: 'e' }],
+  },
+  'clear-filter-10k': {
+    page: 'filter',
+    warmup: [
+      { click: '#populate' },
+      { input: '#search', value: 'fancy' },
+      { click: '#clear-search' },
+    ],
+    setup: [{ click: '#populate' }, { input: '#search', value: 'fancy' }],
+    capture: [{ click: '#clear-search' }],
+  },
+  'sort-label-10k': {
+    page: 'sort',
+    warmup: [{ click: '#populate-10k' }, { click: '#sort-label' }, { click: '#sort-id' }],
+    setup: [{ click: '#populate-10k' }],
+    capture: [{ click: '#sort-label' }],
+  },
+  'create-10k-bound': {
+    page: 'binding',
+    warmup: [{ click: '#create-1000' }, { click: '#create-10' }],
+    setup: [],
+    capture: [{ click: '#create-10k' }],
   },
 };
 
@@ -67,7 +100,7 @@ const fw = process.argv[2] as Framework;
 const scenarioName = process.argv[3];
 if (!FRAMEWORKS.has(fw) || !SCENARIOS[scenarioName]) {
   console.error(
-    'Usage: node tools/profile.ts <purity|solid|svelte|vue> <create|append|replace|update|swap|clear-after-create>',
+    `Usage: node tools/profile.ts <purity|solid|svelte|vue|react> <${Object.keys(SCENARIOS).join('|')}>`,
   );
   process.exit(1);
 }
@@ -78,7 +111,8 @@ const BASE = `http://localhost:${PORT}/Purity`;
 const url = `${BASE}/apps/${fw}/${scenario.page}.html`;
 
 const ts = new Date().toISOString().replace(/[:.]/g, '-').replace('T', '_').slice(0, 19);
-const outDir = `/tmp/profiles/${fw}-${scenarioName}-${ts}`;
+const outRoot = process.env.PROFILE_OUT_DIR || join(tmpdir(), 'purity-profiles');
+const outDir = join(outRoot, `${fw}-${scenarioName}-${ts}`);
 mkdirSync(outDir, { recursive: true });
 
 const timeline: Record<string, unknown> = {
@@ -116,20 +150,27 @@ const t0 = Date.now();
 await page.goto(url, { waitUntil: 'networkidle' });
 timeline.pageLoad = Date.now() - t0;
 
-// Warm up: JIT settles after ONE full create+clear cycle.
-async function clickAndPaint(selector: string): Promise<void> {
+// Warm up: JIT settles after one full scenario cycle.
+async function runStepAndPaint(step: ProfileStep): Promise<void> {
   await page.evaluate(async (s) => {
-    (document.querySelector(s) as HTMLElement).click();
+    if (s.input) {
+      const el = document.querySelector(s.input) as HTMLInputElement;
+      el.value = s.value;
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+    } else if (s.click) {
+      (document.querySelector(s.click) as HTMLElement).click();
+    }
     await new Promise<void>((r) => requestAnimationFrame(() => requestAnimationFrame(() => r())));
-  }, selector);
+  }, step);
 }
-await clickAndPaint('#runlots');
-await clickAndPaint('#clear');
+for (const step of scenario.warmup ?? [{ click: '#runlots' }, { click: '#clear' }]) {
+  await runStepAndPaint(step);
+}
 await page.waitForTimeout(200);
 
 // Setup steps
 for (const step of scenario.setup) {
-  await clickAndPaint(step.click);
+  await runStepAndPaint(step);
 }
 await page.waitForTimeout(100);
 
@@ -156,7 +197,7 @@ await cdp.send('Profiler.start');
 
 const captureStart = Date.now();
 for (const step of scenario.capture) {
-  await clickAndPaint(step.click);
+  await runStepAndPaint(step);
 }
 timeline.captureWallMs = Date.now() - captureStart;
 

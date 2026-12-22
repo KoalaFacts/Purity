@@ -509,7 +509,7 @@ export function teleport(
   let dispose: (() => void) | null = null;
   let disposed = false;
   const clearNodes = () => {
-    for (const node of currentNodes) node.parentNode?.removeChild(node);
+    for (const node of currentNodes) (node as ChildNode).remove();
     currentNodes = [];
   };
 

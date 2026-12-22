@@ -211,7 +211,7 @@ function registerMatchAutoDispose(
     dispose();
     if (removeOwnedNodesOnDispose(component, endMarker)) {
       detachNodes(matchState.nodes);
-      endMarker.parentNode?.removeChild(endMarker);
+      (endMarker as ChildNode).remove();
     }
     disposeBranch(matchState);
     matchState.nodes = [];
@@ -388,6 +388,8 @@ export function disposeEntry<T>(entry: EachEntry<T>): void {
 /** @internal */
 export interface KeyedEntry {
   nodes: Node[];
+  /** @internal Scratch previous-window index used during reconcileKeys (cleared before return). */
+  _o?: number;
 }
 
 /** @internal */
@@ -484,10 +486,7 @@ export function extractNodes(content: Node | DocumentFragment | string): Node[] 
 
 /** @internal */
 export function detachNodes(nodes: Node[]): void {
-  for (let i = 0; i < nodes.length; i++) {
-    const node = nodes[i];
-    node.parentNode?.removeChild(node);
-  }
+  for (let i = 0; i < nodes.length; i++) (nodes[i] as ChildNode).remove();
 }
 
 /** @internal */
@@ -519,11 +518,11 @@ export function reconcileEach<T, E extends KeyedEntry>(
 ): void {
   const len = items.length;
   const prevKeys = eachState.keys;
-  const keys: unknown[] = [];
+  const keys = new Array<unknown>(len);
   let same = len === prevKeys.length;
   for (let i = 0; i < len; i++) {
     const key = getKey(items[i], i);
-    keys.push(key);
+    keys[i] = key;
     if (key !== prevKeys[i]) same = false;
   }
   // Same keys in the same order: no row is created, removed or moved, so the
@@ -645,10 +644,10 @@ function reconcileKeys<T, E extends KeyedEntry>(
     newEnd--;
   }
 
-  const oldKeyIndex = new Map<unknown, number>();
   for (let i = start; i < oldEnd; i++) {
     const key = prevKeys[i];
-    if (newEntries.has(key)) oldKeyIndex.set(key, i);
+    const kept = newEntries.get(key);
+    if (kept) kept._o = i;
     else {
       const entry = keyToEntry.get(key)!;
       detachNodes(entry.nodes);
@@ -662,11 +661,13 @@ function reconcileKeys<T, E extends KeyedEntry>(
   let moved = false;
   let hasNew = false;
   for (let j = 0; j < winLen; j++) {
-    const oldIdx = oldKeyIndex.get(newKeys[start + j]);
+    const entry = entries[start + j];
+    const oldIdx = entry._o;
     if (oldIdx === undefined) {
       sources[j] = -1;
       hasNew = true;
     } else {
+      entry._o = undefined;
       sources[j] = oldIdx;
       if (oldIdx < maxOld) moved = true;
       else maxOld = oldIdx;
@@ -735,7 +736,7 @@ export function registerEachAutoDispose<T, E extends KeyedEntry>(
     }
     if (remove) {
       removeExtras?.();
-      endMarker.parentNode?.removeChild(endMarker);
+      (endMarker as ChildNode).remove();
     }
     eachState.keyToEntry.clear();
     eachState.keys = [];

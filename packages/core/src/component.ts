@@ -273,11 +273,7 @@ export function unmountContext(
   const nodes = ctx.nodes;
   if (nodes) {
     if (!keepHostDOM) {
-      for (let i = 0; i < nodes.length; i++) {
-        const node = nodes[i] as Node;
-        /* v8 ignore next */
-        if (node.parentNode) node.parentNode.removeChild(node);
-      }
+      for (let i = 0; i < nodes.length; i++) (nodes[i] as ChildNode).remove();
     }
     // A disconnected custom element keeps its DOM, not stale owner references.
     ctx.nodes = null;

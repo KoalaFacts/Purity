@@ -55,7 +55,7 @@ const runWithHydration = <T>(fn: () => T, active: boolean): T =>
   withHydrationHook ? withHydrationHook(fn, active) : fn();
 
 const detachNodes = (nodes: Node[]): void => {
-  for (let i = 0; i < nodes.length; i++) nodes[i]!.parentNode?.removeChild(nodes[i]!);
+  for (let i = 0; i < nodes.length; i++) (nodes[i] as ChildNode).remove();
 };
 
 const insertContent = (content: unknown, before: Node): Node[] => {

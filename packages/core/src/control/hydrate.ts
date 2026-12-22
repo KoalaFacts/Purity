@@ -41,10 +41,7 @@ function extractHydrateNodes(content: Node | DocumentFragment | string): Node[] 
 }
 
 function detachHydrateNodes(nodes: Node[]): void {
-  for (let i = 0; i < nodes.length; i++) {
-    const node = nodes[i];
-    node.parentNode?.removeChild(node);
-  }
+  for (let i = 0; i < nodes.length; i++) (nodes[i] as ChildNode).remove();
 }
 
 function decodeRowKey(s: string): string {

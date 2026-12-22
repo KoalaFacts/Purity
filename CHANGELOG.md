@@ -4,6 +4,18 @@
 
 ### Changed
 
+- Eliminated `oldKeyIndex = new Map()` allocations in `reconcileKeys()` via a
+  cleared scratch `KeyedEntry._o` index, pre-allocated `keys = new Array(len)`
+  in `reconcileEach()`, and switched redundant `parentNode?.removeChild(node)`
+  helpers to `.remove()` across `control.ts`, `boundary.ts`, `loading.ts`,
+  `component.ts`, `elements.ts`, `control/hydrate.ts`, and
+  `runtime/hydrate-runtime.ts` (`SV2-015`): `runtime-all` shrank from
+  `159,079 / 52,523 / 46,437 B` to `158,924 / 52,502 / 46,390 B` (-47 Brotli B,
+  +74 B headroom; `core` `11,064 B`, `core-virtual` `4,534 B`, `core-boundary`
+  `1,798 B`, `core-loading` `2,320 B`), `each-heap.ts` median `1,865 B/row`,
+  and Chromium `Filter 10k` flipped from `82.6 vs 66.9 ms` to `52.0 vs 53.9 ms`
+  vs Solid `2.0.4`.
+
 - Reduced `each()` per-row memory and reconcile allocation overhead (`CQ-05`
   slice 2) and eliminated dead compiler watchers without raising any bundle
   budget: static single-`Element` `each()` rows skip `nodeOwners` `WeakMap`
@@ -18,6 +30,10 @@
   17 fixtures pass unchanged budgets).
 
 ### Fixed
+
+- Normalized Windows path separators in
+  [check-declarations.test.ts](./scripts/check-declarations.test.ts) so
+  `npm run test:declarations` passes locally on Windows as well as Linux CI.
 
 - `@purityjs/vite-plugin` now wires `configureServer` to watch route file
   `add` and `unlink` events under `routes.dir`, invalidating `purity:routes`
@@ -35,6 +51,16 @@
   dynamic compiler imports from bypassing strict client builds (`SV2-012`).
 
 ### Added
+
+- Frozen `Solid 2.0.0-rc.18` comparative rows/binding benchmark and payload
+  harness (`SV2-001` / `SV2-015`): added
+  [bench-rc18.ts](./benchmark/tools/bench-rc18.ts), extended
+  [profile.ts](./benchmark/tools/profile.ts) with `filter-10k`,
+  `clear-filter-10k`, `sort-label-10k`, `create-10k-bound`, and `tmpdir()`
+  output, and archived
+  [sv2-015-rc18-rows-binding-report.json](./benchmark/solid-v2/sv2-015-rc18-rows-binding-report.json)
+  (Purity faster on 11/18 ops; combined deduplicated Brotli JS payloads
+  `12,323 B` vs `15,338 B`).
 
 - Cross-browser multi-root keyed list focus/selection preservation and lifecycle
   acceptance (`SV2-008` slice 3): upgraded

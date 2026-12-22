@@ -282,7 +282,7 @@ function stripSuspenseMarkers(target: Node): void {
   let n = target.firstChild;
   while (n) {
     const next = n.nextSibling;
-    if (isSuspenseMarker(n)) target.removeChild(n);
+    if (isSuspenseMarker(n)) (n as ChildNode).remove();
     n = next;
   }
 }

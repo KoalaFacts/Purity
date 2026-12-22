@@ -49,20 +49,22 @@
       "state": "in_progress",
       "dependsOn": [],
       "solid": "The selected frozen target is rc.18 for core, signals and web, with separately versioned build and router packages.",
-      "purity": "An isolated rc.18 app-fixture lockfile and parity inputs landed in #324 (`benchmark/solid-v2/app-fixture`), while the main benchmark workspace comparator moved to stable Solid 2.0.4 (#430) and is pinned against `package-lock.json` by `benchmark/tools/comparator-record.test.ts` (#417).",
-      "impact": "Without matched versioned inputs, changes cannot establish progress against the agreed Solid v2 target.",
+      "purity": "An isolated rc.18 app-fixture lockfile and parity inputs landed in #324 (`benchmark/solid-v2/app-fixture`), `benchmark/tools/bench-rc18.ts` now runs matched Chromium rows/binding timing, forced-GC memory, and deduplicated JS chunk payload comparisons against the frozen rc.18 workload build (`benchmark/solid-v2/sv2-015-rc18-rows-binding-report.json`), while the main benchmark workspace comparator moved to stable Solid 2.0.4 (#430) and is pinned against `package-lock.json` by `benchmark/tools/comparator-record.test.ts` (#417).",
+      "impact": "Matches Purity directly against the frozen rc.18 rows/binding workloads on timing, memory, and deduplicated Brotli payloads alongside the stable Solid 2.0.4 workspace comparator; server export conditions and full multi-route app workloads remain open.",
       "acceptance": [
         "Resolve and archive exact rc.18 framework/build package versions and integrities in an executable comparison lockfile.",
         "Verify selected client/server export conditions and baseline behavior before collecting results.",
         "Keep old result identities; record changes caused by upgrading the comparator separately from Purity improvements."
       ],
-      "nextSlice": "Keep `benchmark/solid-v2/app-fixture` verified in CI and record explicit baseline updates if re-freezing from rc.18 to stable 2.0.x.",
+      "nextSlice": "Keep `benchmark/solid-v2/app-fixture` verified in CI and extend frozen rc.18 comparisons to W1/W3/W4 server/streaming/router workloads.",
       "files": [
         "benchmark/package.json",
         "package-lock.json",
         "benchmark/tools/README.md",
+        "benchmark/tools/bench-rc18.ts",
         "benchmark/tools/comparator-record.test.ts",
-        "benchmark/solid-v2/app-fixture/package-lock.json"
+        "benchmark/solid-v2/app-fixture/package-lock.json",
+        "benchmark/solid-v2/sv2-015-rc18-rows-binding-report.json"
       ],
       "solidSources": ["https://github.com/solidjs/solid/releases/tag/solid-js@2.0.0-rc.18"],
       "workload": "W0",
@@ -73,6 +75,11 @@
           "reproduction": "../benchmark/solid-v2/observations/README.md",
           "scope": "Two fixed rc.18 tarballs and their actual client/engine entries execute four Node observations; isolated rc.18 app-fixture inputs verified in #324.",
           "wholeRowAccepted": false
+        },
+        {
+          "kind": "executed_verification",
+          "artifact": "../benchmark/solid-v2/sv2-015-rc18-rows-binding-report.json",
+          "summary": "Matched Chromium comparison of Purity (benchmark/dist, f0426ec dirty pre-commit) vs frozen Solid 2.0.0-rc.18 (app-fixture/dist-workloads): 18 rows/binding ops (Purity faster on 11, rc.18 on 7, 0 ties), 3 forced-GC memory ops, and deduplicated combined Brotli JS payloads (12,323 B vs 15,338 B). All 15 index + 7 binding SOLID_V2_FIXTURE=1 semantic SHA-256 steps matched before timing."
         },
         {
           "kind": "bounded_implementation",
@@ -142,14 +149,14 @@
       "state": "in_progress",
       "dependsOn": ["SV2-002"],
       "solid": "Async memos accept PromiseLike or AsyncIterable computation results and propagate unresolved reads through downstream derivations.",
-      "purity": "Slices 1–2 landed in `@purityjs/core/async` (ADR 0054, #363, #376): `asyncCompute(fn)` supports Promise and AsyncIterable results, propagates `PendingError` (`isPending`) through synchronous `compute()` chains, retains prior settled values during refetch, and aborts/closes superseded runs. SSR priming remains open.",
-      "impact": "A fetched value can now feed derived calculations and pending-aware consumers on the client; SSR hydration priming for `asyncCompute` remains to be finished.",
+      "purity": "Slices 1–3 landed in `@purityjs/core/async` (ADR 0054, #363, #376, #450): `asyncCompute(fn, { key })` supports Promise and AsyncIterable results, propagates `PendingError` (`isPending`) through synchronous `compute()` chains, retains prior settled values during refetch, aborts/closes superseded runs, and primes keyed SSR results across hydration with zero duplicate client fetches.",
+      "impact": "A fetched value feeds derived calculations and pending-aware consumers across SSR and client hydration; matched Solid v2 W1 comparative runs remain before whole-row acceptance.",
       "acceptance": [
         "Use source -> async derivation -> synchronous derivation -> view/effect, with no undefined or Promise delivered as resolved application data.",
         "Supersede A with B and resolve A last; only B may become current.",
         "Define rejection, cancellation, iterator closure and disposal behavior before selecting an API."
       ],
-      "nextSlice": "Add SSR priming / hydration continuity for `asyncCompute` and document any remaining differences from `resource`.",
+      "nextSlice": "Run matched W1 comparative async-derivation checks against Solid v2 and document any remaining differences from `resource()`.",
       "files": [
         "packages/core/src/async.ts",
         "packages/signals/src/signals.ts",
@@ -170,6 +177,10 @@
         {
           "kind": "bounded_implementation",
           "url": "https://github.com/KoalaFacts/Purity/pull/376"
+        },
+        {
+          "kind": "bounded_implementation",
+          "url": "https://github.com/KoalaFacts/Purity/pull/450"
         }
       ]
     },
@@ -181,14 +192,14 @@
       "state": "in_progress",
       "dependsOn": ["SV2-003", "SV2-006"],
       "solid": "Loading handles unresolved reads and retains committed content on ordinary refetch; Reveal coordinates boundary slots. isPending describes unrevealed changed state, not every network request.",
-      "purity": "Slice 1 landed in `@purityjs/core/loading` (ADR 0057, #369): `loading(view, fallback)` shows `fallback()` on initial unresolved `asyncCompute()` reads, retains committed DOM and edited input state on refetch, and forwards rejections to `errorBoundary()`/`onError`. `Reveal`-style sibling boundary coordination and streaming/hydration adoption remain open.",
-      "impact": "Single client async regions retain state on refetch; coordinating multiple sibling async panels still requires application wiring until slice 2.",
+      "purity": "Slices 1–3 landed in `@purityjs/core/loading` (ADR 0057, #369, #449) plus streaming `reveal()` groups (#453, #454): `loading(view, fallback)` shows `fallback()` on initial unresolved `asyncCompute()` reads, retains committed DOM and edited input state on refetch, forwards rejections to `errorBoundary()`/`onError`, coordinates sibling boundaries via `reveal(view, { order, tail })`, and adopts SSR/hydration markers.",
+      "impact": "Single and sibling async regions coordinate and retain state across CSR, SSR streaming, and hydration; matched Solid v2 W1 comparative runs remain before whole-row acceptance.",
       "acceptance": [
         "Initial load shows a fallback; refresh retains a complete prior view and its edited input state.",
         "Two panels settle in reverse order under an explicit reveal policy without mixing subject versions.",
         "Nested rejection, supersession and unmount release owned work; pending feedback has a defined visible contract."
       ],
-      "nextSlice": "Implement slice 2 (`Reveal`-style coordination across sibling boundaries) and slice 3 (streaming + hydration adoption).",
+      "nextSlice": "Run matched W1 comparative loading/reveal journeys against Solid v2.",
       "files": [
         "packages/core/src/loading.ts",
         "packages/core/src/control.ts",
@@ -206,6 +217,14 @@
         {
           "kind": "bounded_implementation",
           "url": "https://github.com/KoalaFacts/Purity/pull/369"
+        },
+        {
+          "kind": "bounded_implementation",
+          "url": "https://github.com/KoalaFacts/Purity/pull/449"
+        },
+        {
+          "kind": "bounded_implementation",
+          "url": "https://github.com/KoalaFacts/Purity/pull/453"
         }
       ]
     },
@@ -217,20 +236,21 @@
       "state": "in_progress",
       "dependsOn": ["SV2-002"],
       "solid": "Stores track property reads through proxies and use draft updates. Derived stores reconcile snapshots by a selected key; ordinary setter replacement is not keyed reconciliation.",
-      "purity": "Slice 1 landed in `@purityjs/core/store` (ADR 0055, #365): `store(initial)` tracks property reads per key/array length and batches `update(draft => ...)`. Slice 2 (keyed snapshot adoption / reconciliation and SSR support) remains open.",
-      "impact": "Nested form fields and local object graphs have fine-grained tracking; server-snapshot keyed reconciliation into existing store identities remains open.",
+      "purity": "Slices 1–2 landed in `@purityjs/core/store` (ADR 0055, #365, #447): `store(initial, { key })` tracks property reads per key/array length, batches `update(draft => ...)`, provides keyed snapshot adoption via `reconcile(draft, snapshot, { key, merge })`, and supports SSR serialization with client hydration adoption.",
+      "impact": "Nested form fields, keyed snapshot adoption, and SSR hydration work on `store()`; matched Solid v2 W2 comparative runs remain before whole-row acceptance.",
       "acceptance": [
         "Update one nested property without rerunning unrelated field or row computations.",
         "Add/delete keys and resize/reorder arrays with correct structural subscriptions.",
         "Adopt new server objects with stable IDs while preserving the intended nested identities; enforce public types and disposal behavior."
       ],
-      "nextSlice": "Implement slice 2: keyed snapshot adoption (`reconcile`-style entity adoption by stable ID) and SSR support for `store()`.",
+      "nextSlice": "Run matched W2 comparative store/reconcile checks against Solid v2.",
       "files": [
         "packages/core/src/store.ts",
         "packages/signals/src/signals.ts",
         "packages/core/src/index.ts",
         "packages/core/package.json",
-        "packages/core/tests/store.test.ts"
+        "packages/core/tests/store.test.ts",
+        "packages/core/tests/store-reconcile.test.ts"
       ],
       "solidSources": [
         "https://v2.solidjs.com/reference/solid-js/stores/create-store",
@@ -241,6 +261,10 @@
         {
           "kind": "bounded_implementation",
           "url": "https://github.com/KoalaFacts/Purity/pull/365"
+        },
+        {
+          "kind": "bounded_implementation",
+          "url": "https://github.com/KoalaFacts/Purity/pull/447"
         }
       ]
     },
@@ -252,14 +276,14 @@
       "state": "in_progress",
       "dependsOn": ["SV2-002", "SV2-003"],
       "solid": "Errored replaces a failed reactive/render subtree, supplies reset, and lets fallback failures reach a parent boundary. Event errors are a separate responsibility.",
-      "purity": "Slice 1 landed in `@purityjs/core/boundary` (ADR 0056, #364): `errorBoundary(view, fallback)` catches render/binding/watch errors, renders `fallback(error, reset)`, and escalates throwing fallbacks to parent boundaries or `onError`; SSR handles synchronous throws. Slice 2 (SSR markers and hydration adoption) remains open.",
-      "impact": "Client subtree error/reset boundaries work; hydrated SSR error boundaries are not yet adopted on the client.",
+      "purity": "Slices 1–2 landed in `@purityjs/core/boundary` (ADR 0056, #364, #448): `errorBoundary(view, fallback)` catches render/binding/watch errors, renders `fallback(error, reset)`, escalates throwing fallbacks to parent boundaries or `onError`, and emits SSR boundary markers adopted during client hydration.",
+      "impact": "Client and hydrated SSR subtree error/reset boundaries work; matched Solid v2 W1 comparative runs remain before whole-row acceptance.",
       "acceptance": [
         "A rejected derived value selects the nearest error fallback while sibling UI continues.",
         "A changed input or explicit reset restores the subtree and disposes failed/recovery work once.",
         "A throwing fallback reaches a defined outer boundary; event-handler failures are tested separately."
       ],
-      "nextSlice": "Implement slice 2: SSR boundary markers and client hydration adoption for `errorBoundary()`.",
+      "nextSlice": "Run matched W1 comparative error-recovery checks against Solid v2.",
       "files": [
         "packages/core/src/boundary.ts",
         "packages/signals/src/scope.ts",
@@ -286,6 +310,10 @@
         {
           "kind": "bounded_implementation",
           "url": "https://github.com/KoalaFacts/Purity/pull/364"
+        },
+        {
+          "kind": "bounded_implementation",
+          "url": "https://github.com/KoalaFacts/Purity/pull/448"
         }
       ]
     },
@@ -297,14 +325,14 @@
       "state": "in_progress",
       "dependsOn": ["SV2-002", "SV2-003"],
       "solid": "Generator-based actions hold normal writes across transaction-safe yields; optimistic signals/stores expose tentative overlays that settle with the action.",
-      "purity": "Slices 1–2 landed in `@purityjs/core/transaction` (ADR 0059, #371, #383): `transaction(fn)` stages `tx.set()` writes into one atomic commit/rollback, stacks `tx.optimistic()` overlays per signal, and exposes `pendingTransactions()`. Store draft transactions and platform `optimistic()` integration remain open.",
-      "impact": "Signal-based async transactions and optimistic overlays work; integrating `store()` drafts and platform action/optimistic workflows remains open.",
+      "purity": "Slices 1–3 landed in `@purityjs/core/transaction` and `@purityjs/platform/actions` (ADR 0059, #371, #383, #451): `transaction(fn)` stages `tx.set()` writes and `tx.update()` / `tx.optimisticUpdate()` `store()` drafts into one atomic commit/rollback, stacks optimistic overlays per signal, exposes `pendingTransactions()`, and integrates with platform `optimistic()` actions.",
+      "impact": "Signal, store-draft, and platform optimistic action transactions work atomically with rollback; matched Solid v2 W2 comparative runs remain before whole-row acceptance.",
       "acceptance": [
         "Two authoritative values changed around async work remain a coherent committed view.",
         "An explicit tentative value appears promptly and settles or rolls back exactly once.",
         "Define overlapping operations and disposal without claiming general server-side business conflict resolution."
       ],
-      "nextSlice": "Integrate `store()` draft mutations and platform `optimistic()` with `transaction()`, and exercise a two-field mutation journey.",
+      "nextSlice": "Run matched W2 comparative async-action/optimistic journeys against Solid v2.",
       "files": [
         "packages/core/src/transaction.ts",
         "packages/platform/src/optimistic.ts",
@@ -312,7 +340,8 @@
         "packages/signals/src/signals.ts",
         "packages/platform/src/query.ts",
         "packages/core/tests/transaction.test.ts",
-        "packages/core/tests/transaction-pending.test.ts"
+        "packages/core/tests/transaction-pending.test.ts",
+        "packages/core/tests/transaction-store.test.ts"
       ],
       "solidSources": [
         "https://v2.solidjs.com/reference/solid-js/lifecycle-actions/action",
@@ -327,6 +356,10 @@
         {
           "kind": "bounded_implementation",
           "url": "https://github.com/KoalaFacts/Purity/pull/383"
+        },
+        {
+          "kind": "bounded_implementation",
+          "url": "https://github.com/KoalaFacts/Purity/pull/451"
         }
       ]
     },
@@ -657,20 +690,30 @@
       "state": "in_progress",
       "dependsOn": ["SV2-001"],
       "solid": "Performance must be measured for the exact rc.18 application and workload (or an explicitly documented comparator baseline); no release-level universal speed/size claim is used.",
-      "purity": "Raw sample archival (`benchmark/tools/run-evidence.ts`), per-scenario parity checks, and per-entry Brotli/gzip budgets (`benchmark/bundle-size/measure.ts`) are active. An exploratory full 13-page / 111-op Chromium comparison of Purity 0.6.0 (`668e62a`) vs stable Solid 2.0.4 ran on 2026-12-03 after Chromium parity checks passed (Purity faster on 69 ops, Solid faster on 36, 6 ties); frozen rc.18 app-fixture timing/allocation runs and lazy-route full-app payload totals remain open.",
-      "impact": "The 2026-12-03 exploratory snapshot gives current Purity 0.6.0 vs Solid 2.0.4 bottlenecks (e.g., 10k filter/clear-filter, 10k label sort, 10k swap/clear, 1k bound-input updates), while frozen rc.18 parity and allocation profiles remain to be closed.",
+      "purity": "Raw sample archival (`benchmark/tools/run-evidence.ts`), per-scenario parity checks, per-entry Brotli/gzip budgets (`benchmark/bundle-size/measure.ts`), bottleneck CDP profiling (`benchmark/tools/profile.ts` with `filter-10k`, `clear-filter-10k`, `sort-label-10k`, `create-10k-bound`), and frozen `rc.18` comparative harness (`benchmark/tools/bench-rc18.ts`) are active. `CQ-05` slice 2 (#452) and this slice eliminate `oldKeyIndex = new Map()` in `reconcileKeys()` via scratch `KeyedEntry._o`, pre-allocate `keys`, and replace `parentNode?.removeChild(node)` with `.remove()` across `control.ts`, `boundary.ts`, `loading.ts`, `component.ts`, `elements.ts`, `control/hydrate.ts`, and `runtime/hydrate-runtime.ts`, shrinking `runtime-all` from 159,079 / 52,523 / 46,437 B to 158,924 / 52,502 / 46,390 B (-47 Brotli B, +74 B headroom).",
+      "impact": "Against Solid 2.0.4 on `filter`/`sort`/`binding` in Chromium, `Filter 10k` flipped from 82.6ms vs 66.9ms to 52.0ms vs 53.9ms (with `Clear filter 10k` 295.5ms vs 297.2ms, `Sort 10k by ID ↓` 351.4ms vs 365.7ms, `Sort 1k by label` 30.5ms vs 34.1ms, and `Create 10k bound inputs` 382.4ms vs 435.3ms); against frozen Solid 2.0.0-rc.18 (`sv2-015-rc18-rows-binding-report.json`), Purity led 11/18 rows/binding ops with 12,323 B vs 15,338 B combined deduplicated Brotli JS payloads (-19.7%). Multi-route lazy app payload totals and full 13-page post-optimization re-runs remain open.",
       "acceptance": [
         "Pass per-scenario DOM/data/state-strategy parity before timing ordinary lists; keep virtualization separate.",
         "Archive raw samples, dispersion, run order, full environment and separate uninstrumented timing, allocation and retained-heap evidence.",
         "Record initial-route plus full lazy application raw/gzip/Brotli totals and publish regressions as well as improvements."
       ],
-      "nextSlice": "Capture separate allocation/CPU profiles on the measured Solid 2.0.4 bottlenecks (10k filter/clear-filter, label sort, bound inputs) and archive frozen rc.18 `app-fixture` payload/timing runs.",
+      "nextSlice": "Refresh the full 13-page Solid 2.0.4 snapshot on clean HEAD after merge and add multi-route lazy application payload totals alongside W1/W3/W4 rc.18 workloads.",
       "files": [
+        "packages/core/src/control.ts",
+        "packages/core/src/boundary.ts",
+        "packages/core/src/loading.ts",
+        "packages/core/src/component.ts",
+        "packages/core/src/elements.ts",
+        "packages/core/src/control/hydrate.ts",
+        "packages/core/src/runtime/hydrate-runtime.ts",
+        "packages/core/tests/control.test.ts",
         "benchmark/run-bench.ts",
+        "benchmark/tools/bench-rc18.ts",
+        "benchmark/tools/profile.ts",
         "benchmark/tools/run-evidence.ts",
         "benchmark/tools/fixture-parity-browser-check.ts",
         "benchmark/tools/binding-browser-check.ts",
-        "benchmark/tools/README.md",
+        "benchmark/solid-v2/sv2-015-rc18-rows-binding-report.json",
         "benchmark/bundle-size/measure.ts"
       ],
       "solidSources": ["https://github.com/KoalaFacts/Purity/issues/276"],
@@ -682,6 +725,15 @@
           "reproduction": "../benchmark/solid-v2/exploratory/2026-12-03/README.md",
           "scope": "Complete 13-page / 111-op timing (warmup 3, iterations 5, drop 1+1) + 5-op memory run in Playwright Chromium 159.0.8154.6 on win32 x64 comparing Purity 0.6.0 (668e62a) vs benchmarkWorkspaceComparator Solid 2.0.4 after Chromium parity checks. Exploratory; not frozen rc.18 SV2-001 evidence.",
           "wholeRowAccepted": false
+        },
+        {
+          "kind": "executed_verification",
+          "artifact": "../benchmark/solid-v2/sv2-015-rc18-rows-binding-report.json",
+          "summary": "KeyedEntry._o + .remove() optimization reduced runtime-all 159,079/52,523/46,437 B -> 158,924/52,502/46,390 B (-47 Brotli B, 0 budget raises), core-virtual 4,543 -> 4,534 B, each-heap.ts median 1,865 B/row; Chromium filter/sort/binding before (f0426ec) vs after: Filter 10k 82.6 vs 66.9 ms -> 52.0 vs 53.9 ms, Clear filter 10k 568.6 vs 597.1 ms -> 295.5 vs 297.2 ms, Sort 10k ID desc 785.5 vs 712.0 ms -> 351.4 vs 365.7 ms, Sort 1k label 181.5 vs 84.5 ms -> 30.5 vs 34.1 ms (CDP filter-10k script 18.1 vs 12.8 ms). Frozen rc.18 bench-rc18.ts: Purity faster on 11/18 ops (rc.18 on 7/18, 0 ties), combined deduplicated Brotli JS payloads 12,323 B vs 15,338 B (-19.7%)."
+        },
+        {
+          "kind": "bounded_implementation",
+          "url": "https://github.com/KoalaFacts/Purity/pull/452"
         },
         {
           "kind": "historical_report_not_rerun",

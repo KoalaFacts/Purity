@@ -206,6 +206,8 @@ export function renderCompiledTemplateAot(
 // Its nearest live match owner handles this specific failure locally.
 export class HydrationRangeMismatch extends Error {}
 
+const SUSPENSE_MARKER = /^\/?s:\d+$/;
+
 /**
  * Inflate a DeferredTemplate against the SSR-rendered subtree in `target`.
  * @internal
@@ -218,9 +220,20 @@ export function inflateDeferred(
   startNode?: Node | null,
   endMarker?: Node,
 ): Node {
-  if (startNode === undefined && !captureHydratingSuspense) stripSuspenseMarkers(target);
-  const first = startNode === undefined ? target.firstChild : startNode;
-  const firstNode = skipFirstNode && first?.nodeName === 'STYLE' ? first.nextSibling : first;
+  let firstNode = startNode === undefined ? target.firstChild : startNode;
+  // Plain hydration owns only this range. Streaming still needs its markers.
+  if (!captureHydratingSuspense && (startNode === undefined || endMarker)) {
+    let node = firstNode;
+    while (node && node !== endMarker) {
+      const next = node.nextSibling;
+      if (node.nodeType === 8 && SUSPENSE_MARKER.test((node as Comment).data)) {
+        if (node === firstNode) firstNode = next;
+        (node as ChildNode).remove();
+      }
+      node = next;
+    }
+  }
+  if (skipFirstNode && firstNode?.nodeName === 'STYLE') firstNode = firstNode.nextSibling;
   if (!firstNode && (deferred.create || createIfEmpty)) {
     target.appendChild(createDeferred(deferred));
     return target;
@@ -266,21 +279,6 @@ function materializeDeferredValue(value: unknown, seen: WeakSet<object> | null =
 // can use the same dispatch without importing unused control implementations.
 export function inflateControl(control: unknown, nodes: Node[], close: Node | null): void {
   (control as { inflate: typeof inflateControl }).inflate(control, nodes, close);
-}
-
-const SUSPENSE_MARKER = /^\/?s:\d+$/;
-
-function isSuspenseMarker(node: Node): boolean {
-  return node.nodeType === 8 && SUSPENSE_MARKER.test((node as Comment).data);
-}
-
-function stripSuspenseMarkers(target: Node): void {
-  let n = target.firstChild;
-  while (n) {
-    const next = n.nextSibling;
-    if (isSuspenseMarker(n)) (n as ChildNode).remove();
-    n = next;
-  }
 }
 
 let warnMismatches = false;

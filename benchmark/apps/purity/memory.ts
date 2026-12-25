@@ -1,4 +1,5 @@
 import { each, mount, state } from '@purityjs/core';
+import { virtualEach } from '@purityjs/core/virtual';
 import { html } from '@purityjs/core/jit';
 
 type Scenario = 'keyed' | 'virtual';
@@ -38,11 +39,11 @@ async function runCycle(scenario: Scenario, retain: boolean): Promise<void> {
 
   const items = state(buildRows(scenario === 'virtual' ? 1000 : 100));
   const mounted = mount(() => {
-    const fragment = each(
+    const renderRows = scenario === 'virtual' ? virtualEach : each;
+    const fragment = renderRows(
       () => items(),
       (item) => html`<div class="row">${() => item().label}</div>`,
       (item) => item.id,
-      { virtual: scenario === 'virtual' },
     );
     if (!(fragment instanceof DocumentFragment)) throw new Error('Expected a browser list');
     return fragment;
@@ -50,6 +51,8 @@ async function runCycle(scenario: Scenario, retain: boolean): Promise<void> {
   await Promise.resolve();
 
   if (scenario === 'virtual') {
+    const count = host.querySelectorAll('.row').length;
+    if (!count || count >= 100) throw new Error(`Expected a virtual window, got ${count} rows`);
     host.scrollTop = host.scrollHeight;
     host.dispatchEvent(new Event('scroll'));
     await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));

@@ -108,7 +108,7 @@ it.each(['root', 'nested', 'layout'])(
   },
 );
 
-it.each(['when', 'each', 'nested list'])(
+it.each(['when', 'each', 'nested list', 'row when', 'row each'])(
   'adopts and updates %s() returned directly by a delayed route',
   async (control) => {
     const loaded = deferred();
@@ -118,6 +118,8 @@ it.each(['when', 'each', 'nested list'])(
     const disposed = vi.fn();
     const server = route(() => {
       const button = () => ssr`<button>OK</button>`;
+      if (control === 'row when') return each(['outer'], () => when(visible, button));
+      if (control === 'row each') return each(['outer'], () => each(['A'], button));
       if (control === 'nested list')
         return each(['outer'], () => ssr`${each(['A'], button)}<span>tail</span>`);
       return control === 'when' ? when(visible, button) : each(['A'], button);
@@ -129,6 +131,9 @@ it.each(['when', 'each', 'nested list'])(
           onDispose(disposed);
           return html`<button @click=${click}>OK</button>`;
         };
+        if (control === 'row when') return each(['outer'], () => when(visible, button));
+        if (control === 'row each')
+          return each(['outer'], () => each(() => (visible() ? ['A'] : []), button));
         if (control === 'nested list')
           return each(
             () => (visible() ? ['outer'] : []),
@@ -167,6 +172,57 @@ it.each(['when', 'each', 'nested list'])(
     expect(host.childNodes).toHaveLength(0);
   },
 );
+
+it('moves the restored roots of a conditional with their adopted row', async () => {
+  const visible = state(true);
+  const rows = state(['A', 'B']);
+  const click = vi.fn();
+  const mounted = vi.fn();
+  const server = route(() =>
+    each(rows, (id) =>
+      id() === 'B'
+        ? ssr`<p>B</p>`
+        : ssr`${when(visible, () => ssr`<button>OK</button>`)}<span>tail</span>`,
+    ),
+  );
+  const loaded = deferred();
+  const client = route(
+    () =>
+      each(rows, (id) =>
+        id() === 'B'
+          ? html`<p>B</p>`
+          : html`${when(visible, () => {
+              onMount(mounted);
+              return html`<button @click=${click}>OK</button>`;
+            })}<span>tail</span>`,
+      ),
+    () => loaded.promise,
+  );
+  const host = await render(() => asyncRoute(server, {}));
+  const original = host.querySelector('button')!;
+  const unmount = adopt(host, () => asyncRoute(client, {}));
+  loaded.resolve();
+  await vi.waitFor(() => expect(mounted).toHaveBeenCalledOnce());
+  original.click();
+  expect(click).toHaveBeenCalledOnce();
+  visible(false);
+  await vi.waitFor(() => expect(host.textContent).toBe('tailB'));
+  visible(true);
+  await vi.waitFor(() => expect(host.textContent).toBe('OKtailB'));
+  const restored = host.querySelector('button')!;
+  rows(['B', 'A']);
+  await Promise.resolve();
+  expect(host.textContent).toBe('BOKtail');
+  rows(['A', 'B']);
+  await Promise.resolve();
+  expect(host.textContent).toBe('OKtailB');
+  expect(host.querySelector('button')).toBe(restored);
+  rows(['B']);
+  await Promise.resolve();
+  expect(host.textContent).toBe('B');
+  unmount();
+  expect(host.childNodes).toHaveLength(0);
+});
 
 it('adopts a delayed route after its keyed row moves out of the hydration fragment', async () => {
   const server = route(() => ssr`<button>OK</button>`);

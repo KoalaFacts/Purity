@@ -1721,7 +1721,7 @@ function renderTemplate(
       // can itself read signals. Hydration must also repair stale SSR text.
       const key = `${p}_key__`;
       slots.push(
-        `${p}_untracked__(()=>{const ${key}=${node.selection.keyRead};return ${key}!==null&&(typeof ${key}==="object"||typeof ${key}==="function")?(${value}):String(${key})})`,
+        `${p}_untracked__(()=>{const ${key}=${node.selection.keyRead};return ${key}!==null&&(typeof ${key}==="object"||typeof ${key}==="function")?()=>String(${node.selection.keyRead}):String(${key})})`,
       );
     } else slots.push(`(${value})`);
   }

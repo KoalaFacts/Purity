@@ -289,6 +289,28 @@ describe('suspense() — client + hydration', () => {
     expect(host.textContent).toBe('world');
   });
 
+  it('keeps focus and strips only markers inside a static suspense slot', async () => {
+    host.innerHTML = await renderToString(
+      () =>
+        ssrHtml`<main>${suspense(
+          () => ssrHtml`<input>`,
+          () => ssrHtml`<span>wait</span>`,
+        )}<!--s:99--></main>`,
+    );
+    const input = host.querySelector('input')!;
+    input.focus();
+    hydrate(
+      host,
+      () =>
+        clientHtml`<main>${suspense(
+          () => clientHtml`<input>`,
+          () => clientHtml`<span>wait</span>`,
+        )}<!--s:99--></main>`,
+    );
+    expect(document.activeElement).toBe(input);
+    expect(host.querySelector('main')?.innerHTML).toBe('<!--[--><input><!--]--><!--s:99-->');
+  });
+
   it('renders fallback when the boundary deadline fires (Phase 2)', async () => {
     // A slow resource (200ms) inside a boundary with a 30ms timeout.
     // The boundary should give up after 30ms and emit the fallback.

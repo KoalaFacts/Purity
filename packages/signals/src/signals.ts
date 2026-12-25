@@ -2,6 +2,7 @@ import {
   addDisposer,
   type ComponentContext,
   getCurrentComponent,
+  registerCleanup,
   popContext,
   pushContext,
   type Scope,
@@ -961,7 +962,9 @@ export function compute<T>(fn: () => T): ComputedAccessor<T> {
     node.disposed = true;
     disconnectFromSources(node);
   };
-  addDisposer(dispose);
+  // A lazy computed created after release has no owner. Eager disposal would
+  // freeze its value before its first read.
+  registerCleanup(dispose, false);
 
   const accessor = (() => readNode<T>(node)) as ComputedAccessor<T>;
   (accessor as unknown as { get: () => T }).get = accessor;

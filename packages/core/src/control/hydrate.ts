@@ -29,15 +29,18 @@ import { setEachHydrationHook, setMatchHydrationHook } from '../hooks.ts';
 import { rowPosition } from './position.ts';
 import { detachNodes, extractNodes } from './nodes.ts';
 import {
-  type DeferredTemplate,
-  enterHydration,
-  exitHydration,
   inflateControl,
   inflateDeferred,
   isDeferred,
   HydrationRangeMismatch,
   withHydration,
 } from '../runtime/hydrate-runtime.ts';
+
+// Control renderers can return another control without a template slot.
+function isControl(value: unknown): boolean {
+  const inflate = (value as { inflate?: unknown } | null)?.inflate;
+  return inflate === inflateDeferredMatch || inflate === inflateDeferredEach;
+}
 
 function decodeRowKey(s: string): string {
   try {
@@ -99,8 +102,7 @@ export function inflateDeferredEach<T>(
     typeof listAccessor === 'function' ? (listAccessor as () => T[]) : () => listAccessor;
   const getKey = keyFn ?? ((item: T, _i: number) => item as unknown);
 
-  const endMarker = document.createComment('e');
-  parent.insertBefore(endMarker, closeMarker);
+  const endMarker = parent.insertBefore(document.createComment('e'), closeMarker);
 
   const ssrByKey = parseSSRRows(contNodes);
 
@@ -119,7 +121,7 @@ export function inflateDeferredEach<T>(
 
       const serialized = String(key);
       const ssrRow = ssrByKey.get(serialized);
-      ssrByKey.delete(serialized);
+      if (ssrRow) ssrByKey.delete(serialized);
       const data = itemSignalInternal(item);
       const entry: EachEntry<T> = {
         nodes: [],
@@ -133,25 +135,18 @@ export function inflateDeferredEach<T>(
       eachState.keys.push(key);
       pushContext(entry);
       try {
-        enterHydration();
-        let content: Node | DocumentFragment | string | DeferredTemplate;
-        try {
-          content = mapFn(data, i, rowPosition(entry)) as
-            | Node
-            | DocumentFragment
-            | string
-            | DeferredTemplate;
-        } finally {
-          exitHydration();
-        }
-
+        const content = withHydration(() => mapFn(data, i, rowPosition(entry)));
+        const template = isDeferred(content);
         let nodes: Node[];
-        if (isDeferred(content)) {
+        if (template || isControl(content)) {
           const frag = document.createDocumentFragment();
-          if (ssrRow) {
-            for (let j = 0; j < ssrRow.length; j++) frag.appendChild(ssrRow[j]);
+          if (ssrRow) for (const node of ssrRow) frag.appendChild(node);
+          if (template) inflateDeferred(content, frag, false, !ssrRow);
+          else {
+            const close = frag.appendChild(document.createComment(''));
+            inflateControl(content, ssrRow ?? [], close);
+            close.remove();
           }
-          inflateDeferred(content as DeferredTemplate, frag, false, !ssrRow);
           nodes = Array.from(frag.childNodes);
           parent.insertBefore(frag, endMarker);
         } else {
@@ -167,7 +162,7 @@ export function inflateDeferredEach<T>(
       }
     }
 
-    for (const row of ssrByKey.values()) detachNodes(row);
+    ssrByKey.forEach(detachNodes);
 
     adapter.finish(ownerCtx, eachState, getList, mapFn, getKey, parent, endMarker);
   } catch (error) {
@@ -247,10 +242,7 @@ export function inflateDeferredMatch<T extends string | number | boolean>(
             if (isDeferred(content)) {
               // A fragment round trip loses focus and reconnects custom elements.
               inflateDeferred(content, host, false, false, open.nextSibling, endMarker);
-            } else if (
-              (content as CapturedDeferredMatch | null)?.__purity_deferred_match__ === true ||
-              (content as CapturedDeferredEach | null)?.__purity_deferred_each__ === true
-            ) {
+            } else if (isControl(content)) {
               inflateControl(content, inner, endMarker);
             } else {
               detachNodes(inner);

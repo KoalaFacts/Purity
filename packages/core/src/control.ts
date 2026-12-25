@@ -113,8 +113,8 @@ export function replaceOwnedNodes(oldNodes: Node[], newNodes: Node[]): void {
   if (affected.size) replaceOwnerRange(affected, oldNodes, newNodes);
 }
 
-// Lists keep their anchor through reorders and empty ranges. A slot or match
-// replaces its old roots directly, at the first removed node.
+// Lists and conditionals keep their anchor even when their range is empty.
+// Slots replace their old roots directly at the first removed node.
 function replaceOwnerRange(
   owners: Iterable<NodeOwner>,
   oldNodes: Node[],
@@ -170,7 +170,14 @@ function insertMatchView(
   content: unknown,
 ): void {
   const nodes = content == null ? [] : extractNodes(content as Node | DocumentFragment | string);
-  replaceOwnedNodes(matchState.nodes, nodes);
+  const owners = nodeOwners.get(endMarker);
+  if (owners)
+    replaceOwnerRange(
+      owners instanceof Set ? owners : [owners],
+      matchState.nodes,
+      nodes,
+      endMarker,
+    );
   matchState.nodes = nodes;
   if (content == null) return;
   trackView(matchState);

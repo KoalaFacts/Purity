@@ -16,7 +16,7 @@ import {
   type MountResult,
 } from './component.ts';
 import { ComponentContext, attachToOwner, pushContext, popContext } from '@purityjs/signals';
-import { checkpointHydrationCache, primeHydrationCache } from './ssr/hydration-cache.ts';
+import { checkpointHydrationCache, installHydrationCache } from './ssr/hydration-cache.ts';
 import { islandResourceScripts } from './hooks.ts';
 
 // Per-root checkpointing / independent-root isolation (ADR 0006, ADR 0063).
@@ -194,25 +194,23 @@ function prepareResourceHydrationCache(container: Element): Element[] {
   if (ownShell) docScripts.push(ownShell);
   for (const s of scripts) if (s !== ownShell) docScripts.push(s);
   if (!docScripts.length) {
-    primeHydrationCache([]);
+    installHydrationCache([], null);
     return scripts;
   }
-  const merged = {
-    ordered: [] as unknown[],
-    keyed: Object.create(null) as Record<string, unknown>,
-  };
+  let ordered: unknown[] = [];
+  const keyed = Object.create(null) as Record<string, unknown>;
   for (const script of docScripts) {
     if (script.textContent == null) continue;
     const allowOrdered = script === ownShell;
     try {
       const parsed: unknown = JSON.parse(script.textContent);
       if (allowOrdered && Array.isArray(parsed)) {
-        merged.ordered = parsed;
+        ordered = parsed;
       } else if (parsed && typeof parsed === 'object') {
         const data = parsed as { ordered?: unknown; keyed?: unknown };
-        if (allowOrdered && Array.isArray(data.ordered)) merged.ordered = data.ordered;
+        if (allowOrdered && Array.isArray(data.ordered)) ordered = data.ordered;
         if (data.keyed && typeof data.keyed === 'object') {
-          Object.assign(merged.keyed, data.keyed);
+          Object.assign(keyed, data.keyed);
         }
       }
     } catch (err) {
@@ -222,7 +220,7 @@ function prepareResourceHydrationCache(container: Element): Element[] {
       );
     }
   }
-  primeHydrationCache(merged);
+  installHydrationCache(ordered, keyed);
   return scripts;
 }
 

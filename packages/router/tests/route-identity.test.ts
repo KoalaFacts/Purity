@@ -23,9 +23,8 @@ function route(loader: (ctx: LoaderContext) => unknown): AsyncRouteEntry {
 }
 
 function values(output: string): string[] {
-  return [...output.matchAll(/<p>(.*?)<\/p>/gs)].map(([, value]) =>
-    value.replace(/<!--.*?-->/gs, ''),
-  );
+  // This fixture emits a single text slot. Assert the SSR markers as well.
+  return Array.from(output.matchAll(/<p><!--\[-->([^<]*)<!--\]--><\/p>/g), ([, value]) => value);
 }
 
 describe.each(['string', 'stream'])('SSR route identity — %s', (mode) => {

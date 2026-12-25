@@ -10,11 +10,9 @@ import { purity } from '@purityjs/vite-plugin';
 import { build } from 'vite';
 import { chromium } from './playwright-engines.ts';
 import { measureSelection } from './measure-selection.ts';
-import type {} from './fixtures/targeted-execution.ts';
+import type { Placement } from './fixtures/targeted-execution.ts';
 
-type View = 'root' | 'wrapped' | 'when' | 'each';
-
-function route(calls: string[], view: View = 'root') {
+function route(calls: string[], view: Placement = 'root') {
   return {
     pattern: '/items/:id',
     filePath: 'items/[id].ts',
@@ -29,6 +27,8 @@ function route(calls: string[], view: View = 'root') {
         const button = () => html`<button @click=${() => {}}>${id}</button>`;
         if (view === 'when') return when(() => true, button);
         if (view === 'each') return each([id], button);
+        if (view === 'row when') return each([id], () => when(() => true, button));
+        if (view === 'row each') return each([id], () => each([id], button));
         return button();
       },
     }),
@@ -47,8 +47,9 @@ for (const stream of [false, true]) {
     const output = stream
       ? await new Response((await renderToStreamResponse(app, options)).body).text()
       : await renderToString(app, options);
-    const ids = Array.from(output.matchAll(/<button\b[^>]*>(.*?)<\/button>/gs), ([, content]) =>
-      content.replace(/<!--.*?-->/gs, ''),
+    const ids = Array.from(
+      output.matchAll(/<button><!--\[-->(\d+)<!--\]--><\/button>/g),
+      ([, id]) => id,
     );
     console.log({ stream, scoped, calls, ids });
     assert.deepEqual(ids, ['42', '84']);
@@ -135,7 +136,7 @@ try {
   await page.close();
 
   for (const stream of [false, true]) {
-    for (const placement of ['root', 'wrapped', 'when', 'each'] as const) {
+    for (const placement of ['root', 'wrapped', 'when', 'each', 'row when', 'row each'] as const) {
       const calls: string[] = [];
       const entry = route(calls, placement);
       const app = () => {

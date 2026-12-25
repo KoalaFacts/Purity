@@ -128,7 +128,9 @@ async function selection(size: number, mode: Mode) {
   };
 }
 
-function adopt(placement: 'root' | 'wrapped' | 'when' | 'each') {
+export type Placement = 'root' | 'wrapped' | 'when' | 'each' | 'row when' | 'row each';
+
+function adopt(placement: Placement) {
   const root = document.querySelector('#app')!;
   const button = root.querySelector('button');
   const seen = { loads: 0, views: 0, clicks: 0 };
@@ -149,6 +151,8 @@ function adopt(placement: 'root' | 'wrapped' | 'when' | 'each') {
             const render = () => html`<button @click=${() => seen.clicks++}>${id}</button>`;
             if (placement === 'when') return when(() => true, render);
             if (placement === 'each') return each([id], render);
+            if (placement === 'row when') return each([id], () => when(() => true, render));
+            if (placement === 'row each') return each([id], () => each([id], render));
             return render();
           },
         }),

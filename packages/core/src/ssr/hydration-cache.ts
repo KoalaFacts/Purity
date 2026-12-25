@@ -17,6 +17,16 @@ let hydrationCache: unknown[] | null = null;
 let hydrationCursor = 0;
 let hydrationCacheByKey: Record<string, unknown> | null = null;
 
+/** @internal Take ownership of a fresh, already normalized root cache. */
+export function installHydrationCache(
+  ordered: unknown[],
+  keyed: Record<string, unknown> | null,
+): void {
+  hydrationCursor = 0;
+  hydrationCache = ordered;
+  hydrationCacheByKey = keyed;
+}
+
 // Incoming cache data is copied into a null-prototype target, never aliased.
 // JSON-owned "__proto__" and other reserved keys remain ordinary data; the
 // copy does not allocate an intermediate Object.keys array.
@@ -31,23 +41,17 @@ let hydrationCacheByKey: Record<string, unknown> | null = null;
  * @internal
  */
 export function primeHydrationCache(data: unknown): void {
-  hydrationCursor = 0;
-  if (Array.isArray(data)) {
-    hydrationCache = data;
-    hydrationCacheByKey = null;
-    return;
-  }
+  if (Array.isArray(data)) return installHydrationCache(data, null);
   if (data && typeof data === 'object') {
     const obj = data as { ordered?: unknown; keyed?: unknown };
-    hydrationCache = Array.isArray(obj.ordered) ? obj.ordered : [];
-    hydrationCacheByKey =
+    return installHydrationCache(
+      Array.isArray(obj.ordered) ? obj.ordered : [],
       obj.keyed && typeof obj.keyed === 'object'
         ? (Object.assign(Object.create(null), obj.keyed) as Record<string, unknown>)
-        : null;
-    return;
+        : null,
+    );
   }
-  hydrationCache = null;
-  hydrationCacheByKey = null;
+  clearHydrationCache();
 }
 
 /**

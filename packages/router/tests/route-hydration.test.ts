@@ -224,6 +224,89 @@ it('moves the restored roots of a conditional with their adopted row', async () 
   expect(host.childNodes).toHaveLength(0);
 });
 
+it('renders rows added while a route loads with live controls', async () => {
+  const rows = state(['A']);
+  const visible = state(true);
+  const loaded = deferred();
+  const mounted = vi.fn();
+  const server = route(() =>
+    each(rows, (id) => ssr`${when(visible, () => ssr`<button>${id}</button>`)}<i>tail</i>`),
+  );
+  const client = route(
+    () => {
+      onMount(mounted);
+      return each(
+        rows,
+        (id) => html`${when(visible, () => html`<button>${id}</button>`)}<i>tail</i>`,
+      );
+    },
+    () => loaded.promise,
+  );
+  const host = await render(() => asyncRoute(server, {}));
+  const original = host.querySelector('button')!;
+  const unmount = adopt(host, () => asyncRoute(client, {}));
+  rows(['A', 'B']);
+  loaded.resolve();
+  await vi.waitFor(() => expect(mounted).toHaveBeenCalledOnce());
+  expect(host.textContent).toBe('AtailBtail');
+  expect(host.querySelector('button')).toBe(original);
+  visible(false);
+  await Promise.resolve();
+  expect(host.textContent).toBe('tailtail');
+  visible(true);
+  await Promise.resolve();
+  expect(host.textContent).toBe('AtailBtail');
+  unmount();
+  expect(host.childNodes).toHaveLength(0);
+});
+
+it('keeps the live list anchor in its row after a delayed route adopts and the row moves', async () => {
+  const rows = state(['A', 'B']);
+  const inner = state(['x']);
+  const loaded = deferred();
+  const mounted = vi.fn();
+  const server = route(() => each(inner, (x) => ssr`<button>${x}</button>`));
+  const client = route(
+    () => {
+      onMount(mounted);
+      return each(inner, (x) => html`<button>${x}</button>`);
+    },
+    () => loaded.promise,
+  );
+  const host = await render(
+    () =>
+      ssr`<main>${each(rows, (id) =>
+        id() === 'A' ? ssr`${asyncRoute(server, { id: id() })}<i>tail</i>` : ssr`<b>B</b>`,
+      )}</main>`,
+  );
+  const original = host.querySelector('button')!;
+  const unmount = adopt(
+    host,
+    () =>
+      html`<main>${each(rows, (id) =>
+        id() === 'A' ? html`${asyncRoute(client, { id: id() })}<i>tail</i>` : html`<b>B</b>`,
+      )}</main>`,
+  );
+  loaded.resolve();
+  await vi.waitFor(() => expect(mounted).toHaveBeenCalledOnce());
+  rows(['B', 'A']);
+  await Promise.resolve();
+  expect(host.textContent).toBe('Bxtail');
+  rows(['A', 'B']);
+  await Promise.resolve();
+  inner(['x', 'y']);
+  await Promise.resolve();
+  expect(host.textContent).toBe('xytailB');
+  expect(host.querySelector('button')).toBe(original);
+  rows(['B']);
+  await Promise.resolve();
+  inner(['z']);
+  await Promise.resolve();
+  expect(host.textContent).toBe('B');
+  unmount();
+  expect(host.childNodes).toHaveLength(0);
+});
+
 it('adopts a delayed route after its keyed row moves out of the hydration fragment', async () => {
   const server = route(() => ssr`<button>OK</button>`);
   const host = await render(

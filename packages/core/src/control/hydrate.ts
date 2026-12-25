@@ -135,7 +135,9 @@ export function inflateDeferredEach<T>(
       eachState.keys.push(key);
       pushContext(entry);
       try {
-        const content = withHydration(() => mapFn(data, i, rowPosition(entry)));
+        // Rows added during loading have no server nodes to adopt. Render
+        // their controls live instead of capturing handles for a walker.
+        const content = withHydration(() => mapFn(data, i, rowPosition(entry)), !!ssrRow?.length);
         const template = isDeferred(content);
         let nodes: Node[];
         if (template || isControl(content)) {
@@ -222,8 +224,13 @@ export function inflateDeferredMatch<T extends string | number | boolean>(
   // The root may also contain resource scripts and streamed chunks outside
   // the match. Keep its original closing marker as the live anchor.
   const endMarker = close ?? parent.insertBefore(document.createComment('m'), closeMarker);
-  const matchState: MatchState = { nodes: inner, prevKey: null, branch: null };
   const resume = deferred.pending && serverKey === 'true' ? captureHydrationCache() : null;
+  // An enclosing row snapshots the opening comment too while we wait.
+  const matchState: MatchState = {
+    nodes: resume && open ? [open, ...inner] : inner,
+    prevKey: null,
+    branch: null,
+  };
   const adopt = (key: `${T}`): boolean => {
     if (resume && deferred.pending!()) return false;
     // The enclosing row may have moved from a fragment to the live DOM.
@@ -251,8 +258,7 @@ export function inflateDeferredMatch<T extends string | number | boolean>(
             }
             const nodes: Node[] = [];
             for (let n = open.nextSibling; n && n !== endMarker; n = n.nextSibling) nodes.push(n);
-            matchState.nodes = nodes;
-            adapter.track(matchState);
+            adapter.setMatchNodes(matchState, nodes, endMarker);
           });
         try {
           untracked(() => (resume ? resume(bind) : bind()));

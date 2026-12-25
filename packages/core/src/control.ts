@@ -163,13 +163,9 @@ function trackView(state: NodeOwner): void {
   setSlotNodesReplaced(replaceOwnedNodes);
 }
 
-function insertMatchView(
-  matchState: MatchState,
-  parent: Node,
-  endMarker: Node,
-  content: unknown,
-): void {
-  const nodes = content == null ? [] : extractNodes(content as Node | DocumentFragment | string);
+// A delayed branch can finish after its enclosing row has already been
+// tracked. Publish its live anchors the same way as a branch replacement.
+function setMatchNodes(matchState: MatchState, nodes: Node[], endMarker: Node): void {
   const owners = nodeOwners.get(endMarker);
   if (owners)
     replaceOwnerRange(
@@ -179,8 +175,18 @@ function insertMatchView(
       endMarker,
     );
   matchState.nodes = nodes;
+  if (nodes.length) trackView(matchState);
+}
+
+function insertMatchView(
+  matchState: MatchState,
+  parent: Node,
+  endMarker: Node,
+  content: unknown,
+): void {
+  const nodes = content == null ? [] : extractNodes(content as Node | DocumentFragment | string);
+  setMatchNodes(matchState, nodes, endMarker);
   if (content == null) return;
-  trackView(matchState);
   parent.insertBefore(content instanceof Node ? content : nodes[0], endMarker);
 }
 
@@ -201,7 +207,7 @@ function renderCase<T extends string | number | boolean>(
 export interface MatchHydrationAdapter<T extends string | number | boolean = any> {
   renderBranch: typeof renderBranch;
   insertMatchView: typeof insertMatchView;
-  track(state: MatchState): void;
+  setMatchNodes: typeof setMatchNodes;
   finish(
     ownerCtx: Scope | null,
     matchState: MatchState,
@@ -216,7 +222,7 @@ export interface MatchHydrationAdapter<T extends string | number | boolean = any
 const matchHydrationAdapter: MatchHydrationAdapter = {
   renderBranch,
   insertMatchView,
-  track: trackView,
+  setMatchNodes,
   finish(ownerCtx, matchState, endMarker, sourceFn, cases, fallback, adopt) {
     const dispose = watchEffectInternal(() => {
       if (adopt) {

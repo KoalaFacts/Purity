@@ -17,6 +17,7 @@ import { lazyResource } from '@purityjs/core';
 import { getRequest } from './request-context.ts';
 import { currentPath } from './router.ts';
 import { getSSRRenderContext } from './ssr.ts';
+import type { SSRRenderContext } from '@purityjs/core/ssr-bridge';
 
 const ROUTE_DATA = Symbol.for('@purityjs/core/route-data');
 
@@ -101,10 +102,20 @@ function mergeHeaders(target: Headers, source: Headers): void {
   for (const cookie of cookies) target.append('Set-Cookie', cookie);
 }
 
-function applyRouteResponse(status: number | undefined, headers: Headers): void {
-  const ctx = ENABLE_SSR ? getSSRRenderContext() : null;
-  if (!ctx || (status === undefined && [...headers].length === 0)) return;
-  ctx.routeResponse = { status, headers: new Headers(headers) };
+// Prepare response metadata once. Only an SSR pass has an HTTP response,
+// and a retried render may have a different active context.
+function routeResponse(results: LoaderOutcome[]) {
+  const headers = new Headers();
+  let status: number | undefined;
+  for (const result of results) {
+    if (result.status !== undefined) status = result.status;
+    if (result.headers) mergeHeaders(headers, result.headers);
+  }
+  if (status === undefined && [...headers].length === 0) return;
+  return () => {
+    const ctx = getSSRRenderContext();
+    if (ctx) ctx.routeResponse = { status, headers: new Headers(headers) };
+  };
 }
 
 function markRouteError(): void {
@@ -179,10 +190,85 @@ export interface AsyncRouteOptions {
    * `() => html\`<p>loading…</p>\`` for a visible spinner.
    */
   fallback?: () => unknown;
-  /** Override the lazyResource key prefix. Default `'route:'` / `'notFound:'`. */
+  /** Scope an outlet independently. Default `'route:'` / `'notFound:'`. */
   keyPrefix?: string;
-  /** Override the request constructor. Default: `getRequest()` then `window.location.href`. */
+  /**
+   * Override the request constructor. Default: `getRequest()` then `window.location.href`.
+   * Give matching custom-request outlets distinct stable prefixes if their order
+   * or presence can change between server render passes.
+   */
   request?: () => Request;
+}
+
+// A render session shares its keyed resource cache across retries. Keep route
+// identities private to that cache, including when a stream renders a boundary
+// in a separate session. Only the assigned key reaches lazyResource.
+const routeSessions = new WeakMap<object, { keys: Map<string, string>; used: Set<string> }>();
+const customOutlets = new WeakMap<SSRRenderContext, Map<string, number>>();
+
+function routeKey(
+  ctx: SSRRenderContext,
+  entry: AsyncRouteEntry,
+  params: Record<string, string>,
+  prefix: string,
+  customRequest: boolean,
+): string {
+  const names = Object.keys(params).sort();
+  let identity = JSON.stringify([
+    ctx.boundaryPath,
+    prefix,
+    entry.pattern,
+    entry.filePath,
+    entry.hasLoader,
+    entry.layouts.map((layout) => [layout.filePath, layout.hasLoader]),
+    entry.errorBoundary?.filePath,
+    names.map((name) => [name, params[name]]),
+  ]);
+  if (customRequest) {
+    // Request constructors may allocate fresh objects on every pass. Count
+    // only otherwise identical overrides in this pass, without touching the
+    // request, reading credentials or relying on callback reference equality.
+    let positions = customOutlets.get(ctx);
+    if (!positions) customOutlets.set(ctx, (positions = new Map()));
+    const position = positions.get(identity) ?? 0;
+    positions.set(identity, position + 1);
+    identity += '#' + position;
+  }
+  let session = routeSessions.get(ctx.resolvedDataByKey);
+  if (!session) {
+    session = { keys: new Map(), used: new Set() };
+    routeSessions.set(ctx.resolvedDataByKey, session);
+  }
+  const cached = session.keys.get(identity);
+  if (cached !== undefined) return cached;
+
+  // Keep the original key for unambiguous parameterless routes. Allocate
+  // a session-local suffix for parameterized routes and conflicting outlets.
+  const base = prefix + entry.pattern;
+  let key = base;
+  let index = session.keys.size;
+  if (names.length || ctx.boundaryPath || session.used.has(key)) {
+    do key = base + '\0' + index++;
+    while (session.used.has(key));
+  }
+  session.used.add(key);
+  session.keys.set(identity, key);
+  return key;
+}
+
+// A client import starts on the next resource flush. During that gap the
+// loading flag is still false. Only a resolved view or an error settles it.
+function routeView(
+  resource: { (): unknown; error(): unknown },
+  render: () => unknown,
+  fallback?: () => unknown,
+) {
+  const ready = () => resource() !== undefined;
+  const view = when(ready, render, fallback);
+  if ('__purity_deferred_match__' in view) {
+    Object.assign(view, { pending: () => !ready() && resource.error() === undefined });
+  }
+  return view;
 }
 
 function defaultRequest(): Request {
@@ -195,34 +281,18 @@ function defaultRequest(): Request {
   return new Request(href);
 }
 
-interface LoaderGroup {
-  pending: Set<(reason: unknown) => void>;
-  detach: Set<() => void>;
-  serverRender: boolean;
-}
-
 async function callLoader(
   mod: AsyncModule,
   ctx: LoaderContext,
-  group: LoaderGroup,
+  pending: Set<AbortController>,
+  serverRender: boolean,
 ): Promise<LoaderOutcome> {
   ctx.signal.throwIfAborted();
   if (typeof mod.loader !== 'function') return { data: undefined };
   const controller = new AbortController();
   const signal = controller.signal;
-  const abort = (reason: unknown) => controller.abort(reason);
-  const detach = () => {
-    ctx.signal.removeEventListener('abort', forward);
-    group.detach.delete(detach);
-  };
-  const forward = () => abort(ctx.signal.reason);
-  const onAbort = () => {
-    group.pending.delete(abort);
-    detach();
-  };
-  group.pending.add(abort);
-  group.detach.add(detach);
-  signal.addEventListener('abort', onAbort, { once: true });
+  const forward = () => controller.abort(ctx.signal.reason);
+  pending.add(controller);
   ctx.signal.addEventListener('abort', forward, { once: true });
   if (ctx.signal.aborted) forward();
   try {
@@ -231,16 +301,16 @@ async function callLoader(
     signal.throwIfAborted();
     if (result instanceof Response) throw result;
     if (isRouteData(result)) {
+      if (!ENABLE_SSR || !serverRender) return { data: result.value };
       return { data: result.value, status: result.status, headers: result.headers };
     }
     return { data: result };
   } finally {
     // Only unfinished peers can be canceled by another loader's outcome.
     // A returned Response may still own a fetch body after headers settle.
-    group.pending.delete(abort);
-    if (group.serverRender || signal.aborted) {
-      signal.removeEventListener('abort', onAbort);
-      detach();
+    pending.delete(controller);
+    if ((ENABLE_SSR && serverRender) || signal.aborted) {
+      ctx.signal.removeEventListener('abort', forward);
     }
   }
 }
@@ -341,6 +411,7 @@ async function loadStack(
   request: Request,
   serverRender: boolean,
   resourceSignal: AbortSignal,
+  recover: (view: () => unknown) => unknown,
 ): Promise<() => unknown> {
   // Defensive shallow-freeze: loaders are user code, and a loader that
   // mutates `ctx.params` (e.g. assigning `params.id = sanitized`) would
@@ -352,14 +423,7 @@ async function loadStack(
   const loaderParams = Object.freeze({ ...params });
   const cancellation = routeCancellation(resourceSignal, request.signal);
   const signal = cancellation.signal;
-  const loaders: LoaderGroup = {
-    pending: new Set(),
-    detach: new Set(),
-    serverRender,
-  };
-  const stopLoaders = (reason: unknown) => {
-    for (const abort of loaders.pending) abort(reason);
-  };
+  const pending = new Set<AbortController>();
   const ctx: LoaderContext = {
     request,
     params: loaderParams,
@@ -369,7 +433,7 @@ async function loadStack(
     signal.throwIfAborted();
     // Completed SSR pipelines detach forwarding listeners. A custom request
     // can still end before a later pass invokes the cached view factory.
-    request.signal.throwIfAborted();
+    if (ENABLE_SSR && serverRender) request.signal.throwIfAborted();
   };
 
   try {
@@ -385,28 +449,20 @@ async function loadStack(
 
     // Loader calls. Routes + layouts that opted in via `hasLoader: true`
     // get their loader awaited in parallel; others resolve to undefined.
+    const load = (mod: AsyncModule, enabled?: boolean) =>
+      enabled ? callLoader(mod, ctx, pending, serverRender) : { data: undefined };
     const [routeResult, ...layoutResults] = await waitForRoute(
       Promise.all([
-        entry.hasLoader
-          ? callLoader(routeMod, ctx, loaders)
-          : Promise.resolve<LoaderOutcome>({ data: undefined }),
-        ...entry.layouts.map((l, i) =>
-          l.hasLoader
-            ? callLoader(layoutMods[i], ctx, loaders)
-            : Promise.resolve<LoaderOutcome>({ data: undefined }),
-        ),
+        load(routeMod, entry.hasLoader),
+        ...entry.layouts.map((l, i) => load(layoutMods[i], l.hasLoader)),
       ]),
       signal,
     );
     signal.throwIfAborted();
     const pageData = routeResult.data;
     const layoutsData = layoutResults.map((result) => result.data);
-    const responseHeaders = new Headers();
-    let responseStatus: number | undefined;
-    for (const result of [...layoutResults, routeResult]) {
-      if (result.status !== undefined) responseStatus = result.status;
-      if (result.headers) mergeHeaders(responseHeaders, result.headers);
-    }
+    const applyResponse =
+      ENABLE_SSR && serverRender ? routeResponse([...layoutResults, routeResult]) : undefined;
 
     // Preload the error boundary's view function (if configured) so a
     // render-time throw from a layout / route view can be routed through
@@ -432,11 +488,6 @@ async function loadStack(
       }
     }
 
-    const renderWithBoundary = (err: unknown): unknown => {
-      if (!errorView) throw err;
-      return withLoaderData(err, () => errorView(err));
-    };
-
     // reduceRight wraps each layout around the inner view, leaf → root.
     // Each component invocation is bracketed by tokened push/pop so
     // `loaderData()` (ADR 0026) reads the calling view's own slot, and
@@ -445,7 +496,7 @@ async function loadStack(
     // because pushes mirror the JS call stack.
     return (): unknown => {
       assertViewActive();
-      applyRouteResponse(responseStatus, responseHeaders);
+      applyResponse?.();
       let view: () => unknown = () => {
         assertViewActive();
         return withLoaderData(pageData, () => routeMod.default(loaderParams, pageData));
@@ -469,17 +520,18 @@ async function loadStack(
       } catch (renderErr) {
         assertViewActive();
         markRouteError();
-        return renderWithBoundary(renderErr);
+        if (!errorView) throw renderErr;
+        return recover(() => withLoaderData(renderErr, () => errorView(renderErr)));
       }
     };
   } catch (err) {
     // Cancellation is control flow. Never feed it to an error boundary or
     // let an abandoned loader's redirect navigate the current page.
     signal.throwIfAborted();
-    stopLoaders(err);
+    for (const controller of pending) controller.abort(err);
     // A loader's Web Response is an HTTP outcome, not an error-page input.
     if (err instanceof Response) {
-      if (serverRender) throw err;
+      if (ENABLE_SSR && serverRender) throw err;
       const location = err.headers.get('Location');
       if (err.status >= 300 && err.status < 400 && location && typeof window !== 'undefined') {
         try {
@@ -492,19 +544,6 @@ async function loadStack(
           // Malformed Location header — fall through to non-redirect handling.
         }
       }
-      const errorView = await waitForRoute(loadErrorBoundary(entry, err), signal);
-      signal.throwIfAborted();
-      if (errorView) {
-        return () => {
-          assertViewActive();
-          return withLoaderData(err, () => errorView(err));
-        };
-      }
-      const message = await waitForRoute(err.text(), signal);
-      return () => {
-        assertViewActive();
-        return message || err.statusText || `HTTP ${err.status}`;
-      };
     }
     // Route-level error boundary (ADR 0021). Loaded on demand — most
     // routes never error so paying the import cost up front would be
@@ -517,20 +556,24 @@ async function loadStack(
     // load failure.
     const errorView = await waitForRoute(loadErrorBoundary(entry, err), signal);
     signal.throwIfAborted();
-    if (!errorView) throw err;
+    if (!errorView) {
+      if (!(err instanceof Response)) throw err;
+      const message = await waitForRoute(err.text(), signal);
+      return () => {
+        assertViewActive();
+        return message || err.statusText || `HTTP ${err.status}`;
+      };
+    }
     return () => {
       assertViewActive();
       markRouteError();
-      return withLoaderData(err, () => errorView(err));
+      return recover(() => withLoaderData(err, () => errorView(err)));
     };
   } finally {
     // SSR resources stop forwarding once their operation settles. Detach the
     // route's additional request listener too, including failed/aborted loads.
     // Client routes keep forwarding until the owning resource is disposed.
-    if (serverRender) {
-      for (const detach of loaders.detach) detach();
-      cancellation.detach();
-    }
+    if (ENABLE_SSR && serverRender) cancellation.detach();
   }
 }
 
@@ -561,19 +604,22 @@ export function asyncRoute(
   options?: AsyncRouteOptions,
 ): unknown {
   const requestFn = options?.request ?? defaultRequest;
-  const serverRender = (ENABLE_SSR ? getSSRRenderContext() : null) !== null;
-  const stack = lazyResource(
-    (_args, { signal }) => loadStack(entry, params, requestFn(), serverRender, signal),
-    {
-      key: (options?.keyPrefix ?? 'route:') + entry.pattern,
-    },
+  const ctx = ENABLE_SSR ? getSSRRenderContext() : null;
+  const prefix = options?.keyPrefix ?? 'route:';
+  const key = ctx
+    ? routeKey(ctx, entry, params, prefix, !!options?.request)
+    : prefix + entry.pattern;
+  // Recovery views have a different template from a successful server page.
+  // Render them outside the pending match's hydration capture.
+  let recover = (render: () => unknown) => render();
+  const stack = lazyResource<() => unknown>(
+    (_args, { signal }) => loadStack(entry, params, requestFn(), ctx !== null, signal, recover),
+    { key },
   );
   stack.fetch();
-  return when(
-    () => stack() !== undefined,
-    () => (stack() as () => unknown)(),
-    options?.fallback,
-  );
+  const view = routeView(stack, () => stack()!(), options?.fallback);
+  if ('renderFresh' in view) recover = view.renderFresh as typeof recover;
+  return view;
 }
 
 /**
@@ -657,8 +703,8 @@ export function asyncNotFound(
     { key: (options?.keyPrefix ?? 'notFound:') + entry.filePath },
   );
   r.fetch();
-  return when(
-    () => r() !== undefined,
+  return routeView(
+    r,
     () =>
       // 404 has no loader data; push `undefined` so `loaderData()` inside
       // the page consistently returns undefined (vs. inheriting some

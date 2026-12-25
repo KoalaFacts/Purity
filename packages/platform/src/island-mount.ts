@@ -137,17 +137,25 @@ export interface ObserveIslandsOptions extends MountIslandsOptions {
 // so wrappers removed from the DOM are auto-cleaned. Per-call guards
 // (e.g. mountIslands called twice during HMR or by user error) would
 // otherwise stack listeners on `interact` islands, double-observe
-// `visible` islands, and run `done()`/`onMount` twice each.
+// `visible` islands, and run `onMount` twice each.
 const hydrated = new WeakSet<Element>();
 const resolvedEntries = new WeakMap<IslandEntry, Promise<View | null>>();
 
 export function mountIslands(views: IslandManifest, options: MountIslandsOptions = {}): void {
-  const root = options.root ?? globalThis.document?.documentElement;
+  scanIslands(views, options.root, options.onMount, false);
+}
+
+function scanIslands(
+  views: IslandManifest,
+  root: ParentNode | undefined = globalThis.document?.documentElement,
+  onMount: MountIslandsOptions['onMount'],
+  streamed: boolean,
+): void {
   if (!root) return;
-  const onMount = options.onMount;
   const byPosition = Array.isArray(views);
 
   const visit = (el: HTMLElement): void => {
+    if (streamed) bindBoundary(el);
     if (hydrated.has(el)) return;
     const id = Number(el.getAttribute('data-pi-id'));
     if (!Number.isInteger(id) || id < 1) {
@@ -162,24 +170,18 @@ export function mountIslands(views: IslandManifest, options: MountIslandsOptions
         : undefined;
     if (typeof entry !== 'function') {
       warn(
-        `no view ${byPosition ? `at index ${id - 1}` : `named ${JSON.stringify(name)}`} for <purity-island data-pi-id="${id}">`,
+        `no view ${byPosition ? `at index ${id - 1}` : `named ${JSON.stringify(name)}`} for island ${id}`,
       );
       return;
     }
     hydrated.add(el);
-    scheduleHydration(el, entry, readTrigger(el), id, () => onMount?.(id, el));
+    scheduleHydration(el, entry, readTrigger(el), id, onMount);
   };
 
   if (root instanceof Element && root.matches(WRAPPER_SELECTOR)) visit(root as HTMLElement);
-  const wrappers = root.querySelectorAll(WRAPPER_SELECTOR);
-  for (let i = 0; i < wrappers.length; i++) visit(wrappers[i] as HTMLElement);
+  for (const el of root.querySelectorAll<HTMLElement>(WRAPPER_SELECTOR)) visit(el);
 }
 
-/**
- * Hydrate matching `<purity-island>` roots inside `root` now and keep watching
- * for newly inserted SSR islands streamed in later chunks. Requires a named
- * manifest (`{ name: view }`) so out-of-order chunks never misalign by index.
- */
 function bindBoundary(el: Element): void {
   const doc = el.ownerDocument;
   let list = islandResourceScripts.get(el);
@@ -202,6 +204,11 @@ function bindBoundary(el: Element): void {
   }
 }
 
+/**
+ * Hydrate matching `<purity-island>` roots inside `root` now and keep watching
+ * for newly inserted SSR islands streamed in later chunks. Requires a named
+ * manifest (`{ name: view }`) so out-of-order chunks never misalign by index.
+ */
 export function observeIslands(
   views: Readonly<Record<string, IslandEntry>>,
   options: ObserveIslandsOptions = {},
@@ -209,18 +216,12 @@ export function observeIslands(
   if (Array.isArray(views)) {
     throw new Error('[Purity] observeIslands() requires a named manifest');
   }
-  if (options.signal?.aborted) return () => {};
   const root = options.root ?? globalThis.document?.documentElement;
-  if (!root) return () => {};
-  const scan = (target: ParentNode): void => {
-    if (target instanceof Element && target.matches(WRAPPER_SELECTOR)) bindBoundary(target);
-    for (const el of target.querySelectorAll(WRAPPER_SELECTOR)) bindBoundary(el);
-    mountIslands(views, { root: target, onMount: options.onMount });
-  };
+  if (options.signal?.aborted || !root) return () => {};
+  const scan = (target: ParentNode): void => scanIslands(views, target, options.onMount, true);
   scan(root);
-  const MO = (globalThis as { MutationObserver?: typeof MutationObserver }).MutationObserver;
-  if (typeof MO !== 'function') return () => {};
-  const mo = new MO((records) => {
+  if (typeof MutationObserver !== 'function') return () => {};
+  const mo = new MutationObserver((records) => {
     for (const r of records) {
       for (const node of r.addedNodes) {
         if (node instanceof Element) scan(node);
@@ -260,7 +261,7 @@ function scheduleHydration(
   entry: IslandEntry,
   trigger: IslandTrigger,
   id: number,
-  done: () => void,
+  onMount: MountIslandsOptions['onMount'],
 ): void {
   // Keep both user instrumentation and replay cleanup isolated from the
   // promise chain. Only a committed hydration may replay an intercepted
@@ -275,7 +276,7 @@ function scheduleHydration(
         logErr('replay:', err);
       }
       try {
-        done();
+        onMount?.(id, el);
       } catch (err) {
         logErr(`onMount threw for island ${id}:`, err);
       }
@@ -330,20 +331,9 @@ function scheduleHydration(
     case 'interact':
       waitForInteract(el, run);
       return;
-    case 'load':
-      waitForLoad(run);
-      return;
-    default: {
-      // media:(query) — `IslandTrigger` is string-only and the literal
-      // values are exhausted above, so the remaining shape is the
-      // template-literal `media:${string}`.
-      if (trigger.startsWith('media:')) {
-        waitForMedia(trigger.slice('media:'.length), run);
-        return;
-      }
-      waitForLoad(run);
-      return;
-    }
+    default:
+      if (trigger.startsWith('media:')) waitForMedia(trigger.slice('media:'.length), run);
+      else queueMicrotask(run);
   }
 }
 
@@ -423,83 +413,73 @@ function unwrapModule(value: unknown, id: number): View | null {
   return null;
 }
 
-function waitForLoad(run: () => void): void {
-  // Defer to the next microtask so user code that calls mountIslands()
-  // synchronously during module init still sees the document settle
-  // before hydration begins. Mirrors how `mount()` posts mounted-hooks.
-  queueMicrotask(run);
-}
+// Each parent needs one visibility observer and one detach watcher, even
+// when a stream installs siblings in separate batches. Keep nested roots
+// independent: a child wrapper may also be its parent's visibility target.
+type RegisterVisible = (el: HTMLElement, targets: Element[], run: () => void) => void;
+const visibleParents = new WeakMap<ParentNode, RegisterVisible>();
 
-function waitForVisible(el: HTMLElement, run: () => void): void {
-  const Ctor = (globalThis as { IntersectionObserver?: typeof IntersectionObserver })
-    .IntersectionObserver;
-  if (typeof Ctor !== 'function') {
-    // No platform support — degrade to immediate. Real fallback for older
-    // platforms is out of scope; targeting evergreen.
-    waitForLoad(run);
-    return;
-  }
-  // Re-entrancy guard shared by the IO callback and the parent-detach
-  // watcher below: whichever wins races to fire still runs disposal once.
-  let fired = false;
-  let mo: MutationObserver | null = null;
-  // SSR wrappers use display:contents and have no intersection box. Observe
-  // their rendered children so scrolling to a visible island starts loading.
-  const targets = el.style.display === 'contents' ? [...el.children] : [el];
-  if (!targets.length) {
-    waitForLoad(run);
-    return;
-  }
-  const obs = new Ctor((entries, observer) => {
+function watchVisible(parent: ParentNode | null): RegisterVisible {
+  // Index both wrappers (detach) and their rendered targets (intersection).
+  // Removing the entries before running also guards against duplicate events.
+  const pending = new Map<Node, () => void>();
+  const io = new IntersectionObserver((entries) => {
     for (const entry of entries) {
-      if (entry.isIntersecting) {
-        if (fired) return;
-        fired = true;
-        observer.disconnect();
-        mo?.disconnect();
-        run();
-        return;
-      }
+      if (entry.isIntersecting) pending.get(entry.target)?.();
     }
   });
-  for (const target of targets) obs.observe(target);
-
-  // Bug #5: without parent-detach detection, a `<purity-island>` removed
-  // from the DOM before it intersects leaks the IntersectionObserver
-  // target — the observer stays armed and the wrapper can't be GC'd.
-  // Watch the parent's childList; when our wrapper goes missing, tear
-  // the IO down. Use the parent (not the element itself) because once an
-  // element is detached its own MutationObserver fires nothing useful.
-  // If there is no parent (mount-before-attach), skip the watcher — the
-  // GC pressure isn't there until the element has lived in a tree.
-  const MO = (globalThis as { MutationObserver?: typeof MutationObserver }).MutationObserver;
-  const parent = el.parentNode;
-  if (typeof MO === 'function' && parent) {
-    mo = new MO(() => {
-      // Cheap identity check on every mutation batch beats walking the
-      // records — we only care that the wrapper is still parented here.
-      if (el.parentNode !== parent) {
-        if (fired) return;
-        fired = true;
-        // disconnect() releases every target; per-target unobserve is redundant.
-        obs.disconnect();
-        mo?.disconnect();
-        // A detached, unhydrated SSR wrapper can be reattached and scheduled again.
-        hydrated.delete(el);
+  let mo: MutationObserver | undefined;
+  if (parent && typeof MutationObserver === 'function') {
+    mo = new MutationObserver((records) => {
+      for (const record of records) {
+        for (const node of record.removedNodes) {
+          if (node.parentNode !== parent) pending.get(node)?.();
+        }
       }
     });
     mo.observe(parent, { childList: true });
   }
+  const register: RegisterVisible = (el, targets, run) => {
+    const settle = (): void => {
+      for (const target of targets) {
+        if (pending.get(target) === settle) {
+          pending.delete(target);
+          io.unobserve(target);
+        }
+      }
+      pending.delete(el);
+      if (!pending.size) {
+        io.disconnect();
+        mo?.disconnect();
+        if (parent) visibleParents.delete(parent);
+      }
+      // A detached wrapper can be reattached and scheduled again.
+      if (parent && el.parentNode !== parent) hydrated.delete(el);
+      else run();
+    };
+    pending.set(el, settle);
+    for (const target of targets) {
+      pending.set(target, settle);
+      io.observe(target);
+    }
+  };
+  if (parent) visibleParents.set(parent, register);
+  return register;
+}
+
+function waitForVisible(el: HTMLElement, run: () => void): void {
+  if (typeof IntersectionObserver !== 'function') return queueMicrotask(run);
+  // SSR wrappers use display:contents and have no intersection box.
+  const targets = el.style.display === 'contents' ? [...el.children] : [el];
+  if (!targets.length) return queueMicrotask(run);
+  const parent = el.parentNode;
+  const register = (parent && visibleParents.get(parent)) ?? watchVisible(parent);
+  register(el, targets, run);
 }
 
 function waitForIdle(run: () => void): void {
-  const g = globalThis as { requestIdleCallback?: (cb: () => void, opts?: object) => number };
-  const ric = g.requestIdleCallback;
-  if (typeof ric === 'function') {
-    // Invoke via `.call(g, ...)` so real browsers' `requestIdleCallback`
-    // (which requires `this === window`) doesn't throw
-    // "Illegal invocation" when we cached the function reference.
-    ric.call(g, run, { timeout: 2000 });
+  if (typeof globalThis.requestIdleCallback === 'function') {
+    globalThis.requestIdleCallback(run, { timeout: 2000 });
     return;
   }
   // Safari pre-17 lacks rIC. setTimeout(…, 1) is a close-enough proxy:
@@ -561,15 +541,13 @@ function liveInteractionTarget(
   if (original.isConnected && remainsInIsland(original, island)) return original;
   if (!path || !island.isConnected) return null;
   let node = island;
-  for (let i = 0; i < path.length; i++) {
-    const step = path[i];
+  for (const step of path) {
     const parent = step.shadow ? node.shadowRoot : node;
     if (!parent) return null;
     let next: Element | null = null;
     let ordinal = 0;
-    for (let j = 0; j < parent.children.length; j++) {
-      const candidate = parent.children.item(j);
-      if (candidate?.tagName !== step.tagName) continue;
+    for (const candidate of parent.children) {
+      if (candidate.tagName !== step.tagName) continue;
       if (ordinal++ === step.ordinal) {
         next = candidate;
         break;
@@ -656,6 +634,7 @@ function waitForInteract(el: Element, run: (onSettled: (ready: boolean) => void)
     event.stopImmediatePropagation();
     // Keep only the first activation while a lazy chunk loads. This also
     // avoids submitting a form twice when the user clicks repeatedly.
+    // Modifier keys are already excluded by the native-activation guard.
     const replayInit: MouseEventInit = {
       bubbles: true,
       cancelable: true,
@@ -667,10 +646,6 @@ function waitForInteract(el: Element, run: (onSettled: (ready: boolean) => void)
       screenX: click.screenX,
       screenY: click.screenY,
       detail: click.detail,
-      altKey: click.altKey,
-      ctrlKey: click.ctrlKey,
-      metaKey: click.metaKey,
-      shiftKey: click.shiftKey,
     };
     pending ??= () => {
       const live = liveInteractionTarget(target, el, path);
@@ -768,21 +743,16 @@ function waitForInteract(el: Element, run: (onSettled: (ready: boolean) => void)
 }
 
 function waitForMedia(query: string, run: () => void): void {
-  const g = globalThis as { matchMedia?: (q: string) => MediaQueryList };
-  const mm = g.matchMedia;
-  if (typeof mm !== 'function') {
-    waitForLoad(run);
+  if (typeof globalThis.matchMedia !== 'function') {
+    queueMicrotask(run);
     return;
   }
   let mql: MediaQueryList;
   try {
-    // `.call(g, ...)` so real-browser `matchMedia` (which requires
-    // `this === window`) doesn't throw "Illegal invocation" when the
-    // function reference is detached from the global.
-    mql = mm.call(g, query);
+    mql = globalThis.matchMedia(query);
   } catch (err) {
     warn(`invalid media query ${JSON.stringify(query)}:`, err);
-    waitForLoad(run);
+    queueMicrotask(run);
     return;
   }
   if (mql.matches) {

@@ -792,7 +792,12 @@ describe('mountIslands() — visible fallback', () => {
 describe('mountIslands() — visible trigger (IntersectionObserver)', () => {
   // jsdom doesn't ship IntersectionObserver; install a controllable stub.
   type Cb = (entries: { isIntersecting: boolean; target: Element }[], obs: any) => void;
-  type Mocked = { observe: (el: Element) => void; disconnect: () => void; _cb: Cb };
+  type Mocked = {
+    observe: (el: Element) => void;
+    unobserve: (el: Element) => void;
+    disconnect: () => void;
+    _cb: Cb;
+  };
   const observers: Mocked[] = [];
   let originalIO: typeof IntersectionObserver | undefined;
 
@@ -804,6 +809,7 @@ describe('mountIslands() — visible trigger (IntersectionObserver)', () => {
       const inst: Mocked = {
         _cb: cb,
         observe(_el: Element) {},
+        unobserve(_el: Element) {},
         disconnect() {},
       };
       observers.push(inst);
@@ -1095,13 +1101,13 @@ describe('mountIslands() — audit-v2: matchMedia/requestIdleCallback this-bindi
 // ---------------------------------------------------------------------------
 // Bug #5 — IntersectionObserver leak on detached island wrappers
 // ---------------------------------------------------------------------------
-describe('mountIslands() — audit-v2 Bug #5: detached wrapper unobserves IO', () => {
+describe('mountIslands() — SV2-010: shared visibility and detach observers', () => {
   // Pre-fix: visible-triggered islands installed an IntersectionObserver
   // on the wrapper but never detected wrapper detachment. If the parent
   // removed the wrapper before it scrolled into view, the IO target
   // kept the element alive and the observer stayed armed forever — a
-  // leak. Post-fix: a MutationObserver on the parent unobserves the IO
-  // and disconnects both observers when the wrapper goes missing.
+  // leak. With shared observers, detach releases only that wrapper's
+  // targets. The final release disconnects both observers.
 
   type Cb = (entries: { isIntersecting: boolean; target: Element }[], obs: unknown) => void;
   type SpyIO = {
@@ -1110,6 +1116,7 @@ describe('mountIslands() — audit-v2 Bug #5: detached wrapper unobserves IO', (
     active: Set<Element>;
     disconnected: number;
     observe(el: Element): void;
+    unobserve(el: Element): void;
     disconnect(): void;
   };
   const ios: SpyIO[] = [];
@@ -1132,6 +1139,9 @@ describe('mountIslands() — audit-v2 Bug #5: detached wrapper unobserves IO', (
           this.observed.push(el);
           this.active.add(el);
         },
+        unobserve(el) {
+          this.active.delete(el);
+        },
         disconnect() {
           this.disconnected++;
           this.active.clear();
@@ -1149,6 +1159,133 @@ describe('mountIslands() — audit-v2 Bug #5: detached wrapper unobserves IO', (
       delete (globalThis as Record<string, unknown>).IntersectionObserver;
     }
     document.body.innerHTML = '';
+  });
+
+  it('shares visibility observers across 64 dormant siblings and releases only settled targets', async () => {
+    const host = makeWrapper(1, 'visible', '<span>x</span>');
+    const first = host.firstElementChild!;
+    const views = Array.from({ length: 64 }, (_, index) => {
+      const wrapper = index ? (first.cloneNode(true) as Element) : first;
+      wrapper.setAttribute('data-pi-id', String(index + 1));
+      if (index) host.append(wrapper);
+      return vi.fn(() => () => html`<span>x</span>`);
+    });
+    const watch = vi.spyOn(MutationObserver.prototype, 'observe');
+    const onMount = vi.fn();
+    try {
+      mountIslands(views, { root: host, onMount });
+      mountIslands(views, { root: host, onMount });
+      const detachWatchers = watch.mock.calls.filter(([node]) => node === host);
+      expect([ios.length, detachWatchers.length]).toEqual([1, 1]);
+    } finally {
+      watch.mockRestore();
+    }
+    const io = ios[0];
+    expect(io.active.size).toBe(64);
+    expect(views.every((lazy) => !lazy.mock.calls.length)).toBe(true);
+    const [a, b, c] = host.querySelectorAll('span');
+    io._cb(
+      [
+        { target: a, isIntersecting: true },
+        { target: b, isIntersecting: false },
+        { target: c, isIntersecting: true },
+        { target: a, isIntersecting: true },
+      ],
+      io,
+    );
+    for (let i = 0; i < 3; i++) await tick();
+    expect(onMount.mock.calls.map(([id]) => id)).toEqual([1, 3]);
+    expect(views[1]).not.toHaveBeenCalled();
+    expect(io.active.size).toBe(62);
+    expect(io.active.has(b)).toBe(true);
+    expect(io.disconnected).toBe(0);
+
+    const moved = b.parentElement!;
+    moved.remove();
+    await tick();
+    expect(io.active.has(b)).toBe(false);
+    io._cb([{ target: b, isIntersecting: true }], io);
+    expect(views[1]).not.toHaveBeenCalled();
+    host.append(moved);
+    mountIslands(views, { root: moved, onMount });
+    expect(ios).toHaveLength(1);
+    expect(io.active.has(b)).toBe(true);
+    host.replaceChildren();
+    await tick();
+    expect(io.disconnected).toBe(1);
+    expect(io.active.size).toBe(0);
+  });
+
+  it('isolates nested roots and releases all targets of a multi-root wrapper together', async () => {
+    const host = makeWrapper(
+      1,
+      'visible',
+      '<span>x</span><purity-island data-pi-id="2" data-pi-trigger="visible"><i>y</i></purity-island>',
+    );
+    const outer = host.firstElementChild!;
+    const inner = outer.lastElementChild!;
+    const aside = document.createElement('purity-island');
+    aside.setAttribute('data-pi-id', '3');
+    aside.setAttribute('data-pi-trigger', 'visible');
+    aside.innerHTML = '<b>z</b>';
+    host.append(aside);
+    const onMount = vi.fn();
+    const outside = vi.fn(() => () => html`<b>z</b>`);
+    const parent = vi.fn(() => () => html`<span>x</span>`);
+    mountIslands([parent, () => () => html`<i>y</i>`, outside], { root: host, onMount });
+    expect(ios).toHaveLength(2);
+    const [siblings, nested] = ios;
+    expect([...siblings.active]).toEqual([outer.firstElementChild, inner, aside]);
+    expect([...nested.active]).toEqual([inner]);
+
+    // The same element is observed for two different owners.
+    nested._cb([{ isIntersecting: true, target: inner }], nested);
+    await tick();
+    expect(onMount).toHaveBeenCalledWith(2, inner);
+    expect(nested.disconnected).toBe(1);
+    expect(siblings.active.size).toBe(3);
+    expect(parent).not.toHaveBeenCalled();
+    expect(outside).not.toHaveBeenCalled();
+    outer.remove();
+    await tick();
+    expect([...siblings.active]).toEqual([aside]);
+    siblings._cb(
+      [
+        { isIntersecting: true, target: inner },
+        { isIntersecting: true, target: aside },
+      ],
+      siblings,
+    );
+    await tick();
+    expect(parent).not.toHaveBeenCalled();
+    expect(outside).toHaveBeenCalledTimes(1);
+    expect(onMount).toHaveBeenCalledWith(3, aside);
+    expect(siblings.disconnected).toBe(1);
+  });
+
+  it('keeps a target reassigned to a new sibling before detach delivery', async () => {
+    const host = makeWrapper(1, 'visible', '<span>x</span>');
+    const first = host.firstElementChild!;
+    const target = first.firstElementChild!;
+    const replacement = first.cloneNode(false) as Element;
+    replacement.setAttribute('data-pi-id', '2');
+    const original = vi.fn(() => () => html`<span>x</span>`);
+    const next = vi.fn(() => () => html`<span>x</span>`);
+    const onMount = vi.fn();
+    mountIslands([original, next], { root: host, onMount });
+    replacement.append(target);
+    first.replaceWith(replacement);
+    mountIslands([original, next], { root: replacement, onMount });
+    await tick();
+    const io = ios[0];
+    expect(ios).toHaveLength(1);
+    expect([...io.active]).toEqual([target]);
+    io._cb([{ isIntersecting: true, target }], io);
+    await tick();
+    expect(onMount).toHaveBeenCalledWith(2, replacement);
+    expect(original).not.toHaveBeenCalled();
+    expect(next).toHaveBeenCalledTimes(1);
+    expect(io.disconnected).toBe(1);
   });
 
   it('disconnects all observed targets when the wrapper is removed before intersecting', async () => {
@@ -1170,7 +1307,7 @@ describe('mountIslands() — audit-v2 Bug #5: detached wrapper unobserves IO', (
     // jsdom MutationObservers fire on a microtask — flush.
     for (let i = 0; i < 5; i++) await tick();
 
-    // A single disconnect stops observing every target; no target is retained.
+    // The final wrapper released its entire pool.
     expect(io.active.size).toBe(0);
     expect(io.disconnected).toBeGreaterThanOrEqual(1);
     host.remove();

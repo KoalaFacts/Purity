@@ -73,6 +73,24 @@ export function mergeHydrationCacheKeyed(keyed: Record<string, unknown>): void {
   Object.assign((hydrationCacheByKey ??= Object.create(null)), keyed);
 }
 
+/** Delayed branches can resolve in any order. Only keyed values belong to
+ * a known consumer. Leave the active root's positional cursor untouched. */
+export function captureHydrationCache(): (bind: () => void) => void {
+  const keyed = hydrationCacheByKey;
+  return (bind) => {
+    const undo = checkpointHydrationCache();
+    const values: unknown[] = [];
+    hydrationCache = values;
+    hydrationCacheByKey = keyed;
+    try {
+      bind();
+    } finally {
+      // A newer root may have hydrated during bind.
+      if (hydrationCache === values) undo();
+    }
+  };
+}
+
 /** @internal Capture module-global resource hydration state before a root attempts adoption. */
 export function checkpointHydrationCache(): () => void {
   const values = hydrationCache;

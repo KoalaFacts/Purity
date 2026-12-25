@@ -7,7 +7,14 @@
 // free of `control.ts` (`lis`, `reconcileEach`, `list`).
 // ---------------------------------------------------------------------------
 
-import { getCurrentContext, itemSignalInternal, popContext, pushContext } from '@purityjs/signals';
+import {
+  getCurrentContext,
+  itemSignalInternal,
+  popContext,
+  pushContext,
+  untracked,
+} from '@purityjs/signals';
+import { captureHydrationCache } from '../ssr/hydration-cache.ts';
 import type {
   EachEntry,
   EachHydrationAdapter,
@@ -20,29 +27,17 @@ import type {
 } from '../control.ts';
 import { setEachHydrationHook, setMatchHydrationHook } from '../hooks.ts';
 import { rowPosition } from './position.ts';
+import { detachNodes, extractNodes } from './nodes.ts';
 import {
   type DeferredTemplate,
   enterHydration,
   exitHydration,
+  inflateControl,
   inflateDeferred,
   isDeferred,
-  setInflateDeferredEach,
-  setInflateDeferredMatch,
+  HydrationRangeMismatch,
+  withHydration,
 } from '../runtime/hydrate-runtime.ts';
-
-function extractHydrateNodes(content: Node | DocumentFragment | string): Node[] {
-  if (content instanceof DocumentFragment) {
-    const fc = content.firstChild;
-    if (fc && !fc.nextSibling) return [fc];
-    return Array.from(content.childNodes);
-  }
-  if (content instanceof Node) return [content];
-  return [document.createTextNode(String(content ?? ''))];
-}
-
-function detachHydrateNodes(nodes: Node[]): void {
-  for (let i = 0; i < nodes.length; i++) (nodes[i] as ChildNode).remove();
-}
 
 function decodeRowKey(s: string): string {
   try {
@@ -52,50 +47,34 @@ function decodeRowKey(s: string): string {
   }
 }
 
-type SSRRow = Node[];
-
-function parseSSRRows(contNodes: Node[]): {
-  rows: SSRRow[];
-  boundaryNodes: Node[];
-  rowsByKey: Map<string, SSRRow>;
-} {
-  const rows: SSRRow[] = [];
-  const boundaryNodes: Node[] = [];
-  const rowsByKey = new Map<string, SSRRow>();
-  let i = 0;
-  const len = contNodes.length;
-  while (i < len) {
-    const node = contNodes[i];
-    const startMatch = node.nodeType === 8 && /^er:(.*)$/.exec((node as Comment).data);
-    if (!startMatch) {
-      boundaryNodes.push(node);
-      i++;
-      continue;
+// Keep only the last server range for a serialized key. An earlier duplicate
+// must be discarded along with the outer markers, even if the client adopts
+// the later range. Inner lists keep their own row boundaries for their walker.
+function parseSSRRows(nodes: Node[]): Map<string, Node[]> {
+  const rows = new Map<string, Node[]>();
+  for (let i = 0; i < nodes.length; i++) {
+    const node = nodes[i] as ChildNode;
+    node.remove();
+    if (node.nodeType !== 8 || !(node as Comment).data.startsWith('er:')) continue;
+    const key = decodeRowKey((node as Comment).data.slice(3));
+    const start = i + 1;
+    let depth = 1;
+    while (++i < nodes.length) {
+      if (nodes[i].nodeType !== 8) continue;
+      const marker = (nodes[i] as Comment).data;
+      if (marker.startsWith('er:')) depth++;
+      else if (marker === '/er' && !--depth) break;
     }
-    const key = decodeRowKey(startMatch[1]);
-    boundaryNodes.push(node);
-    i++;
-    const rowNodes: Node[] = [];
-    let closed = false;
-    while (i < len) {
-      const inner = contNodes[i];
-      if (inner.nodeType === 8 && (inner as Comment).data === '/er') {
-        boundaryNodes.push(inner);
-        i++;
-        closed = true;
-        break;
-      }
-      rowNodes.push(inner);
-      i++;
-    }
-    if (closed) {
-      rows.push(rowNodes);
-      rowsByKey.set(key, rowNodes);
-    } else {
-      for (let k = 0; k < rowNodes.length; k++) boundaryNodes.push(rowNodes[k]);
+    const row = nodes.slice(start, i);
+    if (depth) detachNodes(row);
+    else {
+      (nodes[i] as ChildNode).remove();
+      const previous = rows.get(key);
+      if (previous) detachNodes(previous);
+      rows.set(key, row);
     }
   }
-  return { rows, boundaryNodes, rowsByKey };
+  return rows;
 }
 
 export interface CapturedDeferredEach<T = unknown> {
@@ -123,12 +102,11 @@ export function inflateDeferredEach<T>(
   const endMarker = document.createComment('e');
   parent.insertBefore(endMarker, closeMarker);
 
-  const { rows: ssrRows, boundaryNodes, rowsByKey: ssrByKey } = parseSSRRows(contNodes);
-  detachHydrateNodes(boundaryNodes);
+  const ssrByKey = parseSSRRows(contNodes);
 
   const ownerCtx = getCurrentContext();
   const items = getList() || [];
-  const eachState: EachState<T> = { keyToEntry: new Map(), keys: [] };
+  const eachState: EachState<T> = { keyToEntry: new Map(), keys: [], entries: [] };
 
   try {
     for (let i = 0; i < items.length; i++) {
@@ -139,12 +117,18 @@ export function inflateDeferredEach<T>(
         continue;
       }
 
-      const ssrRow = ssrByKey.get(String(key));
-      if (ssrRow) {
-        ssrByKey.delete(String(key));
-      }
+      const serialized = String(key);
+      const ssrRow = ssrByKey.get(serialized);
+      ssrByKey.delete(serialized);
       const data = itemSignalInternal(item);
-      const entry: EachEntry<T> = { nodes: [], data, disposers: null };
+      const entry: EachEntry<T> = {
+        nodes: [],
+        data,
+        disposers: null,
+        i,
+        _o: eachState.entries.length + 1,
+      };
+      eachState.entries.push(entry);
       eachState.keyToEntry.set(key, entry);
       eachState.keys.push(key);
       pushContext(entry);
@@ -152,7 +136,7 @@ export function inflateDeferredEach<T>(
         enterHydration();
         let content: Node | DocumentFragment | string | DeferredTemplate;
         try {
-          content = mapFn(data, i, rowPosition(entry, i)) as
+          content = mapFn(data, i, rowPosition(entry)) as
             | Node
             | DocumentFragment
             | string
@@ -171,91 +155,50 @@ export function inflateDeferredEach<T>(
           nodes = Array.from(frag.childNodes);
           parent.insertBefore(frag, endMarker);
         } else {
-          if (ssrRow) detachHydrateNodes(ssrRow);
-          nodes = extractHydrateNodes(content as Node | DocumentFragment | string);
+          if (ssrRow) detachNodes(ssrRow);
+          nodes = extractNodes(content as Node | DocumentFragment | string);
           parent.insertBefore(content instanceof Node ? content : nodes[0], endMarker);
         }
 
         entry.nodes = nodes;
         adapter.track(entry);
-        // The row is now adopted or its old nodes have been detached. Clearing
-        // its private snapshot leaves duplicate-key and unadopted rows intact
-        // for the cleanup pass without a separate set of adopted rows.
-        if (ssrRow) ssrRow.length = 0;
       } finally {
         popContext();
       }
     }
 
-    for (let i = 0; i < ssrRows.length; i++) {
-      const row = ssrRows[i];
-      detachHydrateNodes(row);
-    }
+    for (const row of ssrByKey.values()) detachNodes(row);
 
     adapter.finish(ownerCtx, eachState, getList, mapFn, getKey, parent, endMarker);
   } catch (error) {
-    for (const entry of eachState.keyToEntry.values()) adapter.release(entry);
+    for (const entry of eachState.entries) adapter.release(entry);
+    eachState.entries.length = 0;
     eachState.keyToEntry.clear();
     eachState.keys = [];
     throw error;
   }
 }
 
-interface SSRMatchBoundary {
-  key: string | null;
-  inner: Node[];
-  boundaryNodes: Node[];
-}
-
-function parseSSRMatchBoundary(contNodes: Node[]): SSRMatchBoundary {
-  let key: string | null = null;
-  const inner: Node[] = [];
-  const boundaryNodes: Node[] = [];
-
-  let i = 0;
-  while (i < contNodes.length) {
-    const n = contNodes[i];
-    if (n.nodeType === 8) {
-      const data = (n as Comment).data;
-      const m = /^m:(.*)$/.exec(data);
-      if (m) {
-        key = decodeRowKey(m[1]);
-        boundaryNodes.push(n);
-        i++;
-        break;
-      }
-      if (data === 'm') {
-        boundaryNodes.push(n);
-        i++;
-        break;
-      }
+function parseSSRMatchBoundary(nodes: Node[]) {
+  let start = 0;
+  let depth = 0;
+  for (let i = 0; i < nodes.length; i++) {
+    const node = nodes[i];
+    if (node.nodeType !== 8) continue;
+    const data = (node as Comment).data;
+    if (data === 'm' || data.startsWith('m:')) {
+      if (depth++ === 0) start = i;
+    } else if (data === '/m' && depth > 0 && --depth === 0) {
+      const open = nodes[start] as Comment;
+      return {
+        open,
+        close: node,
+        key: decodeRowKey(open.data.slice(2)),
+        inner: nodes.slice(start + 1, i),
+      };
     }
-    boundaryNodes.push(n);
-    i++;
   }
-
-  let depth = 1;
-  while (i < contNodes.length) {
-    const n = contNodes[i];
-    if (n.nodeType === 8) {
-      const data = (n as Comment).data;
-      if (data === 'm' || data.startsWith('m:')) depth++;
-      else if (data === '/m' && --depth === 0) {
-        boundaryNodes.push(n);
-        i++;
-        break;
-      }
-    }
-    inner.push(n);
-    i++;
-  }
-
-  while (i < contNodes.length) {
-    boundaryNodes.push(contNodes[i]);
-    i++;
-  }
-
-  return { key, inner, boundaryNodes };
+  return { inner: nodes };
 }
 
 export interface CapturedDeferredMatch<
@@ -266,73 +209,75 @@ export interface CapturedDeferredMatch<
   cases: MatchCases<T>;
   fallback?: MatchView;
   adapter: MatchHydrationAdapter<T>;
+  /** A client route can still be importing the already rendered branch. */
+  pending?: () => boolean;
 }
 
 export function inflateDeferredMatch<T extends string | number | boolean>(
   deferred: CapturedDeferredMatch<T>,
   contNodes: Node[],
-  closeMarker: Node,
+  closeMarker: Node | null,
 ): void {
-  const parent = closeMarker.parentNode;
+  const parent = closeMarker ? closeMarker.parentNode : contNodes[0]?.parentNode;
   /* v8 ignore next */
   if (!parent) return;
 
   const { sourceFn, cases, fallback, adapter } = deferred;
-  const boundary = parseSSRMatchBoundary(contNodes);
-
-  const endMarker = document.createComment('m');
-  parent.insertBefore(endMarker, closeMarker);
-  detachHydrateNodes(boundary.boundaryNodes);
-
-  const matchState: MatchState = { nodes: [], prevKey: null, branch: null };
-  const initKey = String(sourceFn()) as `${T}`;
-  const ssrKey = boundary.key;
-  const initView = cases[initKey] ?? fallback;
-
-  if (ssrKey === initKey && initView && boundary.inner.length > 0) {
-    let adopted = false;
-    const content = adapter.renderBranch(matchState, () => {
-      let view: unknown;
-      enterHydration();
-      try {
-        view = initView();
-      } finally {
-        exitHydration();
+  const { open, close, key: serverKey, inner } = parseSSRMatchBoundary(contNodes);
+  // The root may also contain resource scripts and streamed chunks outside
+  // the match. Keep its original closing marker as the live anchor.
+  const endMarker = close ?? parent.insertBefore(document.createComment('m'), closeMarker);
+  const matchState: MatchState = { nodes: inner, prevKey: null, branch: null };
+  const resume = deferred.pending && serverKey === 'true' ? captureHydrationCache() : null;
+  const adopt = (key: `${T}`): boolean => {
+    if (resume && deferred.pending!()) return false;
+    // The enclosing row may have moved from a fragment to the live DOM.
+    const host = endMarker.parentNode;
+    if (!host || (open && open.parentNode !== host)) return false;
+    const view = cases[key] ?? fallback;
+    if (open && serverKey === key && inner.length && (view || !closeMarker)) {
+      matchState.prevKey = key;
+      if (view) {
+        const bind = () =>
+          adapter.renderBranch(matchState, () => {
+            const content = withHydration(view);
+            if (!matchState.branch || endMarker.parentNode !== host) return;
+            // A route can return a control directly, without a template slot
+            // to dispatch its captured handle. Keep it under this branch.
+            if (isDeferred(content)) {
+              // A fragment round trip loses focus and reconnects custom elements.
+              inflateDeferred(content, host, false, false, open.nextSibling, endMarker);
+            } else if (
+              (content as CapturedDeferredMatch | null)?.__purity_deferred_match__ === true ||
+              (content as CapturedDeferredEach | null)?.__purity_deferred_each__ === true
+            ) {
+              inflateControl(content, inner, endMarker);
+            } else {
+              detachNodes(inner);
+              adapter.insertMatchView(matchState, host, endMarker, content);
+              return;
+            }
+            const nodes: Node[] = [];
+            for (let n = open.nextSibling; n && n !== endMarker; n = n.nextSibling) nodes.push(n);
+            matchState.nodes = nodes;
+            adapter.track(matchState);
+          });
+        try {
+          untracked(() => (resume ? resume(bind) : bind()));
+        } catch (error) {
+          // renderBranch released the partial owner. Reconcile only this range.
+          if (!(error instanceof HydrationRangeMismatch)) throw error;
+        }
       }
-      if (!isDeferred(view)) return view;
-      adopted = true;
-      const frag = document.createDocumentFragment();
-      for (let i = 0; i < boundary.inner.length; i++) frag.appendChild(boundary.inner[i]);
-      inflateDeferred(view as DeferredTemplate, frag);
-      return frag;
-    });
-    if (!adopted) {
-      detachHydrateNodes(boundary.inner);
     }
-    adapter.insertMatchView(matchState, parent, endMarker, content);
-    matchState.prevKey = initKey;
-  } else {
-    detachHydrateNodes(boundary.inner);
-    if (initView) {
-      matchState.prevKey = initKey;
-      adapter.insertMatchView(
-        matchState,
-        parent,
-        endMarker,
-        adapter.renderBranch(matchState, initView),
-      );
-    }
-  }
-
-  adapter.finish(getCurrentContext(), matchState, endMarker, sourceFn, cases, fallback);
+    open?.remove();
+    return true;
+  };
+  adapter.finish(getCurrentContext(), matchState, endMarker, sourceFn, cases, fallback, adopt);
 }
-
-let controlHydrationInstalled = false;
 
 /** @internal Install control-flow hydration hooks (`each` / `virtualEach` / `match` / `when`). */
 export function installControlHydration(): void {
-  if (controlHydrationInstalled) return;
-  controlHydrationInstalled = true;
   setMatchHydrationHook(
     <T extends string | number | boolean>(
       sourceFn: () => T,
@@ -340,11 +285,10 @@ export function installControlHydration(): void {
       fallback?: MatchView,
       adapter?: unknown,
     ) => {
-      setInflateDeferredMatch(
-        inflateDeferredMatch as unknown as (d: unknown, c: Node[], m: Node) => void,
-      );
       return {
         __purity_deferred_match__: true,
+        inflate: inflateDeferredMatch,
+        renderFresh: (view: MatchView) => withHydration(view, false),
         sourceFn,
         cases,
         fallback,
@@ -359,9 +303,9 @@ export function installControlHydration(): void {
       keyFn?: (item: T, index: number) => unknown,
       adapter?: unknown,
     ) => {
-      setInflateDeferredEach(inflateDeferredEach as (d: unknown, c: Node[], m: Node) => void);
       return {
         __purity_deferred_each__: true,
+        inflate: inflateDeferredEach,
         listAccessor,
         mapFn,
         keyFn,

@@ -24,10 +24,20 @@
 
       .row {
         box-sizing: border-box;
+        display: block;
+        width: 100%;
+        background: transparent;
+        border: 0;
         border-bottom: 1px solid #ddd;
         height: 32px;
+        font: inherit;
         line-height: 31px;
+        text-align: left;
         padding: 0 8px;
+      }
+
+      .row[aria-pressed='true'] {
+        background: #dbeafe;
       }
     </style>
   </head>

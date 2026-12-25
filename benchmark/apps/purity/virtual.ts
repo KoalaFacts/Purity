@@ -15,6 +15,7 @@ function buildRows(): Row[] {
 
 const fullRows = state<Row[]>([]);
 const virtualRows = state<Row[]>([]);
+const selected = state(-1);
 const shadowRows = state<Row[]>([]);
 const fullViewport = document.getElementById('full-viewport')!;
 const virtualViewport = document.getElementById('virtual-viewport')!;
@@ -50,7 +51,13 @@ fullViewport.appendChild(
 virtualViewport.appendChild(
   virtualEach(
     () => virtualRows(),
-    renderRow,
+    (row, _index, position) => html`<button
+      type="button"
+      class="row"
+      data-pos=${() => String(position())}
+      aria-pressed=${() => (selected() === row().id ? 'true' : 'false')}
+      @click=${() => selected(row().id)}
+    >${() => row().label}</button>`,
     (row) => row.id,
   ),
 );
@@ -74,6 +81,7 @@ document.getElementById('create-full')!.addEventListener('click', () => {
 });
 
 document.getElementById('create-virtual')!.addEventListener('click', () => {
+  selected(-1);
   fullRows([]);
   shadowRows([]);
   virtualViewport.scrollTop = 0;
@@ -96,6 +104,7 @@ document.getElementById('create-shadow')!.addEventListener('click', () => {
 });
 
 document.getElementById('clear')!.addEventListener('click', () => {
+  selected(-1);
   fullRows([]);
   virtualRows([]);
   shadowRows([]);

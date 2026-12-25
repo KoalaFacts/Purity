@@ -348,37 +348,83 @@ async function checkBrowser(browserType: BrowserType, url: string): Promise<void
   const browser = await browserType.launch();
   try {
     const page = await browser.newPage();
+    const errors: string[] = [];
+    page.on('pageerror', (error) => errors.push(error.message));
     await page.goto(url);
 
-    await page.getByRole('button', { name: 'Create 10,000 virtual rows' }).click();
+    const firstRender = await page
+      .getByRole('button', { name: 'Create 10,000 virtual rows' })
+      .evaluate(async (button) => {
+        if (!(button instanceof HTMLButtonElement)) throw new Error('Expected the create button');
+        button.click();
+        await Promise.resolve();
+        const rows = document.querySelectorAll('#virtual-viewport .row');
+        return { first: rows[0]?.textContent, count: rows.length };
+      });
+    assert.equal(firstRender.first, 'Row 0', 'Empty viewport must populate before the next frame');
+    assert.ok(firstRender.count < 100);
     const virtual = page.locator('#virtual-viewport');
-    await page.waitForFunction(() =>
-      document.querySelector('#virtual-viewport .row')?.textContent?.includes('Row 0'),
-    );
-    const initialCount = await virtual.locator('.row').count();
-    assert.ok(initialCount > 0 && initialCount < 100, `Initial virtual row count: ${initialCount}`);
-
-    await virtual.evaluate((element) => {
-      element.scrollTop = element.scrollHeight;
-      element.dispatchEvent(new Event('scroll'));
-    });
-    await page.waitForFunction(() =>
-      Array.from(document.querySelectorAll('#virtual-viewport .row')).some((row) =>
-        row.textContent?.includes('Row 9999'),
-      ),
-    );
-    const bottomCount = await virtual.locator('.row').count();
+    const rows = virtual.locator('.row');
+    const pressed = virtual.locator('.row[aria-pressed="true"]');
+    const first = virtual.getByRole('button', { name: 'Row 0', exact: true });
+    const previous = virtual.getByRole('button', { name: 'Row 9998', exact: true });
+    const last = virtual.getByRole('button', { name: 'Row 9999', exact: true });
+    const checkWindow = async (edge: 'top' | 'bottom') => {
+      await virtual.evaluate((element, edge) => {
+        element.scrollTop = edge === 'top' ? 0 : element.scrollHeight;
+        element.dispatchEvent(new Event('scroll'));
+      }, edge);
+      await (edge === 'top' ? first : last).waitFor();
+      const count = await rows.count();
+      assert.ok(count > 0 && count < 100, `${edge} virtual row count: ${count}`);
+      return count;
+    };
+    const initialCount = await checkWindow('top');
+    const bottomCount = await checkWindow('bottom');
     // virtualEach() positions are source-list indices, not window indices (SV2-008).
-    const lastPos = await page.evaluate(
-      () =>
-        Array.from(document.querySelectorAll('#virtual-viewport .row'))
-          .find((row) => row.textContent?.includes('Row 9999'))
-          ?.getAttribute('data-pos') ?? null,
-    );
+    const lastPos = await last.getAttribute('data-pos');
     assert.equal(lastPos, '9999', `Row 9999 position: ${lastPos}`);
-    assert.ok(bottomCount > 0 && bottomCount < 100, `Bottom virtual row count: ${bottomCount}`);
+
+    await previous.click();
+    assert.deepEqual(await pressed.allTextContents(), ['Row 9998']);
+    // Observe the buttons directly so writes to disposed rows remain detectable.
+    const oldWindow = await virtual.evaluateHandle((viewport) => {
+      const writes: string[] = [];
+      const observer = new MutationObserver((records) => {
+        for (const record of records) writes.push((record.target as HTMLElement).dataset.pos!);
+      });
+      for (const row of viewport.querySelectorAll('.row')) {
+        observer.observe(row, { attributeFilter: ['aria-pressed'] });
+      }
+      return { writes, observer };
+    });
+    await last.focus();
+    await page.keyboard.press('Enter');
+    assert.deepEqual(await pressed.allTextContents(), ['Row 9999']);
+    assert.equal(await previous.getAttribute('aria-pressed'), 'false');
+    assert.equal(await last.evaluate((row) => row === document.activeElement), true);
+    assert.deepEqual(await oldWindow.evaluate(({ writes }) => writes.splice(0).sort()), [
+      '9998',
+      '9999',
+    ]);
+
+    await checkWindow('top');
+    assert.equal(await last.count(), 0);
+    assert.equal(await pressed.count(), 0);
+    await checkWindow('bottom');
+    assert.deepEqual(await pressed.allTextContents(), ['Row 9999']);
+    await previous.click();
+    assert.deepEqual(await pressed.allTextContents(), ['Row 9998']);
 
     await page.getByRole('button', { name: 'Clear' }).click();
+    assert.equal(await rows.count(), 0);
+    const detachedWrites = await oldWindow.evaluate(({ writes, observer }) => {
+      observer.disconnect();
+      return writes;
+    });
+    await oldWindow.dispose();
+    assert.deepEqual(detachedWrites, [], 'Disposed rows must stop receiving selection writes');
+    assert.deepEqual(errors, [], `${browserType.name()}: virtual list page errors`);
     await page.getByRole('button', { name: 'Create 10,000 regular rows' }).click();
     const regular = page.locator('#full-viewport');
     await page.waitForFunction(
@@ -416,6 +462,7 @@ async function checkBrowser(browserType: BrowserType, url: string): Promise<void
         engine: browserType.name(),
         browserVersion: browser.version(),
         nativeMoveBefore,
+        virtualSelection: 'passed',
         native: 'passed',
         fragmentFallback: 'passed',
       }),
@@ -429,10 +476,27 @@ async function checkBrowser(browserType: BrowserType, url: string): Promise<void
   }
 }
 
-await build({ root: benchmarkRoot, configFile });
+// Keep other benchmark reports and saved comparison bundles intact.
+const buildOptions = { outDir: 'dist/virtual-check' };
+await build({
+  root: benchmarkRoot,
+  configFile,
+  build: buildOptions,
+  plugins: [
+    {
+      name: 'virtual-list-fixtures',
+      options(options) {
+        options.input = ['virtual', 'multi-root'].map((name) =>
+          resolve(benchmarkRoot, `apps/purity/${name}.html`),
+        );
+      },
+    },
+  ],
+});
 const server = await preview({
   root: benchmarkRoot,
   configFile,
+  build: buildOptions,
   preview: { host: '127.0.0.1', port: 0, strictPort: false },
 });
 try {

@@ -20,6 +20,8 @@ jobs:
     steps:
       - name: 📥 Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: 🟢 Setup Node.js 24
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -31,13 +33,20 @@ jobs:
         # Installs all workspace dependencies from lockfile
         run: npm ci
 
-      - name: 🔐 Audit all dependencies
-        # Include example build and deployment tools so vulnerable pinned
-        # transitives cannot pass CI while blocking Dependabot updates.
-        run: npm audit --audit-level=low
+      - name: Evaluate security checks against recorded and synthetic outcomes
+        id: security_evaluation
+        run: npm run evaluate:security
 
-      - name: 🔐 Check Svelte tooling deepmerge alias against prototype poisoning
-        run: node --experimental-strip-types benchmark/tools/svelte-merge-security.ts
+      - name: Save security evaluation
+        if: ${{ !cancelled() && steps.security_evaluation.outcome != 'skipped' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: security-evaluation-ci-${{ github.run_attempt }}
+          path: dist/security/evaluation.json
+          if-no-files-found: error
+
+      - name: 🔐 Audit dependencies and verify the Svelte tooling override
+        run: npm run check:security:dependencies
 
       - name: 🔐 Verify package provenance (non-blocking)
         # npm attestation API can be flaky; log results but don't gate CI
@@ -74,6 +83,13 @@ jobs:
           npm run build -w packages/ssr
           npm run build -w packages/vite-plugin
           npm run build -w packages/cli
+
+      # Keep all security gates in the status check required by main.
+      - name: Install browser engines for security checks
+        run: npx playwright install --with-deps chromium firefox webkit
+
+      - name: Verify security controls, requests, browser rendering and strict AOT CSP
+        run: npm run test:security:built
 
       - name: 🔷 Type check core sources and package tests
         # Package tests are type-checked through each package's
@@ -163,6 +179,8 @@ jobs:
     steps:
       - name: 📥 Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - name: 🟢 Setup Node.js 24
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
@@ -185,17 +203,19 @@ jobs:
       - name: 🧪 Check first island interactions
         run: npm run test:browser:islands
 
+      - name: Check route adoption, bindings, keyed rows and visible islands in Chromium
+        run: |
+          node benchmark/tools/targeted-execution.ts
+          node benchmark/tools/targeted-bindings.ts
+          node benchmark/tools/keyed-selection.ts
+          node benchmark/tools/static-bindings.ts
+          node benchmark/tools/dynamic-rows.ts
+
       - name: 🧪 Check DevTools panel and production exclusion
         run: npm run test:browser:devtools -w @purityjs/vite-plugin
 
       - name: Build SSR package for hydration verification
         run: npm run build -w @purityjs/ssr
-
-      - name: Verify rendering security (Chromium, Firefox, WebKit)
-        run: npm run test:browser:security
-
-      - name: Verify Node request and public file boundaries
-        run: npm run test:security:requests
 
       - name: Verify measured production features (Chromium, Firefox, WebKit)
         id: bundle_size
@@ -244,9 +264,6 @@ jobs:
 
       - name: 🧪 Check installed app routing, mutations, and composition
         run: npm run test:browser:app-composition
-
-      - name: 🧪 Check strict-AOT lazy app and restrictive CSP
-        run: npm run test:browser:strict-aot-csp
 
       - name: 🧪 Check consumer upgrade, host adapters, and app accessibility
         run: npm run test:browser:sv2-016

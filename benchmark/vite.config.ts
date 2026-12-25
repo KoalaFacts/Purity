@@ -77,6 +77,10 @@ export default defineConfig({
         replacement: resolve(import.meta.dirname, '../packages/platform/src/query-entry.ts'),
       },
       {
+        find: /^@purityjs\/core\/virtual$/,
+        replacement: resolve(import.meta.dirname, '../packages/core/src/virtual.ts'),
+      },
+      {
         find: /^@purityjs\/core\/csr-runtime$/,
         replacement: resolve(import.meta.dirname, '../packages/core/src/runtime/csr-runtime.ts'),
       },

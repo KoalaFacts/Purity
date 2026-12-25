@@ -40,6 +40,17 @@ In order; warnings are errors (`check` runs `--deny-warnings`):
 
 ## Work order
 
+For each optimization, pick one observable user action and record a baseline
+before editing. Separate framework work from layout and paint. Prefer stable
+counts such as touched rows, retained nodes and released subscriptions as
+regression checks. A noisy timing alone cannot establish a win.
+
+When review finds a missed case, reproduce it against the old behavior,
+fix the cause and add the smallest check that catches it. Recheck the
+neighboring behavior and the original budgets. Record what failed and what
+would change the decision in the ledger. Revisit that evidence before
+repeating a rejected approach. Keep new checks in existing jobs where possible.
+
 One PR each unless trivially small.
 
 1. Audit items in the audit doc's section 4 order: CQ-06+07+10 → CQ-04+03 → CQ-01+02 → CQ-05 (keep `root-dynamic-unmount.test.ts` green) → CQ-09 → CQ-08, CQ-11–13.

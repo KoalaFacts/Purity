@@ -49,11 +49,19 @@ export type HydrateFactory = (
   values: unknown[],
   watchFn: typeof watch,
   root: Node,
-  inflate: (deferred: DeferredTemplate, target: Node) => void,
+  inflate: (
+    deferred: DeferredTemplate,
+    target: Node,
+    skipFirstNode?: boolean,
+    createIfEmpty?: boolean,
+    startNode?: Node | null,
+    endMarker?: Node,
+  ) => void,
   check: ((node: Node | null, expected: string, detail?: string) => void) | undefined,
   inflateEach: (deferred: unknown, contNodes: Node[], closeMarker: Node) => void,
   inflateMatch: (deferred: unknown, contNodes: Node[], closeMarker: Node) => void,
   firstNode?: Node | null,
+  supportsRanges?: boolean,
 ) => Node;
 
 let hydrating = 0;
@@ -194,6 +202,12 @@ export function renderCompiledTemplateAot(
     : create(values, watchEffectInternal);
 }
 
+// A nested slot can fail before the enclosing route finishes adoption.
+// Its nearest live match owner handles this specific failure locally.
+export class HydrationRangeMismatch extends Error {}
+
+const SUSPENSE_MARKER = /^\/?s:\d+$/;
+
 /**
  * Inflate a DeferredTemplate against the SSR-rendered subtree in `target`.
  * @internal
@@ -204,10 +218,22 @@ export function inflateDeferred(
   skipFirstNode = false,
   createIfEmpty = false,
   startNode?: Node | null,
+  endMarker?: Node,
 ): Node {
-  if (startNode === undefined && !captureHydratingSuspense) stripSuspenseMarkers(target);
-  const first = startNode === undefined ? target.firstChild : startNode;
-  const firstNode = skipFirstNode && first?.nodeName === 'STYLE' ? first.nextSibling : first;
+  let firstNode = startNode === undefined ? target.firstChild : startNode;
+  // Plain hydration owns only this range. Streaming still needs its markers.
+  if (!captureHydratingSuspense && (startNode === undefined || endMarker)) {
+    let node = firstNode;
+    while (node && node !== endMarker) {
+      const next = node.nextSibling;
+      if (node.nodeType === 8 && SUSPENSE_MARKER.test((node as Comment).data)) {
+        if (node === firstNode) firstNode = next;
+        (node as ChildNode).remove();
+      }
+      node = next;
+    }
+  }
+  if (skipFirstNode && firstNode?.nodeName === 'STYLE') firstNode = firstNode.nextSibling;
   if (!firstNode && (deferred.create || createIfEmpty)) {
     target.appendChild(createDeferred(deferred));
     return target;
@@ -218,10 +244,20 @@ export function inflateDeferred(
     watch,
     target,
     inflateDeferred,
-    hydrationCheck,
-    inflateDeferredEachThunk,
-    inflateDeferredMatchThunk,
+    endMarker
+      ? (node, expected, detail) => {
+          // A delayed walk can no longer fall back to mounting the root.
+          // Signal its owner before a binding can escape into a sibling.
+          hydrationCheck?.(node, expected, detail);
+          if (!node || node === endMarker || !matchesCursor(node, expected)) {
+            throw new HydrationRangeMismatch('[Purity] Hydration range mismatch');
+          }
+        }
+      : hydrationCheck,
+    inflateControl,
+    inflateControl,
     firstNode,
+    true,
   );
 }
 
@@ -239,52 +275,10 @@ function materializeDeferredValue(value: unknown, seen: WeakSet<object> | null =
   return value.flatMap((item: unknown) => materializeDeferredValue(item, seen));
 }
 
-type InflateDeferredFn = (deferred: unknown, contNodes: Node[], closeMarker: Node) => void;
-
-let _inflateDeferredEach: InflateDeferredFn | null = null;
-let _inflateDeferredMatch: InflateDeferredFn | null = null;
-
-/** @internal */
-export function setInflateDeferredEach(fn: InflateDeferredFn): void {
-  _inflateDeferredEach = fn;
-}
-
-/** @internal */
-export function setInflateDeferredMatch(fn: InflateDeferredFn): void {
-  _inflateDeferredMatch = fn;
-}
-
-function inflateDeferredEachThunk(deferred: unknown, contNodes: Node[], closeMarker: Node): void {
-  /* v8 ignore start */
-  if (!_inflateDeferredEach) {
-    throw new Error('[Purity] inflateDeferredEach not registered');
-  }
-  /* v8 ignore stop */
-  _inflateDeferredEach(deferred, contNodes, closeMarker);
-}
-
-function inflateDeferredMatchThunk(deferred: unknown, contNodes: Node[], closeMarker: Node): void {
-  /* v8 ignore start */
-  if (!_inflateDeferredMatch) {
-    throw new Error('[Purity] inflateDeferredMatch not registered');
-  }
-  /* v8 ignore stop */
-  _inflateDeferredMatch(deferred, contNodes, closeMarker);
-}
-
-const SUSPENSE_MARKER = /^\/?s:\d+$/;
-
-function isSuspenseMarker(node: Node): boolean {
-  return node.nodeType === 8 && SUSPENSE_MARKER.test((node as Comment).data);
-}
-
-function stripSuspenseMarkers(target: Node): void {
-  let n = target.firstChild;
-  while (n) {
-    const next = n.nextSibling;
-    if (isSuspenseMarker(n)) (n as ChildNode).remove();
-    n = next;
-  }
+// Captured controls carry their own adoption routine. Root and nested walkers
+// can use the same dispatch without importing unused control implementations.
+export function inflateControl(control: unknown, nodes: Node[], close: Node | null): void {
+  (control as { inflate: typeof inflateControl }).inflate(control, nodes, close);
 }
 
 let warnMismatches = false;
@@ -327,54 +321,50 @@ export function hydrationTextRewriteEnabled(): boolean {
 
 type ExpectedKind = 'open' | 'text' | 'comment' | string;
 
+// The same structural check protects range boundaries and powers opt-in
+// diagnostics. Format node details only when reporting a mismatch.
+function matchesCursor(node: Node, expected: ExpectedKind): boolean {
+  if (node.nodeType === 1) return node.nodeName.toLowerCase() === expected;
+  if (node.nodeType === 3) return expected === 'text';
+  return (
+    node.nodeType === 8 && (expected === 'open' ? node.nodeValue === '[' : expected === 'comment')
+  );
+}
+
 /** @internal */
 export function checkHydrationCursor(
   node: Node | null,
   expected: ExpectedKind,
   detail?: string,
 ): void {
-  let actual = '<unknown>';
-  let ok = false;
+  if (node && matchesCursor(node, expected)) {
+    if (node.nodeType === 3 && detail !== undefined && node.nodeValue !== detail) {
+      const text = node.nodeValue;
+      if (rewriteText) node.nodeValue = detail;
+      if (warnMismatches) {
+        console.warn(
+          `[Purity] Hydration mismatch — text content differs: expected ${JSON.stringify(detail)}, ` +
+            `got ${JSON.stringify(text)}. SSR text was ${rewriteText ? 'rewritten' : 'preserved'}.`,
+        );
+      }
+    }
+    return;
+  }
+  let actual: string;
   if (!node) {
     actual = '<null>';
   } else if (node.nodeType === 8) {
-    const data = (node as Comment).data;
-    actual = `<!--${data}-->`;
-    ok = expected === 'open' ? data === '[' : expected === 'comment';
+    actual = `<!--${node.nodeValue}-->`;
   } else if (node.nodeType === 3) {
     const text = (node as Text).data;
     actual = `text(${JSON.stringify(text.length > 30 ? `${text.slice(0, 30)}…` : text)})`;
-    ok = expected === 'text';
-    if (ok && detail !== undefined && text !== detail) {
-      if (rewriteText) {
-        (node as Text).data = detail;
-      }
-      if (warnMismatches) {
-        console.warn(
-          `[Purity] Hydration mismatch — text content differs: ` +
-            `expected ${JSON.stringify(detail)}, got ${JSON.stringify(text)}. ` +
-            `${
-              rewriteText
-                ? 'SSR text was rewritten to match the template (text-rewrite mode).'
-                : "The SSR text node is preserved (we don't rewrite static text); update " +
-                  'the SSR or client template so they agree.'
-            }`,
-        );
-      }
-      return;
-    }
   } else if (node.nodeType === 1) {
-    const tag = (node as Element).tagName.toLowerCase();
-    actual = `<${tag}>`;
-    ok = tag === expected;
+    actual = `<${node.nodeName.toLowerCase()}>`;
   } else {
     actual = `nodeType(${node.nodeType})`;
   }
-  if (ok) return;
   console.warn(
-    `[Purity] Hydration mismatch — expected ${formatExpected(expected)}, ` +
-      `got ${actual}. SSR markup likely diverged from the client template; ` +
-      `the resulting DOM may be incorrect for this subtree.`,
+    `[Purity] Hydration mismatch — expected ${formatExpected(expected)}, got ${actual}. Check that the server and client templates agree.`,
   );
 }
 

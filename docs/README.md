@@ -29,6 +29,8 @@ Every Markdown file under `docs/` is reachable from this page; `npm run check:do
 | Doc                                                                    | What it covers                                                                                                          |
 | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------- |
 | [`decisions/`](./decisions/README.md)                                  | Architecture Decision Records (ADRs), numbered; superseded ADRs are marked, never rewritten                             |
+| [`security-engineering.md`](./security-engineering.md)                 | AI-assisted changes, independent review, security evaluation and release gates                                          |
+| [`plans/targeted-execution.md`](./plans/targeted-execution.md)         | Implementation and measurements for hydration, route identity, keyed updates and compiler output                        |
 | [`plans/surpass-solid.md`](./plans/surpass-solid.md)                   | Active ledger of the surpass-Solid plan: ordered items, status, evidence and run log                                    |
 | [`solid-competitor-roadmap.md`](./solid-competitor-roadmap.md)         | Execution roadmap against Solid v2 (SV2 row order)                                                                      |
 | [`solid-v2-gap-analysis.md`](./solid-v2-gap-analysis.md)               | Capability-level gaps versus Solid v2 with acceptance scenarios; machine-readable rows in `solid-v2-gaps.json`          |

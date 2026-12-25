@@ -192,6 +192,29 @@ describe('hydrate + resource cache', () => {
     expect(host.childNodes).toHaveLength(0);
   });
 
+  it('settles a when selector changed by the branch being adopted', async () => {
+    host.innerHTML = '<!--m:true--><b>Old</b><!--/m-->';
+    const active = state(true);
+    let disposed = 0;
+    const { unmount } = hydrate(host, () =>
+      when(
+        active,
+        () => {
+          onDispose(() => disposed++);
+          active(false);
+          return html`<b>Old</b>`;
+        },
+        () => html`<i>New</i>`,
+      ),
+    );
+    await tick();
+    expect(host.textContent).toBe('New');
+    expect(disposed).toBe(1);
+    unmount();
+    expect(disposed).toBe(1);
+    expect(host.childNodes).toHaveLength(0);
+  });
+
   it('falls back to normal fetching when no script is present', async () => {
     host.innerHTML = '<p><!--[-->loading<!--]--></p>';
 

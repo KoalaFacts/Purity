@@ -1,0 +1,18 @@
+{
+  "binding": { "flag": "a", "source": "SEC-01" },
+  "dispatch": { "flag": "b", "source": "SEC-02" },
+  "file": { "flag": "a", "source": "SEC-03" },
+  "origin": { "flag": "b", "source": "SEC-04" },
+  "inline": { "flag": "b", "source": "SEC-05" },
+  "doctype": { "flag": "a", "source": "SEC-06" },
+  "copy": { "flag": "a", "source": "0.3.2/SSR" },
+  "asset": { "flag": "b", "source": "0.3.2/client" },
+  "action-status": { "flag": "a", "source": "synthetic" },
+  "file-status": { "flag": "b", "source": "synthetic" },
+  "side-effect": { "flag": "a", "source": "synthetic" },
+  "file-body": { "flag": "b", "source": "synthetic" },
+  "isolation": { "flag": "a", "source": "synthetic" },
+  "loader": { "flag": "b", "source": "synthetic" },
+  "workflow": { "flag": "a", "source": "synthetic" },
+  "release": { "flag": "b", "source": "synthetic" }
+}

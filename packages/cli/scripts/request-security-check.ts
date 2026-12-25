@@ -6,6 +6,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join, resolve, sep } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
+import { fileDenied, targetRejected } from '../../../scripts/security/controls.ts';
 
 const cli = resolve(import.meta.dirname, '../dist/index.js');
 const target = await mkdtemp(join(tmpdir(), 'purity-request-security-'));
@@ -133,10 +134,7 @@ export const dispatchAction = async (req) => new Response(req.url, { headers: { 
       ]) {
         for (const method of ['GET', 'HEAD']) {
           const result = await request(port, path, method);
-          check(
-            result.status >= 400 && !result.body.includes('PURITY_PRIVATE_FILE_MARKER'),
-            `${mode}: ${method} rejects ${path}`,
-          );
+          check(fileDenied(result), `${mode}: ${method} rejects ${path}`);
         }
       }
       for (const path of [
@@ -151,7 +149,7 @@ export const dispatchAction = async (req) => new Response(req.url, { headers: { 
           'http://attacker.example',
         );
         check(
-          result.status === 400,
+          targetRejected(result.status),
           `${mode}: rejects an authority-changing request target ${path}`,
         );
       }

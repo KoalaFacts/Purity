@@ -4,6 +4,14 @@
 
 ### Changed
 
+- Client AOT removes constant bindings, recognizes inline getters and indexes
+  eligible selection updates in `each`, `list` and `virtualEach`. Keyed moves
+  retain their lookup index. Single-observer signals and compact dependency
+  storage reduce retained row memory (SV2-008, SV2-012, SV2-015).
+- Visible islands defer loading until activation. Security evaluation now runs
+  in CI, and the release workflow verifies all eight archives before upload
+  and checks registry contents before the consumer smoke test.
+
 - Eliminated `oldKeyIndex = new Map()` allocations in `reconcileKeys()` via a
   cleared scratch `KeyedEntry._o` index, pre-allocated `keys = new Array(len)`
   in `reconcileEach()`, and switched redundant `parentNode?.removeChild(node)`
@@ -31,6 +39,11 @@
 
 ### Fixed
 
+- Async routes distinguish parameters during string and streaming SSR. Delayed
+  route views can adopt server-rendered controls without losing the first
+  post-bind click. Empty virtual lists show their first rows in the same
+  update that receives data.
+
 - Normalized Windows path separators in
   [check-declarations.test.ts](./scripts/check-declarations.test.ts) so
   `npm run test:declarations` passes locally on Windows as well as Linux CI.
@@ -51,6 +64,10 @@
   dynamic compiler imports from bypassing strict client builds (`SV2-012`).
 
 ### Added
+
+- The Vite plugin accepts `execution: 'js'` for independent binding groups and
+  `execution: 'wasm'` for eligible numeric expressions with a JavaScript
+  fallback. See the [execution report](./docs/plans/targeted-execution.md).
 
 - Frozen `Solid 2.0.0-rc.18` comparative rows/binding benchmark and payload
   harness (`SV2-001` / `SV2-015`): added

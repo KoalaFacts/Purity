@@ -8,7 +8,7 @@ import { createServer, type Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve } from 'node:path';
 import { setTimeout as delay } from 'node:timers/promises';
-import type { BrowserType } from 'playwright';
+import type { BrowserType, Page } from 'playwright';
 import { browserEngines } from '../../../benchmark/tools/browser-engines.ts';
 
 const repo = resolve(import.meta.dirname, '../../..');
@@ -449,7 +449,91 @@ async function checkDisconnects(origin: string, output: () => string): Promise<v
   );
 }
 
-async function checkBrowser(engine: BrowserType, origin: string): Promise<void> {
+// SV2-010/011/016. Keep the generated App's direct asyncRoute root and both
+// delivery modes. Only the temporary pages need interactive content.
+async function addRootControls(project: string): Promise<void> {
+  for (const name of ['index', 'time']) {
+    const file = join(project, 'src/pages', `${name}.ts`);
+    const source = await readFile(file, 'utf8');
+    assert.ok(source.includes('</main>'), `Missing main in ${name}`);
+    await writeFile(
+      file,
+      source.replace(
+        '</main>',
+        `  <input id="root-note" value="initial" />
+    <button id="root-count" @click=\${() => countClick()}>0</button>
+  </main>`,
+      ) +
+        `
+function countClick() {
+  const button = document.getElementById('root-count')!;
+  button.textContent = String(Number(button.textContent) + 1);
+}
+`,
+    );
+  }
+}
+
+async function checkRootControls(page: Page, origin: string): Promise<void> {
+  for (const path of ['/', '/time']) {
+    const modules = (url: URL) => /\.(?:js|ts)$/.test(url.pathname);
+    const gate = Promise.withResolvers<void>();
+    await page.route(modules, async (route) => {
+      await gate.promise;
+      await route.continue();
+    });
+    let original;
+    try {
+      const [, response] = await Promise.all([
+        page.waitForRequest((req) => modules(new URL(req.url()))),
+        page.goto(origin + path, { waitUntil: 'commit' }),
+      ]);
+      assert.equal(response?.status(), 200);
+      const note = page.locator('#root-note');
+      await note.fill('edited');
+      original = await page.evaluateHandle(() => {
+        const input = document.querySelector<HTMLInputElement>('#root-note')!;
+        input.setSelectionRange(1, 4);
+        return {
+          input,
+          main: input.closest('main')!,
+          button: document.querySelector('#root-count')!,
+        };
+      });
+    } finally {
+      gate.resolve();
+      await page.unrouteAll({ behavior: 'wait' });
+    }
+    await page.waitForLoadState('networkidle');
+    assert.deepEqual(
+      await original.evaluate(({ input, main, button }) => ({
+        main: main === document.querySelector('#app main'),
+        button: button === document.querySelector('#root-count'),
+        input: input === document.querySelector('#root-note'),
+        focused: input === document.activeElement,
+        value: input.value,
+        selection: [input.selectionStart, input.selectionEnd],
+      })),
+      { main: true, button: true, input: true, focused: true, value: 'edited', selection: [1, 4] },
+      `${path} must retain the SSR nodes and pre-hydration edit`,
+    );
+    const button = page.locator('#root-count');
+    assert.equal(await button.textContent(), '0');
+    await button.click();
+    assert.equal(
+      await button.textContent(),
+      '1',
+      `${path} must handle the first click exactly once`,
+    );
+    await original.dispose();
+  }
+}
+
+async function checkBrowser(
+  engine: BrowserType,
+  origin: string,
+  production: boolean,
+): Promise<void> {
   const browser = await engine.launch();
   const diagnostics: string[] = [];
   try {
@@ -485,6 +569,12 @@ async function checkBrowser(engine: BrowserType, origin: string): Promise<void> 
       diagnostics.push(message.text());
       if (diagnostics.length > 20) diagnostics.shift();
     });
+    if (production) {
+      await checkRootControls(enhanced, origin);
+      console.log(
+        `${engine.name()}: / and /time retained root controls, edits, focus and handled one click`,
+      );
+    }
     await enhanced.goto(`${origin}/greeting`);
     await enhanced.waitForLoadState('networkidle');
     await enhanced.evaluate(() => {
@@ -799,6 +889,7 @@ try {
     target,
   );
   const project = join(target, 'app');
+  await addRootControls(project);
   const serverPath = join(project, 'server.ts');
   const serverSource = await readFile(serverPath, 'utf8');
   assert.ok(serverSource.includes('const abort = new AbortController();'));
@@ -1082,6 +1173,8 @@ export function installRouteProbe() {
   );
   await run([npmCli!, 'install', '--no-audit', '--no-fund'], project);
   await run([npmCli!, 'run', 'build'], project);
+  const prerendered = JSON.parse(await readFile(join(project, 'dist/static-routes.json'), 'utf8'));
+  assert.ok(prerendered.includes('/') && !prerendered.includes('/time'));
   for (const file of await readdir(join(project, 'dist/client/assets'))) {
     if (file.endsWith('.js')) {
       assert.ok(
@@ -1111,7 +1204,7 @@ export function installRouteProbe() {
       await checkHttp(origin);
       await checkDisconnects(origin, server.output);
       await checkRenderTimeouts(origin);
-      for (const [, engine] of browserEngines) await checkBrowser(engine, origin);
+      for (const [, engine] of browserEngines) await checkBrowser(engine, origin, mode === 'start');
       assert.doesNotMatch(
         server.output(),
         /AbortError|ERR_STREAM_PREMATURE_CLOSE|ECONNRESET|Internal Server Error/,

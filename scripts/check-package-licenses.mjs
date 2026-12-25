@@ -61,6 +61,10 @@ try {
         return execFileSync('tar', ['-xOf', archive, `package/${path}`], { encoding: 'utf8' });
       };
       const manifest = JSON.parse(content('package.json'));
+      if (short === 'cli') {
+        assert.equal(manifest.bin?.purity, 'dist/index.js', 'Unexpected CLI entry');
+        assert.match(content(manifest.bin.purity), /^#!\/usr\/bin\/env node\r?\n/);
+      }
       assert.equal(manifest.version, version, `${name}: version mismatch`);
       assert.equal(manifest.license, license, `${name}: SPDX mismatch`);
       assert.equal(content('LICENSE'), primary, `${name}: full license text mismatch`);

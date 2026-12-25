@@ -77,6 +77,113 @@ effect nodes, including versions and source/observer connections. Close or
 Escape stops polling and clears the snapshot. Production builds and preview
 exclude the panel. See [Debugging Purity apps](https://github.com/KoalaFacts/Purity/blob/main/docs/debugging.md) for details.
 
+## Remove constant bindings at build time
+
+Client-only AOT folds literal text and ordinary display attributes by default.
+For example, only the count needs a runtime binding in this template.
+
+```ts
+const view = () => html`<section class=${'card'}>
+  <b>${() => 6 * 7}</b>
+  <span>${() => count()}</span>
+</section>`;
+```
+
+The compiler recognizes primitive literals and simple arithmetic, including
+zero-argument arrow getters. It never runs application functions. Fully folded
+templates need no slot array or watcher and still return independent elements.
+URL checks, events, property bindings, form controls and parser-sensitive text
+keep their runtime behavior. Server rendering and hydration keep their slots
+and markers. The same folding runs before JS and Wasm dependency analysis.
+
+For remaining client slots, the compiler can identify inline functions and
+emit calls directly. Indexed selection attributes receive their initial
+literal value once. Unknown values and object keys retain runtime checks.
+
+## Group updates by dependency
+
+For views with independent reactive fields, opt into `purity({ execution: 'js' })`.
+Use `hydratable: true` as well when adopting server HTML. Omitting `execution`
+keeps ordinary bindings grouped under one watcher. Keyed selection works
+independently of this option.
+
+```ts
+import { state } from '@purityjs/core';
+import { html } from '@purityjs/core/jit';
+
+const price = state(10);
+const quantity = state(2);
+const label = state('Units');
+const view = () => html`<p title=${label}>${label} ${() => price() * quantity()}</p>`;
+```
+
+The title and label share a watcher. Updating the quantity only recomputes
+the product. Keep getters free of side effects since independent groups can
+run at different times. The compiler groups adjacent reads within a template.
+Signals still track runtime dependencies, including conditional reads.
+
+### Select a row without scanning the list
+
+The default `purity()` transform reuses the live index of `each()` and `list()`.
+Use a stable, unique key and pure getters. Here are two alternatives.
+
+```ts
+import { each, list, state } from '@purityjs/core';
+import { html } from '@purityjs/core/jit';
+
+const selected = state(1);
+const rows = state([{ id: 1 }, { id: 2 }]);
+const view = () =>
+  each(
+    rows,
+    (item) => html`<li class=${() => selected() === item().id ? 'active' : ''}
+      aria-selected=${() => selected() === item().id ? 'true' : 'false'} role="option"
+    >${() => String(item().id)}</li>`,
+    (row) => row.id,
+  );
+
+const simpleView = () =>
+  list('li', rows, {
+    key: (row) => row.id,
+    text: (row) => String(row.id),
+    class: (row) => selected() === row.id ? 'active' : '',
+  });
+```
+
+Calling `selected(2)` updates the previous and next rows through one subscription
+per list. With identity keys, omit the key function and compare `selected()`
+with `item()` in `each()` or with `row` in `list()`. A standalone `list()`
+needs no template import.
+
+The same keyed selection optimization applies to `virtualEach` imported from
+`@purityjs/core/virtual`. Only mounted rows participate in the lookup. A row
+entering the viewport reads the current selection when it mounts.
+
+The compiler checks direct `const` bindings to Purity `state`, strict equality
+or inequality, the same key field, and literal alternatives. A single HTML
+row root can combine `class`, `aria-selected`, `aria-pressed`, `aria-current`
+and `.tabIndex`. The options form of `list()` supports a class choice.
+Indirect getters, ambiguous bindings, eager row setup calls and custom elements
+keep ordinary tracking.
+Other reads of the selection still run normally. Updating the array still
+reconciles the list. Use `purity({ keyedSelection: false })` to compare builds
+or retain the previous behavior.
+
+### Choose an arithmetic backend
+
+`purity({ execution: 'wasm' })` adds an experimental WebAssembly backend
+for arithmetic getters such as the product above. It handles one or two
+direct zero-argument reads with finite numeric constants and `+`, `-`, `*`
+or `/` where read and coercion order can be preserved. Each distinct program
+in a module initializes on its first numeric call. Other values, unsupported
+expressions and unavailable WebAssembly use JavaScript. If compilation is
+blocked, the kernel stays on JS. Prefer `'js'` where policy disallows WebAssembly.
+Server rendering, events, DOM operations and subscription tracking stay in JS.
+
+Measure update work, mounted heap and bundle size with your application.
+See [the production browser checks](https://github.com/KoalaFacts/Purity/blob/main/docs/plans/targeted-execution.md)
+for the tradeoffs in the example fixtures.
+
 ## Strict AOT builds
 
 Strict AOT is the default; the explicit form is:

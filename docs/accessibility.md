@@ -226,7 +226,7 @@ component<{ tabs: Tab[] }, { default: { tabId: string } }>(
               id=${() => `tab-${t().id}`}
               aria-controls="panel"
               data-tab-id=${() => t().id}
-              :aria-selected=${() => (active() === t().id ? 'true' : 'false')}
+              aria-selected=${() => (active() === t().id ? 'true' : 'false')}
               .tabIndex=${() => (active() === t().id ? 0 : -1)}
               @click=${() => active(t().id)}
             >
@@ -236,7 +236,7 @@ component<{ tabs: Tab[] }, { default: { tabId: string } }>(
           (t) => t.id,
         )}
       </div>
-      <div id="panel" role="tabpanel" :aria-labelledby=${() => `tab-${active()}`}>
+      <div id="panel" role="tabpanel" aria-labelledby=${() => `tab-${active()}`}>
         ${() => panel({ tabId: active() })}
       </div>
     `;
@@ -254,6 +254,9 @@ component<{ tabs: Tab[] }, { default: { tabId: string } }>(
   expando and not affect tab order.
 - `each()` keys by `t.id` so reordering or filtering doesn't recreate
   buttons.
+- The default Vite transform updates `aria-selected` and `.tabIndex` on the
+  previous and next tabs through the same row index. Keep the ARIA binding
+  as an HTML attribute so assistive technology can read it.
 
 **Still rough / known caveats:**
 

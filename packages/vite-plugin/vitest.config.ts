@@ -36,6 +36,7 @@ export default defineConfig({
         '../core/src/control/list-runtime.ts',
       ),
       '@purityjs/platform/query': resolve(import.meta.dirname, '../platform/src/query-entry.ts'),
+      '@purityjs/core/virtual': resolve(import.meta.dirname, '../core/src/virtual.ts'),
       '@purityjs/core': resolve(import.meta.dirname, '../core/src/index.ts'),
     },
   },

@@ -121,9 +121,16 @@ const stop = observeIslands(
 | ------------ | ------------------------------------------------------------------------------------ | ----------------------------------- |
 | `'load'`     | the next microtask after `mountIslands()` runs.                                      | —                                   |
 | `'idle'`     | the browser is idle (`requestIdleCallback`, timeout 2 s).                            | `setTimeout(…, 1)` on Safari pre-17 |
-| `'visible'`  | the wrapper enters the viewport (`IntersectionObserver`).                            | `'load'` when the API is missing    |
+| `'visible'`  | the wrapper or a rendered child of a `display: contents` wrapper intersects.         | `'load'` without an API or target   |
 | `'interact'` | first `pointerdown` / `focusin` / `keydown` / `click` / `submit` inside the wrapper. | —                                   |
 | `media:(…)`  | the CSS media query matches (`matchMedia`).                                          | `'load'` when `matchMedia` missing  |
+
+Use a lazy import in the client manifest to defer the view chunk. Visible
+siblings share observers per parent and register their targets independently.
+An offscreen island using `purity({ hydratable: true, execution: 'wasm' })`
+can defer both its view request and numeric kernel initialization until the
+first intersection. The [browser check](../benchmark/tools/targeted-bindings.ts)
+counts view requests and verifies that the original SSR nodes survive.
 
 Triggers are mutually exclusive in this release — one per island.
 Composite triggers (e.g. "whichever of `visible` or `interact` fires

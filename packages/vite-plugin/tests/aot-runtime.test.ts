@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vite-plus/test';
-import { state, when } from '@purityjs/core';
+import { each, hydrate, list, mount, state, when } from '@purityjs/core';
+import { virtualEach } from '@purityjs/core/virtual';
 import {
   enterHydration,
   exitHydration,
@@ -11,7 +12,7 @@ import {
   renderCompiledTemplateAot,
 } from '@purityjs/core/runtime';
 import * as ssrRuntime from '@purityjs/ssr/runtime';
-import { safeUrl, template } from '@purityjs/core/csr-runtime';
+import { safeUrl, template, untracked, watchEffectInternal } from '@purityjs/core/csr-runtime';
 import { purity } from '../src/index.ts';
 
 describe('AOT output runs correctly under jsdom', () => {
@@ -54,8 +55,8 @@ describe('AOT output runs correctly under jsdom', () => {
     await vi.waitFor(() => expect(root.querySelector('button')?.textContent).toBe('two'));
   });
 
-  function evalAot(userCode: string): { make: (...args: any[]) => Node } {
-    const result = plugin.transform(userCode, 'app.ts');
+  function evalAot(userCode: string, compiler = plugin): { make: (...args: any[]) => Node } {
+    const result = compiler.transform(userCode, 'app.ts');
     if (!result) throw new Error('plugin returned null');
     // Strip top-level imports; expose the user-code body as a function we can call.
     const body = result.code
@@ -68,6 +69,12 @@ describe('AOT output runs correctly under jsdom', () => {
       '__purity_sw__',
       '__purity_url__',
       '__purity_tmpl__',
+      '__purity_watch__',
+      '__purity_untracked__',
+      'each',
+      'virtualEach',
+      'list',
+      'state',
       'document',
       'when',
       `${body}\nreturn make;`,
@@ -79,11 +86,623 @@ describe('AOT output runs correctly under jsdom', () => {
         swapSlot,
         safeUrl,
         template,
+        watchEffectInternal,
+        untracked,
+        each,
+        virtualEach,
+        list,
+        state,
         globalThis.document,
         when,
       ),
     };
   }
+
+  const selectedClass = '${() => chosen() === item().id ? "yes" : "no"}';
+  function listSource(row: string) {
+    return [
+      "import { each, state } from '@purityjs/core';",
+      "import { html } from '@purityjs/core/jit';",
+      'const chosen = state(1);',
+      'const make = (rows, expose) => {',
+      '  expose(chosen);',
+      '  return html`<ul>${each(rows, item => { return html`' +
+        row +
+        '` }, ((x) => x.id) /*key*/, /*end*/ )}</ul>`;',
+      '};',
+    ].join('\n');
+  }
+
+  it.each([undefined, 'js', 'wasm'] as const)(
+    'indexes nested keyed rows after create and adoption with %s',
+    async (execution) => {
+      const source = listSource('<li class=' + selectedClass + '>row</li>');
+      for (const hydratable of [false, true]) {
+        const compiler = purity({ execution, hydratable, strictAot: true });
+        expect(compiler.transform(source, 'app.ts')!.code).toContain('__purity_select__');
+        const { make } = evalAot(source, compiler);
+        const host = document.createElement('div');
+        if (hydratable)
+          host.innerHTML =
+            '<ul><!--[--><!--e--><!--er:1--><li class="yes">row</li><!--/er--><!--er:2--><li class="no">row</li><!--/er--><!--/e--><!--]--></ul>';
+        const existing = host.querySelector('li');
+        let reads = 0;
+        const row = (id: number) => ({
+          get id() {
+            reads++;
+            return id;
+          },
+        });
+        const rows = state([row(1), row(2)]);
+        let select!: (value: number) => void;
+        const view = () =>
+          make(rows, (setter: typeof select) => {
+            select = setter;
+          });
+        const app = hydratable ? hydrate(host, view) : mount(view, host);
+        const classes = () => Array.from(host.querySelectorAll('li'), (li) => li.className);
+        try {
+          if (hydratable) expect(host.querySelector('li')).toBe(existing);
+          expect(classes()).toEqual(['yes', 'no']);
+          reads = 0;
+          select(2);
+          await Promise.resolve();
+          expect(classes()).toEqual(['no', 'yes']);
+          expect(reads).toBe(0);
+          rows([row(2), row(NaN)]);
+          await Promise.resolve();
+          select(NaN);
+          await Promise.resolve();
+          expect(classes()).toEqual(['no', 'no']);
+          select(2);
+          await Promise.resolve();
+          expect(classes()).toEqual(['yes', 'no']);
+        } finally {
+          app.unmount();
+        }
+      }
+    },
+  );
+
+  it.each([false, true])('indexes only mounted virtual rows (adopt=%s)', async (hydratable) => {
+    const source = listSource('<li class=' + selectedClass + '>row</li>')
+      .replace(
+        'import { each, state }',
+        "import { virtualEach } from '@purityjs/core/virtual';\nimport { state }",
+      )
+      .replace('each(rows', 'virtualEach(rows');
+    const compiler = purity({ hydratable });
+    expect(compiler.transform(source, 'app.ts')!.code).toContain('__purity_select__');
+    const { make } = evalAot(source, compiler);
+    const host = document.createElement('div');
+    if (hydratable)
+      host.innerHTML =
+        '<ul><!--[--><!--e--><!--er:1--><li class="yes">row</li><!--/er--><!--er:2--><li class="no">row</li><!--/er--><!--/e--><!--]--></ul>';
+    const first = host.querySelector('li');
+    let reads = 0;
+    const row = (id: number) => ({
+      get id() {
+        reads++;
+        return id;
+      },
+    });
+    const rows = state([row(1), row(2)]);
+    let select!: (id: number) => void;
+    const view = () =>
+      make(rows, (setter: typeof select) => {
+        select = setter;
+      });
+    const app = hydratable ? hydrate(host, view) : mount(view, host);
+    const selected = () => host.querySelector('li.yes');
+    try {
+      if (hydratable) expect(selected()).toBe(first);
+      const old = selected()!;
+      expect(old).toBeTruthy();
+      reads = 0;
+      select(2);
+      await Promise.resolve();
+      expect(old.className).toBe('no');
+      expect(selected()).toBeTruthy();
+      expect(reads).toBe(0);
+      rows(Array.from({ length: 1000 }, (_, i) => row(i + 3)));
+      await Promise.resolve();
+      expect(selected()).toBeNull();
+      expect(host.querySelectorAll('li.no').length).toBeLessThan(100);
+      reads = 0;
+      select(1001);
+      await Promise.resolve();
+      expect(selected()).toBeNull();
+      expect(reads).toBe(0);
+      rows([row(1001), row(1)]);
+      await Promise.resolve();
+      expect(selected()).toBeTruthy();
+      select(1);
+      await Promise.resolve();
+      expect(selected()).toBeTruthy();
+      expect(old.className).toBe('no');
+    } finally {
+      app.unmount();
+    }
+  });
+
+  it('keeps object key coercion reactive and replaces a changed primitive key', async () => {
+    const source = listSource(
+      '<li class=' + selectedClass + '>${() => String(item().id)}</li>',
+    ).replace(' /*key*/, /*end*/', '');
+    const { make } = evalAot(source, purity({ execution: 'js' }));
+    const label = state('one');
+    const id = state(1);
+    const rows = [
+      { id: { toString: () => label() } },
+      {
+        get id() {
+          return id();
+        },
+      },
+    ];
+    const host = document.createElement('div');
+    const app = mount(() => make(rows, () => {}), host);
+    try {
+      const before = host.querySelectorAll('li');
+      expect(host.textContent).toBe('one1');
+      expect(before[1].className).toBe('yes');
+      label('two');
+      id(3);
+      await Promise.resolve();
+      const after = host.querySelectorAll('li');
+      expect(host.textContent).toBe('two3');
+      expect(after[0]).toBe(before[0]);
+      expect(after[1]).not.toBe(before[1]);
+      expect(after[1].className).toBe('no');
+    } finally {
+      app.unmount();
+    }
+  });
+
+  it('repairs stale key text when adopting and leaves non-text slots reactive', async () => {
+    const text = '${() => String(item().id)}';
+    const source = listSource(
+      '<li class=' + selectedClass + ' title=' + text + '>' + text + '</li>',
+    );
+    const compiler = purity({ execution: 'js', hydratable: true });
+    const { make } = evalAot(source, compiler);
+    const host = document.createElement('div');
+    host.innerHTML =
+      '<ul><!--[--><!--e--><!--er:1--><li class="no"><!--[-->stale<!--]--></li><!--/er--><!--/e--><!--]--></ul>';
+    const node = host.querySelector('li')!;
+    const app = hydrate(host, () => make([{ id: 1 }], () => {}));
+    try {
+      expect(host.querySelector('li')).toBe(node);
+      expect(node.className).toBe('yes');
+      expect(node.title).toBe('1');
+      expect(node.textContent).toBe('1');
+    } finally {
+      app.unmount();
+    }
+    const csr = purity({ execution: 'js' }).transform(source, 'app.ts')!.code;
+    expect(csr.match(/const __purity_key__/g)).toHaveLength(1);
+  });
+
+  it.each(['selected', 'pressed', 'current'])(
+    'preserves competing aria-%s property and attribute write order',
+    async (suffix) => {
+      const name = 'aria-' + suffix;
+      const prop = 'aria' + suffix[0].toUpperCase() + suffix.slice(1);
+      const source = listSource(
+        '<button .' +
+          prop +
+          '=${() => "mixed"} ' +
+          name +
+          '=${() => chosen() === item().id ? "true" : "false"}></button>',
+      );
+      const compiler = purity();
+      expect(compiler.transform(source, 'app.ts')!.code).not.toContain('__purity_select__');
+      const { make } = evalAot(source, compiler);
+      const host = document.createElement('div');
+      let select!: (key: number) => void;
+      const app = mount(
+        () =>
+          make([{ id: 1 }, { id: 2 }], (setter: typeof select) => {
+            select = setter;
+          }),
+        host,
+      );
+      const values = () =>
+        Array.from(host.querySelectorAll('button'), (el) => el.getAttribute(name));
+      try {
+        expect(values()).toEqual(['true', 'false']);
+        select(2);
+        await Promise.resolve();
+        expect(values()).toEqual(['false', 'true']);
+      } finally {
+        app.unmount();
+      }
+    },
+  );
+
+  it('keeps per-row tracking when eager child setup changes selection during insertion', async () => {
+    const source = listSource(
+      '<li class=' + selectedClass + '>${register(item().id)}</li>',
+    ).replace(
+      'const make',
+      'function register(id) { if (id === 2) chosen(id); return id; } const make',
+    );
+    const compiler = purity();
+    expect(compiler.transform(source, 'app.ts')!.code).not.toContain('__purity_select__');
+    const { make } = evalAot(source, compiler);
+    const host = document.createElement('div');
+    let select!: (key: number) => void;
+    const app = mount(
+      () =>
+        make([{ id: 1 }, { id: 2 }], (setter: typeof select) => {
+          select = setter;
+        }),
+      host,
+    );
+    const classes = () => Array.from(host.querySelectorAll('li'), (el) => el.className);
+    try {
+      await Promise.resolve();
+      expect(classes()).toEqual(['no', 'yes']);
+      select(9);
+      await Promise.resolve();
+      expect(classes()).toEqual(['no', 'no']);
+    } finally {
+      app.unmount();
+    }
+  });
+
+  it('keeps ordinary tracking unless a single root owns the entire class', () => {
+    const compiler = purity({ execution: 'js' });
+    for (const row of [
+      '<li><i class=' + selectedClass + '></i></li>',
+      '<li class=' + selectedClass + '></li><li></li>',
+      '<li title=' + selectedClass + '></li>',
+      '<li class=' + selectedClass + ' .className=${other}></li>',
+      '<li class=' + selectedClass + ' title=' + selectedClass + '></li>',
+      '<li tabindex="1" .tabIndex=${()=>chosen()===item().id?0:-1}></li>',
+      '<li aria-selected="false" aria-selected=' + selectedClass + '></li>',
+      '<my-row class=' + selectedClass + '></my-row>',
+    ]) {
+      expect(compiler.transform(listSource(row), 'app.ts')!.code).not.toContain(
+        '__purity_select__',
+      );
+    }
+    const source = listSource('<li class=' + selectedClass + '>row</li>');
+    expect(purity({ keyedSelection: false }).transform(source, 'app.ts')!.code).not.toContain(
+      '__purity_select__',
+    );
+    expect(compiler.transform(source, 'app.ts', { ssr: true })!.code).not.toContain(
+      '__purity_select__',
+    );
+  });
+
+  it.each([
+    [false, '.tabIndex'],
+    [true, '.tabIndex'],
+    [false, 'tabindex'],
+    [true, 'tabindex'],
+  ] as const)(
+    'updates class, ARIA state and tab order with one subscription (adopt=%s, %s)',
+    async (hydratable, tabIndex) => {
+      const source = listSource(
+        '<button class=' +
+          selectedClass +
+          ' aria-selected=${() => item().id !== chosen() ? "false" : "true"}' +
+          ' ' +
+          tabIndex +
+          '=${() => chosen() === item().id ? 0 : -1}>tab</button>',
+      );
+      const compiler = purity({ hydratable });
+      const code = compiler.transform(source, 'app.ts')!.code;
+      expect(code.match(/__purity_select__\(/g)).toHaveLength(2);
+      const { make } = evalAot(source, compiler);
+      const host = document.createElement('div');
+      if (hydratable)
+        host.innerHTML =
+          '<ul><!--[--><!--e--><!--er:1--><button>tab</button><!--/er--><!--er:2--><button>tab</button><!--/er--><!--/e--><!--]--></ul>';
+      const existing = host.querySelector('button');
+      let ids = 0;
+      const rows = [1, 2].map((id) => ({
+        get id() {
+          ids++;
+          return id;
+        },
+      }));
+      let select!: (key: number) => void;
+      const view = () =>
+        make(rows, (setter: typeof select) => {
+          select = setter;
+        });
+      const app = hydratable ? hydrate(host, view) : mount(view, host);
+      const snapshot = () =>
+        Array.from(host.querySelectorAll('button'), (b) => [
+          b.className,
+          b.getAttribute('aria-selected'),
+          b.tabIndex,
+        ]);
+      try {
+        if (hydratable) expect(host.querySelector('button')).toBe(existing);
+        const yes = ['yes', 'true', 0],
+          no = ['no', 'false', -1];
+        expect(snapshot()).toEqual([yes, no]);
+        ids = 0;
+        select(2);
+        await Promise.resolve();
+        expect(snapshot()).toEqual([no, yes]);
+        select(99);
+        await Promise.resolve();
+        expect(snapshot()).toEqual([no, no]);
+        expect(ids).toBe(0);
+      } finally {
+        app.unmount();
+      }
+    },
+  );
+
+  it('compiles list without any tags, preserves reactive text and skips SSR and opt-out', async () => {
+    const source = [
+      "import { list, state } from '@purityjs/core';",
+      'const chosen=state("a");',
+      'const make=(rows,expose)=>{expose(chosen);return list("li",rows,({',
+      '  class: r => chosen() !== r.id ? "no" : "yes",',
+      '  text: r => r.text(), key: r => r.id,',
+      '}), /* trailing */);};',
+    ].join('\n');
+    expect(plugin.transform(source, 'app.ts', { ssr: true })).toBeNull();
+    expect(plugin.transform(source + 'const =', 'app.ts')).toBeNull();
+    expect(purity({ keyedSelection: false }).transform(source, 'app.ts')).toBeNull();
+    expect(plugin.transform(source, 'app.ts')!.code).not.toContain('renderCompiledTemplateAot');
+    const { make } = evalAot(source);
+    const a = state('a'),
+      b = state('b');
+    const rows = [
+      { id: 'a', text: vi.fn(() => a()) },
+      { id: 'b', text: vi.fn(() => b()) },
+    ];
+    let select!: (key: string) => void;
+    const host = document.createElement('ul');
+    const app = mount(
+      () =>
+        make(rows, (setter: typeof select) => {
+          select = setter;
+        }),
+      host,
+    );
+    try {
+      const nodes = host.querySelectorAll('li');
+      expect(nodes[0].className).toBe('yes');
+      select('b');
+      await Promise.resolve();
+      expect(nodes[1].className).toBe('yes');
+      expect(nodes[0].className).toBe('no');
+      for (const r of rows) expect(r.text).toHaveBeenCalledTimes(1);
+      b('new');
+      await Promise.resolve();
+      expect(host.textContent).toBe('anew');
+      expect(nodes[1].className).toBe('yes');
+    } finally {
+      app.unmount();
+    }
+  });
+
+  it('writes only changed list text and classes, including repairs after external edits', async () => {
+    const { make } = evalAot(
+      [
+        "import { list, state } from '@purityjs/core';",
+        'const selected=state(2);',
+        'const make=rows=>list("li",rows,{key:r=>r.id,text:r=>r.label,',
+        '  class:r=>selected()===r.id?"active":""});',
+      ].join('\n'),
+    );
+    const rows = state([
+      { id: 1, label: 'one' },
+      { id: 2, label: 'two' },
+    ]);
+    const host = document.createElement('ul');
+    const app = mount(() => make(rows), host);
+    const writes: Node[] = [];
+    const observer = new MutationObserver((records) => {
+      for (const record of records) writes.push(record.target);
+    });
+    const takeWrites = () => writes.splice(0).concat(observer.takeRecords().map((r) => r.target));
+    observer.observe(host, { subtree: true, attributeFilter: ['class'], characterData: true });
+    try {
+      const [one, two] = host.querySelectorAll('li');
+      rows([rows()[0], { id: 2, label: 'updated' }]);
+      await Promise.resolve();
+      expect(host.textContent).toBe('oneupdated');
+      expect(takeWrites()).toEqual([two.firstChild]);
+
+      rows([rows()[1], rows()[0]]);
+      await Promise.resolve();
+      expect(host.firstChild).toBe(two);
+      expect(takeWrites()).toEqual([]);
+
+      one.removeAttribute('class');
+      two.firstChild!.nodeValue = 'edited';
+      expect(takeWrites()).toEqual([one, two.firstChild]);
+      rows(rows().slice());
+      await Promise.resolve();
+      expect(host.textContent).toBe('updatedone');
+      expect(one.getAttribute('class')).toBe('');
+      expect(takeWrites()).toEqual([two.firstChild, one]);
+    } finally {
+      observer.disconnect();
+      app.unmount();
+    }
+  });
+
+  it('compiles list and identity each in sibling slots, including a nested event template', async () => {
+    const source = [
+      "import { each, list, state } from '@purityjs/core';",
+      "import { html } from '@purityjs/core/jit';",
+      'const chosen = state(1);',
+      'const make=(rows,expose)=>{expose(chosen);return html`<main>',
+      '${list("li",rows,{class:r=>chosen()===r?"a":"b",text:r=>String(r),events:{click:r=>()=>html`<em>${r}</em>`}})}',
+      '${each(rows,(r,i)=>html`<div class=${()=>r()===chosen()?"a":"b"}>${i}</div>`,)}',
+      '</main>`;};',
+    ].join('\n');
+    const compiler = purity();
+    const code = compiler.transform(source, 'app.ts')!.code;
+    expect(code).not.toContain('html`');
+    expect(code.match(/function __purity_select__/g)).toHaveLength(1);
+    const { make } = evalAot(source, compiler);
+    let select!: (key: number) => void;
+    const host = document.createElement('div');
+    const app = mount(
+      () =>
+        make([1, 2], (setter: typeof select) => {
+          select = setter;
+        }),
+      host,
+    );
+    try {
+      const read = () => Array.from(host.querySelectorAll('.a'), (el) => el.textContent);
+      expect(read()).toEqual(['1', '0']);
+      select(2);
+      await Promise.resolve();
+      expect(read()).toEqual(['2', '1']);
+    } finally {
+      app.unmount();
+    }
+  });
+
+  it.each(['js', 'wasm'] as const)(
+    'tracks only related reads after create and adoption with %s',
+    async (execution) => {
+      for (const hydratable of [false, true]) {
+        const { make } = evalAot(
+          'const make=(a,b)=>html`<section title=${a}><p>${()=>a()*2}</p><b>${()=>b()+1}</b></section>`;',
+          purity({ execution, hydratable }),
+        );
+        const left = state(3);
+        const right = state(2);
+        const a = vi.fn(() => left());
+        const b = vi.fn(() => right());
+        const host = document.createElement('div');
+        const view = () => make(a, b);
+        if (hydratable)
+          host.innerHTML =
+            '<section title="3"><p><!--[-->6<!--]--></p><b><!--[-->3<!--]--></b></section>';
+        const existing = host.querySelector('b');
+        const app = hydratable ? hydrate(host, view) : mount(view, host);
+        try {
+          if (hydratable) expect(host.querySelector('b')).toBe(existing);
+          expect(host.textContent).toBe('63');
+          a.mockClear();
+          b.mockClear();
+          left(4);
+          await Promise.resolve();
+          expect(host.textContent).toBe('83');
+          expect(host.firstElementChild!.getAttribute('title')).toBe('4');
+          expect(a).toHaveBeenCalledTimes(2);
+          expect(b).not.toHaveBeenCalled();
+          right(5);
+          await Promise.resolve();
+          expect(host.textContent).toBe('86');
+          expect(a).toHaveBeenCalledTimes(2);
+          expect(b).toHaveBeenCalledTimes(1);
+        } finally {
+          app.unmount();
+        }
+        left(10);
+        right(10);
+        await Promise.resolve();
+        expect(a).toHaveBeenCalledTimes(2);
+        expect(b).toHaveBeenCalledTimes(1);
+      }
+    },
+  );
+
+  it.each(['js', 'wasm'] as const)(
+    'preserves positional updates around folded slots in %s',
+    async (execution) => {
+      const { make } = evalAot(
+        'const make=(left,right)=>html`<section title=${()=>"fixed"}><p>${()=>1+2}</p><b>${()=>left()*2}</b><i>${()=>4}</i>${right}</section>`;',
+        purity({ execution }),
+      );
+      const left = state(3);
+      const right = state('five');
+      const host = document.createElement('div');
+      const app = mount(() => make(left, right), host);
+      try {
+        expect(host.textContent).toBe('364five');
+        const first = host.querySelector('p');
+        right('six');
+        left(4);
+        await Promise.resolve();
+        expect(host.innerHTML).toBe('<section title="fixed"><p>3</p><b>8</b><i>4</i>six</section>');
+        expect(host.querySelector('p')).toBe(first);
+      } finally {
+        app.unmount();
+      }
+    },
+  );
+
+  it('retains dynamic subscriptions hidden inside a getter and switches between JS and f64', async () => {
+    const { make } = evalAot(
+      'const make=(a,b)=>html`<p>${()=> (a() + b()) * 2}</p>`;',
+      purity({ execution: 'wasm' }),
+    );
+    const choose = state(true);
+    const left = state<string | number>('3');
+    const right = state(4);
+    const read = vi.fn(() => (choose() ? left() : right()));
+    const host = document.createElement('div');
+    const app = mount(() => make(read, () => 2), host);
+    try {
+      expect(host.textContent).toBe('64');
+      choose(false);
+      await Promise.resolve();
+      expect(host.textContent).toBe('12');
+      left(7);
+      await Promise.resolve();
+      expect(read).toHaveBeenCalledTimes(2);
+      choose(true);
+      await Promise.resolve();
+      expect(host.textContent).toBe('18');
+      left('4');
+      await Promise.resolve();
+      expect(host.textContent).toBe('84');
+    } finally {
+      app.unmount();
+    }
+  });
+
+  it.each([undefined, 'js', 'wasm'] as const)(
+    'separates selection, row ID and label reads with execution=%s',
+    async (execution) => {
+      const { make } = evalAot(
+        'const make=(selectedId,item)=>html`<tr class=${() => selectedId() === item().id ? "danger" : ""}><td>${()=>String(item().id)}</td><td>${()=>item().label()}</td></tr>`;',
+        purity({ execution }),
+      );
+      const selection = state(0);
+      const label = state('alpha');
+      const selectedId = vi.fn(() => selection());
+      const row = { id: 1, label: vi.fn(() => label()) };
+      const item = vi.fn(() => row);
+      const host = document.createElement('tbody');
+      const app = mount(() => make(selectedId, item), host);
+      try {
+        item.mockClear();
+        row.label.mockClear();
+        selection(1);
+        await Promise.resolve();
+        expect(host.firstElementChild?.className).toBe('danger');
+        expect(item).toHaveBeenCalledTimes(execution ? 1 : 3);
+        expect(row.label).toHaveBeenCalledTimes(execution ? 0 : 1);
+        selectedId.mockClear();
+        item.mockClear();
+        label('beta');
+        await Promise.resolve();
+        expect(host.textContent).toBe('1beta');
+        expect(selectedId).toHaveBeenCalledTimes(execution ? 0 : 1);
+        expect(item).toHaveBeenCalledTimes(execution ? 1 : 3);
+      } finally {
+        app.unmount();
+      }
+    },
+  );
 
   it('hoisted template produces correct DOM and reuses across calls', () => {
     const { make } = evalAot(
@@ -250,6 +869,45 @@ describe('AOT output runs correctly under jsdom', () => {
     expect(paragraph?.childNodes[1]).toBe(text);
     expect(paragraph?.textContent).toBe('hello');
   });
+
+  it.each([false, true])(
+    'keeps focus and neighboring nodes while hydrating a nested template (shared slots %s)',
+    (shared) => {
+      const extra = shared ? '${"tail"}' : 'tail';
+      const { make } = evalAot(
+        `import { html } from '@purityjs/core/jit';\nconst make = (change) => html\`<main><b>start</b>\${html\`<input @change=\${change}>\`}<i>${extra}</i></main>\`;`,
+      );
+      const root = document.body.appendChild(document.createElement('div'));
+      try {
+        const tail = shared ? '<!--[-->tail<!--]-->' : 'tail';
+        root.innerHTML = `<main><b>start</b><!--[--><input><!--]--><i>${tail}</i></main>`;
+        const input = root.querySelector('input')!;
+        const siblings = Array.from(root.querySelector('main')!.childNodes);
+        const change = vi.fn();
+        input.value = 'typed';
+        input.focus();
+        input.setSelectionRange(1, 4);
+        enterHydration();
+        let deferred: unknown;
+        try {
+          deferred = make(change);
+        } finally {
+          exitHydration();
+        }
+        if (!isDeferred(deferred)) throw new Error('Expected a deferred template');
+        inflateDeferred(deferred, root);
+        expect(document.activeElement).toBe(input);
+        expect([input.value, input.selectionStart, input.selectionEnd]).toEqual(['typed', 1, 4]);
+        const nodes = root.querySelector('main')!.childNodes;
+        expect(nodes).toHaveLength(siblings.length);
+        siblings.forEach((node, index) => expect(nodes[index]).toBe(node));
+        input.dispatchEvent(new Event('change'));
+        expect(change).toHaveBeenCalledOnce();
+      } finally {
+        root.remove();
+      }
+    },
+  );
 
   it('creates an AOT template and nested template when no SSR nodes exist', () => {
     const { make } = evalAot(

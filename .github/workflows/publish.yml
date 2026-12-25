@@ -4,29 +4,48 @@ on:
   workflow_dispatch:
     inputs:
       version:
-        description: 'Exact version matching the selected checkout and all eight packages (e.g. 0.4.0)'
+        description: 'Exact version matching the selected checkout and all eight packages'
+        type: string
         required: true
 
 permissions:
-  contents: write
-  id-token: write
+  contents: read
+
+env:
+  RELEASE_VERSION: ${{ github.event.inputs.version }}
+  NODE_VERSION: '24.22.1'
 
 jobs:
-  publish:
+  verify:
     runs-on: ubuntu-latest
-    environment: production
-    env:
-      RELEASE_VERSION: ${{ github.event.inputs.version }}
+    outputs:
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+      digest: ${{ steps.packages.outputs.digest }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 24
-          registry-url: https://registry.npmjs.org
+          node-version: ${{ env.NODE_VERSION }}
           package-manager-cache: false
 
       - run: npm ci
+
+      - name: Evaluate security checks against recorded and synthetic outcomes
+        id: security_evaluation
+        run: npm run evaluate:security
+
+      - name: Save security evaluation
+        if: ${{ !cancelled() && steps.security_evaluation.outcome != 'skipped' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: security-evaluation-release-${{ github.run_attempt }}
+          path: dist/security/evaluation.json
+          if-no-files-found: error
+
+      - run: npm run check:security:dependencies
 
       - name: Verify requested version
         run: |
@@ -66,20 +85,67 @@ jobs:
           npm test
           node --test scripts/finalize-release.test.mjs
 
-      - name: Verify license texts in all npm tarballs
-        run: npm run check:licenses
-
       - name: Install browser engines
         run: npx playwright install --with-deps chromium firefox webkit
 
       - name: Check packaged client and SSR projects
-        run: npm run test:browser:ssr-retention
+        run: npm run test:browser:ssr-retention:built
 
-      - name: Check rendering security
-        run: npm run test:browser:security
+      - name: Verify security controls, requests, browser rendering and strict AOT CSP
+        run: npm run test:security:built
 
-      - name: Check Node request and public file boundaries
-        run: npm run test:security:requests
+      - name: Verify license texts in all npm tarballs
+        run: npm run check:licenses
+
+      - name: Record the contents of all eight npm packages
+        id: packages
+        shell: bash
+        run: npm pack -w packages --dry-run --ignore-scripts --json | node scripts/release-digest.ts
+
+      - name: Save verified build outputs
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verified-dist-${{ github.run_attempt }}
+          path: packages/*/dist/**
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: verify
+    runs-on: ubuntu-latest
+    environment: production
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.verify.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}/verified
+
+      - name: Restore only dist directories
+        run: |
+          for package in signals compiler core router platform ssr vite-plugin cli; do
+            cp -R "$RUNNER_TEMP/verified/$package/dist" "packages/$package/dist"
+          done
+
+      - name: Require identical package contents before the first upload
+        shell: bash
+        run: npm pack -w packages --dry-run --ignore-scripts --json | node scripts/release-digest.ts --verify
+        env:
+          EXPECTED_DIGEST: ${{ needs.verify.outputs.digest }}
 
       # Each package trusts this workflow and its production environment.
       - name: Publish packages in dependency order
@@ -88,9 +154,25 @@ jobs:
             if npm view "@purityjs/$package@$RELEASE_VERSION" version --prefer-online >/dev/null 2>&1; then
               echo "@purityjs/$package@$RELEASE_VERSION is already published"
             else
-              npm publish -w "packages/$package"
+              npm publish --ignore-scripts -w "packages/$package"
             fi
           done
+
+  smoke:
+    needs: [verify, publish]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
+
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium firefox webkit
 
       - name: Wait for published packages in npm registry
         run: |
@@ -112,6 +194,19 @@ jobs:
         run: npm run test:published-cli
         env:
           PURITY_SMOKE_VERSION: ${{ env.RELEASE_VERSION }}
+          PURITY_RELEASE_DIGEST: ${{ needs.verify.outputs.digest }}
+
+  release:
+    needs: smoke
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          package-manager-cache: false
 
       - name: Verify package origins and create GitHub Release
         run: node scripts/finalize-release.mjs

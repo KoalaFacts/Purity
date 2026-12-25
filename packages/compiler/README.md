@@ -20,8 +20,24 @@ const clientSource = generate(ast);
 const serverSource = generateSSR(ast);
 ```
 
-`parse` takes the static strings of a template literal; positions between
-strings represent expressions. The generators return JavaScript source.
+`parse` takes the static strings of a template literal. Positions between
+strings represent expressions. The generators return JavaScript source by default.
+
+## Build tool integration
+
+`generateLinked`, `generateHydrateLinked` and `generateSSR` accept
+`{ metadata: true }` to return `code` and a set of required `helpers`.
+The two client generators also report whether the factory needs `watch`.
+Use `countHydrationSlots(ast)` to count the expression ranges a hydration
+walker visits before choosing whether to share a slot helper across templates.
+The Vite plugin uses these results at build time.
+
+Both linked client generators accept `bindingGroups` with `metadata: true`.
+Pass the same array of numeric IDs, indexed by interpolation, to creation and
+hydration. For example, `[1, 1, 2]` groups the first two reactive bindings
+and isolates the third. Only adjacent runs merge, so `[1, 2, 1]` preserves
+the initial read order. IDs stay in the build tool. Omit the array to keep
+the default shared watcher.
 
 See the [entry point and migration guide](https://github.com/KoalaFacts/Purity/blob/main/docs/core-entry-points.md) for the full package map.
 

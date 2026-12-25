@@ -90,6 +90,10 @@ const viteConfig = {
         replacement: resolve(benchmarkRoot, '../packages/platform/src/query-entry.ts'),
       },
       {
+        find: /^@purityjs\/core\/virtual$/,
+        replacement: resolve(benchmarkRoot, '../packages/core/src/virtual.ts'),
+      },
+      {
         find: /^@purityjs\/core\/csr-runtime$/,
         replacement: resolve(benchmarkRoot, '../packages/core/src/runtime/csr-runtime.ts'),
       },

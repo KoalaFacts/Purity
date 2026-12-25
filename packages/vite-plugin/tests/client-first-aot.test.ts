@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from 'vite-plus/test';
+import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 import { hydrate, mount, onDestroy, onDispose, state, watch } from '@purityjs/core';
 import { flattenValue, renderCompiledTemplateAot, swapSlot } from '@purityjs/core/runtime';
 import { safeUrl, template } from '@purityjs/core/csr-runtime';
+import { markSSRHtml, valueToHtml } from '@purityjs/ssr/runtime';
 import { purity, type PurityPluginOptions } from '../src/index.ts';
 
 const disposers: Array<() => void> = [];
@@ -20,9 +21,12 @@ function compile(code = source, options?: PurityPluginOptions) {
   return result.code;
 }
 
+function moduleBody(compiled: string) {
+  return compiled.replace(/^\s*import .+$/gm, '').replace(/\bexport /g, '');
+}
+
 function execute(code: string): (...values: any[]) => Node {
-  const compiled = compile(code);
-  const body = compiled.replace(/^\s*import .+$/gm, '').replace(/\bexport /g, '');
+  const body = moduleBody(compile(code));
   return new Function(
     '__purity_watch__',
     '__purity_fl__',
@@ -34,8 +38,7 @@ function execute(code: string): (...values: any[]) => Node {
 }
 
 function executeHydratable(code: string): (...values: any[]) => Node {
-  const compiled = compile(code, { hydratable: true });
-  const body = compiled.replace(/^\s*import .+$/gm, '').replace(/\bexport /g, '');
+  const body = moduleBody(compile(code, { hydratable: true }));
   return new Function(
     '__purity_renderCompiled__',
     '__purity_fl__',
@@ -67,6 +70,162 @@ describe('client-first AOT build contract', () => {
     const button = execute(eventSource)(() => clicks++) as HTMLButtonElement;
     button.click();
     expect(clicks).toBe(1);
+  });
+
+  it('eliminates constant slots and returns independent single-root elements', () => {
+    const code =
+      "import { html } from '@purityjs/core/jit'; export const make = () => html`<div class=${'row-' + 2} title=${() => '<&\"'}><b>${() => 6 * 7}</b><i>${'<strong>&'}</i></div>`;";
+    const compiled = compile(code);
+    expect(compiled).not.toContain("from '@purityjs/core/csr-runtime'");
+    expect(compiled).toContain('__purity_tpl_0()');
+    const make = execute(code);
+    const first = make() as HTMLElement;
+    expect(first).toBeInstanceOf(HTMLDivElement);
+    first.className = 'edited';
+    first.firstChild!.textContent = 'edited';
+    const second = make() as HTMLElement;
+    expect(second).not.toBe(first);
+    expect(second.className).toBe('row-2');
+    expect(second.title).toBe('<&"');
+    expect(second.textContent).toBe('42<strong>&');
+    expect(second.querySelector('strong')).toBeNull();
+  });
+
+  it('eliminates a constant surrounded by text in a simple element', () => {
+    const code =
+      "import { html } from '@purityjs/core/jit'; export const make = () => html`<p>Hello ${() => 'world'}!</p>`;";
+    expect(compile(code)).not.toContain("from '@purityjs/core/csr-runtime'");
+    const paragraph = execute(code)();
+    expect(paragraph).toBeInstanceOf(HTMLParagraphElement);
+    expect(paragraph.textContent).toBe('Hello world!');
+  });
+
+  it('compacts mixed slots without changing call order, nested updates or events', async () => {
+    const code =
+      "import { html } from '@purityjs/core/jit'; export const make = (value, mark, click) => html`<button class=${'card'} title=${mark('label')} data-n=${() => 3 + 4} @click=${click}><!--${mark('ignored')}--><b>${() => 6 * 7}</b><i>${mark('body')}</i>${html`<small>${() => value()}</small>`}</button>`;";
+    const compiled = compile(code);
+    expect(compiled).not.toContain('3 + 4');
+    expect(compiled).not.toContain('6 * 7');
+    const calls: string[] = [];
+    const mark = (text: string) => {
+      calls.push(text);
+      return text;
+    };
+    const make = execute(code);
+    const value = state('before');
+    const host = render(() => make(value, mark, () => value('after')));
+    const button = host.querySelector('button')!;
+    expect(button.className).toBe('card');
+    expect(button.title).toBe('label');
+    expect(button.dataset.n).toBe('7');
+    expect(button.textContent).toBe('42bodybefore');
+    button.click();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(button.textContent).toBe('42bodyafter');
+    // An interpolation in a comment has no DOM slot, but still runs once.
+    expect(calls).toEqual(['label', 'ignored', 'body']);
+  });
+
+  it('keeps an element root when only ignored expressions remain', () => {
+    const make = execute(
+      "import { html } from '@purityjs/core/jit'; export const make = (call) => html`<div title=${'folded'}><!--${call()}--></div>`;",
+    );
+    const call = vi.fn();
+    const el = make(call);
+    expect(call).toHaveBeenCalledTimes(1);
+    expect(el).toBeInstanceOf(HTMLDivElement);
+    expect((el as HTMLElement).title).toBe('folded');
+  });
+
+  it('preserves reflected ARIA writes in source order', () => {
+    const make = execute(
+      "import { html } from '@purityjs/core/jit'; export const make = (label) => html`<div .ariaLabel=${label} aria-label=${() => 'last'}></div>`;",
+    );
+    const host = render(() => make(() => 'first'));
+    expect(host.firstElementChild!.getAttribute('aria-label')).toBe('last');
+  });
+
+  it('does not evaluate application calls when folding sibling literals', () => {
+    const read = vi.fn(() => 'runtime');
+    vi.stubGlobal('readLabel', read);
+    try {
+      const make = execute(
+        "import { html } from '@purityjs/core/jit'; export const make = () => html`<p class=${'row'}>${() => globalThis.readLabel()}</p>`;",
+      );
+      expect(read).not.toHaveBeenCalled();
+      expect(render(() => make()).textContent).toBe('runtime');
+      expect(read).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('preserves write order when a property and a constant attribute target the same class', async () => {
+    const code =
+      "import { html } from '@purityjs/core/jit'; export const make = (value) => html`<div .className=${value} class=${() => 'last'}>${'text'}</div>`;";
+    const value = state('first');
+    const make = execute(code);
+    const host = render(() => make(value));
+    expect(host.firstElementChild!.className).toBe('last');
+    value('changed');
+    await Promise.resolve();
+    expect(host.firstElementChild!.className).toBe('changed');
+  });
+
+  it.each([
+    '<style>${() => "p{color:red}"}</style>',
+    '<textarea>${() => "value"}</textarea>',
+    '<select><option>${() => "value"}</option></select>',
+    '<div><p id="a" id="b">${"value"}</p></div>',
+    '<section><b>${"safe"}</b><template>inner</template></section>',
+    '<x-row title=${() => "row"}></x-row>',
+    '<svg><text>${() => 42}</text></svg>',
+  ])('keeps the original binding for %s', (markup) => {
+    const code =
+      "import { html } from '@purityjs/core/jit'; export const make = () => html`" + markup + '`;';
+    expect(compile(code)).toContain('watchEffectInternal as __purity_watch__');
+  });
+
+  it('retains typed property writes and URL and script checks for literal bindings', () => {
+    const code =
+      "import { html } from '@purityjs/core/jit'; export const make = () => html`<a title=${'go'} .payload=${() => 42} href=${'/safe'}>${'link'}</a>`;";
+    expect(compile(code)).toContain('safeUrl as __purity_url__');
+    const link = execute(code)() as HTMLAnchorElement & { payload: number };
+    expect(link.payload).toBe(42);
+    expect(link.getAttribute('href')).toBe('/safe');
+    const unsafe = execute(code.replace('/safe', 'javascript:alert(1)'));
+    expect(() => unsafe()).toThrow('Unsafe URL binding');
+    expect(() =>
+      compile(
+        "import { html } from '@purityjs/core/jit'; export const make = () => html`<script>${() => 'literal'}</script>`;",
+      ),
+    ).toThrow('Unsafe dynamic binding in <script>');
+  });
+
+  it('preserves server markers and hydrates the corresponding constant slot', () => {
+    const code =
+      "import { html } from '@purityjs/core/jit'; export const make = () => html`<p>${() => 6 * 7}</p>`;";
+    const server = purity().transform(code, 'consumer.ts', { ssr: true });
+    if (!server) throw new Error('Expected server output');
+    const html = valueToHtml(
+      new Function(
+        '__purity_ssr_mark__',
+        '__purity_ssr_toHtml__',
+        `${moduleBody(server.code)}\nreturn make();`,
+      )(markSSRHtml, valueToHtml),
+    );
+    expect(html).toBe('<p><!--[-->42<!--]--></p>');
+    const make = executeHydratable(code);
+    const host = document.createElement('main');
+    host.innerHTML = html;
+    const paragraph = host.firstElementChild!;
+    const text = paragraph.childNodes[1];
+    document.body.append(host);
+    disposers.push(hydrate(host, () => make()).unmount);
+    expect(host.firstElementChild).toBe(paragraph);
+    expect(paragraph.childNodes[1]).toBe(text);
+    expect(paragraph.textContent).toBe('42');
   });
 
   it('retains watch for reactive templates alongside a static template', async () => {

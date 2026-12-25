@@ -17,6 +17,7 @@ export type {
 export { VOID_TAGS } from './ast.ts';
 export {
   condenseWhitespace,
+  countHydrationSlots,
   generate,
   generateHydrate,
   generateHydrateLinked,

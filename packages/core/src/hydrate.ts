@@ -3,6 +3,7 @@
 import {
   enterHydration,
   exitHydration,
+  inflateControl,
   inflateDeferred,
   isDeferred,
 } from './runtime/hydrate-runtime.ts';
@@ -15,7 +16,7 @@ import {
   type MountResult,
 } from './component.ts';
 import { ComponentContext, attachToOwner, pushContext, popContext } from '@purityjs/signals';
-import { checkpointHydrationCache, primeHydrationCache } from './ssr/hydration-cache.ts';
+import { checkpointHydrationCache, installHydrationCache } from './ssr/hydration-cache.ts';
 import { islandResourceScripts } from './hooks.ts';
 
 // Per-root checkpointing / independent-root isolation (ADR 0006, ADR 0063).
@@ -94,12 +95,22 @@ export function hydrate(container: Element, component: ComponentFn): MountResult
   popContext();
 
   const deferred = isDeferred(view);
-  if (deferred) {
+  const match =
+    (view as { __purity_deferred_match__?: boolean } | null)?.__purity_deferred_match__ === true;
+  if (deferred || match) {
     // Inflate in place. Moving SSR nodes through a fragment disconnects and
     // reconnects nested custom elements, tearing down their hydrated shadow
     // trees and rendering them a second time.
     try {
-      inflateDeferred(view as Parameters<typeof inflateDeferred>[0], container);
+      // Bindings and deferred controls belong to this root even when the
+      // caller is another component. Hydration capture has already ended.
+      pushContext(ctx);
+      try {
+        if (match) inflateControl(view, Array.from(container.childNodes), null);
+        else inflateDeferred(view as Parameters<typeof inflateDeferred>[0], container);
+      } finally {
+        popContext();
+      }
     } catch (err) {
       // The walker hit a structural mismatch (cursor went off the rails on
       // null sibling / wrong nodeType). The opt-in mismatch warnings would
@@ -123,15 +134,7 @@ export function hydrate(container: Element, component: ComponentFn): MountResult
   // cannot. Handle this rejection and a failing Custom Element hydration hook
   // with the same rollback, so neither can consume SSR scripts or leak owners.
   try {
-    if (
-      !deferred &&
-      !(view instanceof Node && view.parentNode === container) &&
-      !(
-        view !== null &&
-        typeof view === 'object' &&
-        (view as { __purity_deferred_match__?: unknown }).__purity_deferred_match__ === true
-      )
-    ) {
+    if (!deferred && !match && !(view instanceof Node && view.parentNode === container)) {
       throw new Error('[Purity] hydrate() requires purity({ hydratable: true })');
     }
     hydratePendingCustomElements(container);
@@ -191,25 +194,23 @@ function prepareResourceHydrationCache(container: Element): Element[] {
   if (ownShell) docScripts.push(ownShell);
   for (const s of scripts) if (s !== ownShell) docScripts.push(s);
   if (!docScripts.length) {
-    primeHydrationCache([]);
+    installHydrationCache([], null);
     return scripts;
   }
-  const merged = {
-    ordered: [] as unknown[],
-    keyed: Object.create(null) as Record<string, unknown>,
-  };
+  let ordered: unknown[] = [];
+  const keyed = Object.create(null) as Record<string, unknown>;
   for (const script of docScripts) {
     if (script.textContent == null) continue;
     const allowOrdered = script === ownShell;
     try {
       const parsed: unknown = JSON.parse(script.textContent);
       if (allowOrdered && Array.isArray(parsed)) {
-        merged.ordered = parsed;
+        ordered = parsed;
       } else if (parsed && typeof parsed === 'object') {
         const data = parsed as { ordered?: unknown; keyed?: unknown };
-        if (allowOrdered && Array.isArray(data.ordered)) merged.ordered = data.ordered;
+        if (allowOrdered && Array.isArray(data.ordered)) ordered = data.ordered;
         if (data.keyed && typeof data.keyed === 'object') {
-          Object.assign(merged.keyed, data.keyed);
+          Object.assign(keyed, data.keyed);
         }
       }
     } catch (err) {
@@ -219,7 +220,7 @@ function prepareResourceHydrationCache(container: Element): Element[] {
       );
     }
   }
-  primeHydrationCache(merged);
+  installHydrationCache(ordered, keyed);
   return scripts;
 }
 

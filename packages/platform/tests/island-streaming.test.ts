@@ -79,6 +79,29 @@ describe('SV2-010 — streaming islands, named manifests & activation limits', (
     expect(onMount).toHaveBeenCalledWith(1, appHost.querySelector('purity-island'));
   });
 
+  it('scans each SSR subtree just once to bind resources and schedule hydration', async () => {
+    const shell = vi.spyOn(appHost, 'querySelectorAll');
+    const chunk = document.createElement('section');
+    const streamed = vi.spyOn(chunk, 'querySelectorAll');
+    chunk.innerHTML =
+      '<purity-island data-pi-id="1" data-pi-name="late"><span>x</span></purity-island>';
+    const onMount = vi.fn();
+    try {
+      cleanups.push(
+        observeIslands({ late: island(() => html`<span>x</span>`) }, { root: appHost, onMount }),
+      );
+      appHost.append(chunk);
+      // First deliver the mutation, then flush the scheduled load.
+      await tick();
+      await tick();
+      expect([shell.mock.calls.length, streamed.mock.calls.length]).toEqual([1, 1]);
+      expect(onMount).toHaveBeenCalledWith(1, chunk.firstElementChild);
+    } finally {
+      shell.mockRestore();
+      streamed.mockRestore();
+    }
+  });
+
   it('observes streamed islands while slower boundary is still pending and cleans up via dispose() and AbortSignal', async () => {
     const slowGate = deferredGate<string>();
     const fastGate = deferredGate<string>();

@@ -57,6 +57,12 @@ Beyond AOT compilation, the plugin keeps server code out of the browser bundle: 
 
 ## Verifying a change
 
+Follow [security engineering](./docs/security-engineering.md) for human and
+AI-assisted changes. Test changed trust boundaries with allowed and denied
+cases and a simulated failure. Run `npm run test:security` on current builds.
+When changing a check, run `npm run evaluate:security` and have a second
+reviewer classify new observations before reading the expected outcomes.
+
 Before claiming a change works, follow `.claude/skills/verification-first/SKILL.md` and exercise the affected rows of `.claude/skills/verify-purity/SKILL.md` (built packages in headless Chromium, SSR then hydration, CLI scaffold, benchmark against Solid); keep that feature map current when a feature changes.
 
 The scheduled development task follows `.claude/skills/advance-purity/SKILL.md` (goal, gate, work order, project rules).

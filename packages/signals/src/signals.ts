@@ -2,7 +2,7 @@ import {
   addDisposer,
   type ComponentContext,
   getCurrentComponent,
-  getCurrentContext,
+  registerCleanup,
   popContext,
   pushContext,
   type Scope,
@@ -48,17 +48,19 @@ interface StateNode<T> {
   value: T;
   /** Bumps every time `value` actually changes. Consumers cache it to detect change without re-running fn. */
   version: number;
-  observers: ComputedNode[] | null;
+  /** Row items and labels usually have a single binding. */
+  observers: ComputedNode | ComputedNode[] | null;
 }
+
+/** Repeated triples of producer, last seen version, and observer back-pointer. */
+type Sources = (AnyNode | number)[];
 
 interface ComputedNode {
   fn: () => unknown;
   value: unknown;
   version: number;
   status: Status;
-  sources: AnyNode[] | null;
-  /** Interleaved source versions and observer back-pointers. */
-  sourceMeta: number[] | null;
+  sources: Sources | null;
   observers: ComputedNode[] | null;
   /** Effects: disposers of reactive work created during the last run (nested
    *  watches, template bindings, computes), ending with the cleanup function
@@ -84,7 +86,7 @@ interface ComputedNode {
 type AnyNode = StateNode<unknown> | ComputedNode;
 
 let activeListener: ComputedNode | null = null;
-/** Position cursor while activeListener is running fn(); enables in-place source slot reuse. */
+/** Offset of the next triple while activeListener is running fn(). */
 let activeSourceIdx = 0;
 let batchDepth = 0;
 let microtaskScheduled = false;
@@ -270,8 +272,11 @@ function writeState<T>(node: StateNode<T>, value: T): void {
   if (Object.is(node.value, value)) return;
   node.value = value;
   node.version++;
-  if (node.observers !== null) {
-    markDirty(node.observers);
+  const observers = node.observers;
+  if (observers !== null) {
+    if (Array.isArray(observers)) {
+      for (let i = 0; i < observers.length; i++) markDirty(observers[i]);
+    } else markDirty(observers);
     if (batchDepth === 0) scheduleFlush();
   }
 }
@@ -279,48 +284,38 @@ function writeState<T>(node: StateNode<T>, value: T): void {
 function track(producer: AnyNode): void {
   const consumer = activeListener!;
   const idx = activeSourceIdx;
+  activeSourceIdx += 3;
   const sources = consumer.sources;
 
-  // Position-indexed reuse: if the slot at idx already points at the same
-  // producer, just refresh the version snapshot. Common case for stable
-  // dependency sets (most templates re-read the same signals each run).
+  // Stable reads only refresh the snapshot. On replacement, detach before
+  // registering the new edge so a swap can still find the old back-pointer.
   if (sources !== null && idx < sources.length) {
-    const cur = sources[idx];
-    if (cur === producer) {
-      consumer.sourceMeta![idx * 2] = producer.version;
-      activeSourceIdx = idx + 1;
-      return;
-    }
-    // Slot occupied by a different producer — swap.
-    removeObserver(cur, consumer, idx);
+    sources[idx + 1] = producer.version;
+    if (sources[idx] === producer) return;
+    removeObserver(sources, idx);
     sources[idx] = producer;
-    consumer.sourceMeta![idx * 2] = producer.version;
-    addObserver(producer, consumer, idx);
-  } else {
-    // Append fresh slot.
-    if (sources === null) {
-      consumer.sources = [producer];
-      consumer.sourceMeta = [producer.version, 0]; // slot overwritten below
-    } else {
-      sources.push(producer);
-      consumer.sourceMeta!.push(producer.version, 0);
-    }
-    addObserver(producer, consumer, idx);
+    sources[idx + 2] = addObserver(producer, consumer);
+    return;
   }
-  activeSourceIdx = idx + 1;
+  const slot = addObserver(producer, consumer);
+  if (sources === null) consumer.sources = [producer, producer.version, slot];
+  // Keep the common item() + field() pair compact. Growing a short array
+  // with push would retain unused capacity for the lifetime of every row.
+  else if (idx === 3) {
+    consumer.sources = [sources[0], sources[1], sources[2], producer, producer.version, slot];
+  } else sources.push(producer, producer.version, slot);
 }
 
-function addObserver(producer: AnyNode, consumer: ComputedNode, sourceSlot: number): void {
+function addObserver(producer: AnyNode, consumer: ComputedNode): number {
   const obs = producer.observers;
-  let pos: number;
   if (obs === null) {
-    producer.observers = [consumer];
-    pos = 0;
-  } else {
-    pos = obs.length;
-    obs.push(consumer);
+    // Computed propagation walks arrays, even for a single child.
+    producer.observers = producer.fn === null ? consumer : [consumer];
+    return 0;
   }
-  consumer.sourceMeta![sourceSlot * 2 + 1] = pos;
+  if (Array.isArray(obs)) return obs.push(consumer) - 1;
+  producer.observers = [obs, consumer];
+  return 1;
 }
 
 // `sourceSlot` is the consumer's position in its own sources[] for this producer.
@@ -333,39 +328,44 @@ function addObserver(producer: AnyNode, consumer: ComputedNode, sourceSlot: numb
 // multiple times. We disambiguate the moved consumer's source slot by matching
 // on (producer identity, currently-stored observer index) — that pair is
 // unique within a single consumer.
-function removeObserver(producer: AnyNode, consumer: ComputedNode, sourceSlot: number): void {
+function removeObserver(sources: Sources, sourceSlot: number): void {
+  const producer = sources[sourceSlot] as AnyNode;
   const obs = producer.observers;
-  if (obs === null) return;
-  const slot = consumer.sourceMeta![sourceSlot * 2 + 1];
+  if (!Array.isArray(obs)) {
+    producer.observers = null;
+    return;
+  }
+  const slot = sources[sourceSlot + 2] as number;
   // A removed source slot must no longer match a later swap's back-pointer.
   // Repeated reads can be permuted by another consumer's removal; retaining
   // the old index would then update an already detached slot instead of the
   // moved live slot on this same consumer.
-  consumer.sourceMeta![sourceSlot * 2 + 1] = -1;
+  sources[sourceSlot + 2] = -1;
   const last = obs.length - 1;
   if (slot !== last) {
     const moved = obs[last];
     obs[slot] = moved;
     const ms = moved.sources!;
-    const mslots = moved.sourceMeta!;
-    for (let k = 0; k < ms.length; k++) {
-      if (ms[k] === producer && mslots[k * 2 + 1] === last) {
-        mslots[k * 2 + 1] = slot;
+    for (let k = 0; k < ms.length; k += 3) {
+      if (ms[k] === producer && ms[k + 2] === last) {
+        ms[k + 2] = slot;
         break;
       }
     }
   }
   obs.pop();
   if (obs.length === 0) producer.observers = null;
+  else if (obs.length === 1 && producer.fn === null) producer.observers = obs[0];
 }
 
-// Detach a node from every producer it currently observes.
-function disconnectFromSources(node: ComputedNode): void {
+// Keep the source slots consumed on this run. A disposed effect or computed
+// releases all its incoming edges, including during a throwing first run.
+function disconnectFromSources(node: ComputedNode, keep = 0): void {
   const sources = node.sources;
-  if (sources === null) return;
-  for (let i = 0; i < sources.length; i++) removeObserver(sources[i], node, i);
-  node.sources = null;
-  node.sourceMeta = null;
+  if (sources === null || sources.length <= keep) return;
+  for (let i = keep; i < sources.length; i += 3) removeObserver(sources, i);
+  if (keep) sources.length = keep;
+  else node.sources = null;
 }
 
 // ---------------------------------------------------------------------------
@@ -379,14 +379,11 @@ let propagateComputedCheck: ((observers: ComputedNode[]) => void) | undefined;
 let resolveComputedCheck: ((node: ComputedNode) => void) | undefined;
 let settleComputedLoop: ((from: number) => void) | undefined;
 
-function markDirty(observers: ComputedNode[]): void {
-  for (let i = 0; i < observers.length; i++) {
-    const o = observers[i];
-    if (o.status === STATUS_DIRTY) continue;
-    o.status = STATUS_DIRTY;
-    if (o.isEffect) pendingEffects.push(o);
-    if (o.observers !== null) propagateComputedCheck!(o.observers);
-  }
+function markDirty(o: ComputedNode): void {
+  if (o.status === STATUS_DIRTY) return;
+  o.status = STATUS_DIRTY;
+  if (o.isEffect) pendingEffects.push(o);
+  if (o.observers !== null) propagateComputedCheck!(o.observers);
 }
 
 // Iterative (explicit stack) rather than recursive: a long-lived derived
@@ -448,9 +445,8 @@ function resolveCheck(startNode: ComputedNode): void {
   // resolves without allocating an array or a frame object (CQ-12).
   let node = startNode;
   let sources = node.sources ?? [];
-  let versions = node.sourceMeta ?? [];
   let idx = 0;
-  // Suspended frames, flattened: node, sources, versions, idx per frame.
+  // Suspended frames, flattened: node, sources, idx per frame.
   let stack: unknown[] | null = null;
   // Nodes on the current path (the suspended ancestors plus `node`). A
   // self-referential computed lists itself as a source; descending into it
@@ -461,7 +457,7 @@ function resolveCheck(startNode: ComputedNode): void {
     let descended = false;
 
     while (idx < sources.length) {
-      const src = sources[idx];
+      const src = sources[idx] as AnyNode;
       if (src.fn !== null) {
         const sc = src as ComputedNode;
         if (sc.disposed) {
@@ -473,10 +469,9 @@ function resolveCheck(startNode: ComputedNode): void {
             // Resolve sc before we can know whether it actually changed —
             // suspend this frame instead of recursing into updateValue(sc).
             (onStack ??= new Set([node])).add(sc);
-            (stack ??= []).push(node, sources, versions, idx);
+            (stack ??= []).push(node, sources, idx);
             node = sc;
             sources = sc.sources ?? [];
-            versions = sc.sourceMeta ?? [];
             idx = 0;
             descended = true;
             break;
@@ -485,11 +480,11 @@ function resolveCheck(startNode: ComputedNode): void {
           runComputed(sc);
         }
       }
-      if (src.version !== versions[idx * 2]) {
+      if (src.version !== sources[idx + 1]) {
         node.status = STATUS_DIRTY;
         break;
       }
-      idx++;
+      idx += 3;
     }
 
     if (descended) continue;
@@ -502,8 +497,7 @@ function resolveCheck(startNode: ComputedNode): void {
     if (stack === null || stack.length === 0) return;
     onStack!.delete(node);
     idx = stack.pop() as number;
-    versions = stack.pop() as number[];
-    sources = stack.pop() as AnyNode[];
+    sources = stack.pop() as Sources;
     node = stack.pop() as ComputedNode;
   }
 }
@@ -592,17 +586,7 @@ function runComputedValue(node: ComputedNode): void {
       thrown = true;
       thrownValue = e;
     } finally {
-      // Truncate stale source slots. Anything past activeSourceIdx is no
-      // longer read by this fn — drop the producer→consumer link.
-      const consumed = activeSourceIdx;
-      const sources = node.sources;
-      if (sources !== null && sources.length > consumed) {
-        for (let i = consumed; i < sources.length; i++) {
-          removeObserver(sources[i], node, i);
-        }
-        sources.length = consumed;
-        node.sourceMeta!.length = consumed * 2;
-      }
+      disconnectFromSources(node, activeSourceIdx);
       activeListener = prevListener;
       activeSourceIdx = prevIdx;
     }
@@ -677,13 +661,7 @@ function runEffect(node: ComputedNode): void {
     nextValue = node.fn();
   } finally {
     popContext();
-    const consumed = activeSourceIdx;
-    const sources = node.sources;
-    if (sources !== null && sources.length > consumed) {
-      for (let i = consumed; i < sources.length; i++) removeObserver(sources[i], node, i);
-      sources.length = consumed;
-      node.sourceMeta!.length = consumed * 2;
-    }
+    disconnectFromSources(node, activeSourceIdx);
     activeListener = prevListener;
     activeSourceIdx = prevIdx;
     effectDepth--;
@@ -783,14 +761,20 @@ function settleAfterLoop(from: number): void {
   for (let j = from; j < pendingEffects.length; j++) pendingEffects[j].status = STATUS_CLEAN;
 }
 
+function pushComputedSources(stack: ComputedNode[], sources: Sources | null): void {
+  if (sources === null) return;
+  for (let i = 0; i < sources.length; i += 3) {
+    const src = sources[i] as AnyNode;
+    if (src.fn !== null) stack.push(src);
+  }
+}
+
 function settleLoopWithComputeds(from: number): void {
   const stack: ComputedNode[] = [];
   for (let j = from; j < pendingEffects.length; j++) {
     const e = pendingEffects[j];
     e.status = STATUS_CLEAN;
-    if (e.sources !== null) {
-      for (const src of e.sources) if (src.fn !== null) stack.push(src);
-    }
+    pushComputedSources(stack, e.sources);
   }
   const seen = new Set<ComputedNode>();
   while (stack.length > 0) {
@@ -798,9 +782,7 @@ function settleLoopWithComputeds(from: number): void {
     if (c.status === STATUS_CLEAN || seen.has(c)) continue;
     seen.add(c);
     c.status = STATUS_CHECK;
-    if (c.sources !== null) {
-      for (const src of c.sources) if (src.fn !== null) stack.push(src);
-    }
+    pushComputedSources(stack, c.sources);
   }
 }
 
@@ -954,7 +936,6 @@ function createComputedNode(fn: () => unknown, isEffect: boolean): ComputedNode 
     version: 0,
     status: STATUS_DIRTY,
     sources: null,
-    sourceMeta: null,
     observers: null,
     disposers: null,
     component: isEffect ? getCurrentComponent() : null,
@@ -981,8 +962,9 @@ export function compute<T>(fn: () => T): ComputedAccessor<T> {
     node.disposed = true;
     disconnectFromSources(node);
   };
-  const ctx = getCurrentContext();
-  if (ctx) (ctx.disposers ??= []).push(dispose);
+  // A lazy computed created after release has no owner. Eager disposal would
+  // freeze its value before its first read.
+  registerCleanup(dispose, false);
 
   const accessor = (() => readNode<T>(node)) as ComputedAccessor<T>;
   (accessor as unknown as { get: () => T }).get = accessor;
@@ -999,21 +981,6 @@ export function compute<T>(fn: () => T): ComputedAccessor<T> {
 export function watchEffectInternal(fn: () => undefined | Dispose): Dispose {
   const node = createComputedNode(fn as () => unknown, true);
 
-  // Effects run their initial body eagerly (synchronous) — the templates
-  // and tests rely on this to set up DOM bindings before the user code
-  // continues.
-  // A throwing initial run never returns a disposer to the caller, so drop the
-  // sources it managed to read before the throw; otherwise the unreachable
-  // effect stays subscribed and re-runs on later writes.
-  try {
-    updateValue(node);
-  } catch (e) {
-    node.disposed = true;
-    disposeScope(node);
-    disconnectFromSources(node);
-    throw e;
-  }
-
   const dispose = (): void => {
     if (node.disposed) return;
     node.disposed = true;
@@ -1022,6 +989,15 @@ export function watchEffectInternal(fn: () => undefined | Dispose): Dispose {
     // A retained stop handle must not keep an unmounted component alive.
     node.component = null;
   };
+
+  // The eager run may throw before returning its disposer. Release the same
+  // subscriptions, descendants and component reference as on normal unmount.
+  try {
+    updateValue(node);
+  } catch (e) {
+    dispose();
+    throw e;
+  }
 
   // Auto-register with the current component/render context so reactive
   // bindings created inside a template (or inside an each() entry, a
@@ -1213,16 +1189,16 @@ if (__DEV__) {
     if (n.fn !== null) {
       const sources = (n as ComputedNode).sources;
       if (sources !== null) {
-        for (let i = 0; i < sources.length; i++) {
-          out.sources.push(toInspectorNode(sources[i], seen));
+        for (let i = 0; i < sources.length; i += 3) {
+          out.sources.push(toInspectorNode(sources[i] as AnyNode, seen));
         }
       }
     }
-    if (n.observers !== null) {
+    if (Array.isArray(n.observers)) {
       for (let i = 0; i < n.observers.length; i++) {
         out.observers.push(toInspectorNode(n.observers[i], seen));
       }
-    }
+    } else if (n.observers !== null) out.observers.push(toInspectorNode(n.observers, seen));
     return out;
   };
 

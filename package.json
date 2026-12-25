@@ -18,7 +18,13 @@
     "check:bundle": "npm run build:packages && node --experimental-strip-types benchmark/bundle-size/measure.ts",
     "test:inspector:memory": "npm run build:packages && node --experimental-strip-types packages/core/tests/inspect-retention.ts",
     "test:published-cli": "node --experimental-strip-types packages/cli/scripts/published-smoke.ts",
-    "test:browser:ssr-retention": "npm run build:packages && node --experimental-strip-types packages/ssr/tests/browser-retention.ts",
+    "test:browser:ssr-retention": "npm run build:packages && npm run test:browser:ssr-retention:built --",
+    "test:browser:ssr-retention:built": "node --experimental-strip-types packages/ssr/tests/browser-retention.ts",
+    "check:security:dependencies": "npm audit --audit-level=low && node benchmark/tools/svelte-merge-security.ts",
+    "evaluate:security": "node scripts/security/evaluate.ts",
+    "test:security": "node --test scripts/security/*.test.ts",
+    "test:security:built": "npm run test:security && node packages/ssr/tests/browser-security.ts && node packages/cli/scripts/request-security-check.ts && node packages/vite-plugin/tests/strict-aot-csp-smoke.ts",
+    "check:security": "npm run evaluate:security && npm run check:security:dependencies && npm run build:packages && npm run test:security:built",
     "test:browser:security": "npm run build:packages && node --experimental-strip-types packages/ssr/tests/browser-security.ts",
     "test:security:requests": "npm run build -w @purityjs/cli && node --experimental-strip-types packages/cli/scripts/request-security-check.ts",
     "test:browser:app-actions": "npm run build:packages && node --experimental-strip-types packages/cli/scripts/app-actions-smoke.ts",
@@ -49,7 +55,8 @@
     "typescript": "^7.0.2",
     "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001",
     "vite-plus": "1.8.0",
-    "vitest": "5.1.1"
+    "vitest": "5.1.1",
+    "yaml": "2.9.1"
   },
   "overrides": {
     "@tootallnate/once": "^2.0.1",

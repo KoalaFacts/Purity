@@ -20,10 +20,11 @@ export function finalizeRelease(version, run = execute) {
     'cli',
   ]) {
     const spec = `@purityjs/${name}@${version}`;
-    const metadata = JSON.parse(
+    const result = JSON.parse(
       run('npm', ['view', spec, 'version', 'gitHead', '--json', '--prefer-online']),
     );
-    if (metadata.version !== version || metadata.gitHead !== sha) {
+    const metadata = Array.isArray(result) ? (result.length === 1 ? result[0] : null) : result;
+    if (metadata?.version !== version || metadata.gitHead !== sha) {
       throw new Error(`${spec}: published version/source does not match checkout ${sha}`);
     }
   }

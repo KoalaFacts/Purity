@@ -9,6 +9,122 @@ const effect = (
 ).watchEffectInternal;
 
 describe('internal template effect', () => {
+  it('keeps the surviving row subscribed as other rows attach and detach', async () => {
+    const shared = signals.state('a');
+    const other = signals.state('x');
+    const item = signals.itemSignalInternal({ label: shared });
+    const seen: string[] = [];
+    const bind = (name: string) =>
+      effect(() => {
+        seen.push(name + shared());
+        return undefined;
+      });
+    const first = bind('first-');
+    const row = effect(() => {
+      seen.push('row-' + item().label());
+      return undefined;
+    });
+    first(); // Move the remaining row from observer slot 1 to slot 0.
+    shared('b');
+    await Promise.resolve();
+    const next = bind('next-');
+    item({ label: other });
+    await Promise.resolve();
+    shared('c');
+    await Promise.resolve();
+    item({ label: shared });
+    await Promise.resolve();
+    next();
+    shared('d');
+    await Promise.resolve();
+    row();
+    shared('e');
+    await Promise.resolve();
+    expect(seen).toEqual([
+      'first-a',
+      'row-a',
+      'row-b',
+      'next-b',
+      'row-x',
+      'next-c',
+      'row-c',
+      'row-d',
+    ]);
+  });
+
+  it('detaches repeated reads on a throwing mount without losing sibling bindings', async () => {
+    const label = signals.state('before');
+    const original = { label };
+    const item = signals.itemSignalInternal(original);
+    const inspector = (
+      globalThis as unknown as {
+        __purity_inspect__: { nodes(): Array<{ value: unknown; observers: unknown[] }> };
+      }
+    ).__purity_inspect__;
+    const seen: string[] = [];
+    let attempts = 0;
+    const stop = effect(() => {
+      seen.push(item().label());
+      return undefined;
+    });
+    expect(() =>
+      effect(() => {
+        attempts++;
+        item().label();
+        item().label();
+        throw new Error('binding failed');
+      }),
+    ).toThrow('binding failed');
+    expect(inspector.nodes().find((node) => node.value === original)!.observers).toHaveLength(1);
+    label('after');
+    await Promise.resolve();
+    const replacement = { label: signals.state('replacement') };
+    item(replacement);
+    await Promise.resolve();
+    stop();
+    expect(inspector.nodes().find((node) => node.value === replacement)!.observers).toHaveLength(0);
+    expect(attempts).toBe(1);
+    expect(seen).toEqual(['before', 'after', 'replacement']);
+  });
+
+  it('retains observer links as a row grows past two reads, shrinks and changes labels', async () => {
+    const first = signals.state('a');
+    const second = signals.state('b');
+    const suffix = signals.state('!');
+    const item = signals.itemSignalInternal({ label: first, extra: false });
+    const scope: signals.Scope = {};
+    const seen: string[] = [];
+    const cleanup: string[] = [];
+    signals.pushContext(scope);
+    try {
+      effect(() => {
+        const row = item();
+        seen.push(row.label() + (row.extra ? suffix() : ''));
+        return () => cleanup.push('row');
+      });
+      signals.addDisposer(() => cleanup.push('owner'));
+    } finally {
+      signals.popContext();
+    }
+    item({ label: first, extra: true });
+    await Promise.resolve();
+    suffix('?');
+    await Promise.resolve();
+    item({ label: second, extra: false });
+    await Promise.resolve();
+    first('old');
+    suffix('unused');
+    await Promise.resolve();
+    second('new');
+    await Promise.resolve();
+    signals.disposeScope(scope);
+    item({ label: first, extra: true });
+    second('disposed');
+    await Promise.resolve();
+    expect(seen).toEqual(['a', 'a!', 'a?', 'b', 'new']);
+    expect(cleanup).toEqual(['row', 'row', 'row', 'row', 'row', 'owner']);
+  });
+
   it('supports computed values created after an effect has already run', async () => {
     const count = signals.state(1);
     const select = signals.state(false);

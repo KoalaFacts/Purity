@@ -16,7 +16,7 @@ src/
   index.ts    — CLI entry point, scaffolding logic (built to dist/index.js by vite)
 ```
 
-`bin.purity` in package.json points at `./dist/index.js`. Zero runtime deps.
+`bin.purity` in package.json points at `dist/index.js`. Zero runtime deps.
 
 ## What It Generates
 

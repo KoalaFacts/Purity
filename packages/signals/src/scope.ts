@@ -99,11 +99,18 @@ export function getCurrentContext(): Scope | null {
  * @internal
  */
 export function addDisposer(fn: () => void): void {
+  registerCleanup(fn, true);
+}
+
+// A computed created in a released scope is still lazy. Unlike an effect
+// it has no active subscriptions or resources to clean up at registration.
+export function registerCleanup(fn: () => void, runIfReleased: boolean): void {
   const ctx = getCurrentContext() as
     | (Scope & { _isDestroyed?: boolean; disposed?: boolean })
     | null;
   if (!ctx) return;
   if (ctx._isDestroyed || ctx.disposed) {
+    if (!runIfReleased) return;
     // Same isolation as disposeScope(): a throwing cleanup is logged, not
     // propagated into the code that registered it.
     try {
@@ -111,7 +118,10 @@ export function addDisposer(fn: () => void): void {
     } catch (err) {
       console.error('[Purity] Error during disposal:', err);
     }
-  } else (ctx.disposers ??= []).push(fn);
+  } else if (ctx.disposers) ctx.disposers.push(fn);
+  // A row usually owns just one effect. Start with that single entry rather
+  // than growing an empty array and retaining unused capacity for every row.
+  else ctx.disposers = [fn];
 }
 
 /**

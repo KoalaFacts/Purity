@@ -15,10 +15,23 @@ import type { Plugin } from 'vite';
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, posix, resolve as resolvePath, sep as pathSep } from 'node:path';
-import { parseSync, type Program } from 'oxc-parser';
+import { parseSync, type Expression, type Program } from 'oxc-parser';
 
-import { generateHydrateLinked, generateLinked, generateSSR, parse } from '@purityjs/compiler';
+import {
+  type ASTNode,
+  type AttributeNode,
+  type FragmentNode,
+  condenseWhitespace,
+  countHydrationSlots,
+  generateHydrateLinked,
+  generateLinked,
+  generateSSR,
+  parse,
+} from '@purityjs/compiler';
 import { devtoolsClientSource } from './devtools-client.ts';
+import { KernelLinker, planBindings } from './execution.ts';
+import { keyedSelections, type KeyedList, type KeyedRow } from './keyed-class.ts';
+import { bindingTarget, foldStaticBindings } from './static-bindings.ts';
 
 import {
   attachLoaderInfo,
@@ -246,6 +259,11 @@ export interface RoutesOptions {
  * Configuration options for the Purity Vite plugin.
  */
 export interface PurityPluginOptions {
+  /** Reuse the row index for statically proven selection changes. Default true. */
+  keyedSelection?: boolean | undefined;
+  /** Opt into dependency-grouped client effects. 'wasm' also lowers eligible
+   * arithmetic getters to lazy f64 kernels with a JavaScript fallback. */
+  execution?: 'js' | 'wasm' | undefined;
   /** Generate DOM-adoption walkers for SSR clients. Default false.
    * Client-only builds call create factories directly and cannot hydrate server DOM. */
   hydratable?: boolean | undefined;
@@ -313,6 +331,8 @@ export function purity(options?: PurityPluginOptions) {
   const strictAot = options?.strictAot !== false;
   const stripServerModules = options?.stripServerModules !== false;
   const settings: TransformSettings = {
+    keyedSelection: options?.keyedSelection !== false,
+    execution: options?.execution,
     strictAot,
     hydratable: options?.hydratable === true,
     extensions: options?.include ?? ['.ts', '.js', '.tsx', '.jsx'],
@@ -479,6 +499,8 @@ export function purity(options?: PurityPluginOptions) {
 
 /** Options shared by every `transform` call of one plugin instance. */
 interface TransformSettings {
+  keyedSelection: boolean;
+  execution: PurityPluginOptions['execution'];
   strictAot: boolean;
   hydratable: boolean;
   extensions: readonly string[];
@@ -654,7 +676,13 @@ function transformModule(
     }
   }
 
-  if (!workingCode.includes('html`')) {
+  // list() also works in modules without tagged templates. Keep unrelated
+  // modules off the module parser's path.
+  const keyedSelection = !ssr && settings.keyedSelection;
+  if (
+    !workingCode.includes('html`') &&
+    !(keyedSelection && workingCode.includes('@purityjs/core') && /\blist\b/.test(workingCode))
+  ) {
     if (!rewritten) return null;
     // Preprocessing shifted source positions relative to the
     // original file. Returning `map: null` would let consumers fall
@@ -665,7 +693,15 @@ function transformModule(
     return { code: workingCode, map: emptyV3Map(id, code) };
   }
 
-  const result = compileTemplates(workingCode, id, ssr, strictAot, hydratable);
+  const result = compileTemplates(
+    workingCode,
+    id,
+    ssr,
+    strictAot,
+    hydratable,
+    settings.execution,
+    keyedSelection,
+  );
 
   // Surface compile failures: prefer the Rollup/Vite plugin context
   // (yields a proper warning in the dev overlay + build log) and fall
@@ -1237,6 +1273,7 @@ const CLIENT_HELPERS = [
   ['sw', 'swapSlot'],
   ['url', 'safeUrl'],
   ['tmpl', 'template'],
+  ['untracked', 'untracked'],
   ['hslot', ''],
 ] as const;
 
@@ -1255,106 +1292,11 @@ const SSR_HELPERS = [
 
 type SSRHelper = (typeof SSR_HELPERS)[number][0];
 
-// Only known, direct helper accesses can be narrowed. A future code generator
-// may use a computed property or pass the helper object elsewhere; retaining
-// the complete object in those cases preserves its runtime behavior.
-function ssrFactoryDependencies(body: string): SSRHelper[] | null {
-  const { program, errors } = parseSync('purity-ssr-factory.js', `(${body})`, {
-    preserveParens: false,
-  });
-  if (errors.length) return null;
-  const helpers = new Set<SSRHelper>();
-  let unknown = false;
-  const visit = (
-    value: unknown,
-    parameter = false,
-    parentType?: string,
-    parentKey?: string,
-  ): void => {
-    if (Array.isArray(value)) {
-      for (const child of value) visit(child, parameter, parentType, parentKey);
-      return;
-    }
-    if (!value || typeof value !== 'object') return;
-    const node = value as { type?: string; name?: string; [key: string]: unknown };
-    const object = node.object as { type?: string; name?: string } | undefined;
-    const property = node.property as { type?: string; name?: string } | undefined;
-    if (node.type === 'MemberExpression' && object?.type === 'Identifier' && object.name === '_h') {
-      const helper = SSR_HELPERS.find(([name]) => name === property?.name)?.[0];
-      if (
-        node.computed ||
-        node.optional ||
-        property?.type !== 'Identifier' ||
-        !helper ||
-        parentType !== 'CallExpression' ||
-        parentKey !== 'callee'
-      )
-        unknown = true;
-      else helpers.add(helper);
-      return;
-    }
-    if (node.type === 'Identifier' && node.name === '_h' && !parameter) unknown = true;
-    const isFunction =
-      node.type === 'FunctionExpression' ||
-      node.type === 'FunctionDeclaration' ||
-      node.type === 'ArrowFunctionExpression';
-    for (const [key, child] of Object.entries(node)) {
-      if (child && typeof child === 'object')
-        visit(child, isFunction && key === 'params', node.type, key);
-    }
-  };
-  visit(program);
-  return unknown ? null : [...helpers];
-}
-
-interface FactoryDependencies {
-  watch: boolean;
-  helpers: ClientHelper[];
-  hydrationSlots: number;
-}
-
-// Inspect generated JavaScript identifiers, not raw text: template contents
-// can themselves contain names such as `_w` or `__purity_url__`.
-function factoryDependencies(body: string): FactoryDependencies {
-  const { program, errors } = parseSync('purity-factory.js', `(${body})`, {
-    preserveParens: false,
-  });
-  if (errors.length)
-    return { watch: true, helpers: CLIENT_HELPERS.map(([name]) => name), hydrationSlots: 0 };
-
-  let watch = false;
-  let hydrationSlots = 0;
-  const helpers = new Set<ClientHelper>();
-  const visit = (value: unknown, parameter = false): void => {
-    if (Array.isArray(value)) {
-      for (const item of value) visit(item, parameter);
-      return;
-    }
-    if (!value || typeof value !== 'object') return;
-    const node = value as { type?: string; name?: string; [key: string]: unknown };
-    if (node.type === 'Identifier') {
-      if (node.name === '__purity_hslot__') hydrationSlots++;
-      if (node.name === '_w' && !parameter) watch = true;
-      for (const [name] of CLIENT_HELPERS) {
-        if (node.name === `__purity_${name}__`) helpers.add(name);
-      }
-    }
-    const isFunction =
-      node.type === 'FunctionExpression' ||
-      node.type === 'FunctionDeclaration' ||
-      node.type === 'ArrowFunctionExpression';
-    for (const [key, child] of Object.entries(node)) {
-      if (child && typeof child === 'object') visit(child, isFunction && key === 'params');
-    }
-  };
-  visit(program);
-  return { watch, helpers: [...helpers], hydrationSlots };
-}
-
 interface CompileContext {
   hoists: string[];
-  hydrationSlots: number;
-  hydrationAlternatives: Array<{ index: number; fallback: () => string }>;
+  execution: PurityPluginOptions['execution'];
+  linker?: KernelLinker;
+  sharedSlots: boolean;
   nextTplId: number;
   // Prefix of every identifier injected into the module. `__purity` unless the
   // source already mentions `__purity_`, in which case a numbered prefix that
@@ -1366,6 +1308,7 @@ interface CompileContext {
   warnings: string[];
   // Templates that compiled. A file with none is left untouched.
   compiled: number;
+  indexed?: boolean;
   // A CSR template needs watch only when its generated factory references it.
   needsWatch: boolean;
   helpers: Set<ClientHelper>;
@@ -1389,11 +1332,13 @@ interface CompileContext {
  * literals can never be compiled.
  */
 interface HtmlTemplateNode {
+  selection?: KeyedRow & { update: string };
+  prepared?: { ast: FragmentNode } | { error: unknown };
   start: number;
   end: number;
   quasi: {
     quasis: Array<{ start: number; end: number; value: { raw: string } }>;
-    expressions: Array<{ start: number; end: number }>;
+    expressions: Expression[];
   };
 }
 
@@ -1441,8 +1386,10 @@ function collectHtmlTemplates(root: unknown): HtmlTemplateNode[] {
   return found;
 }
 
+type RenderNode = HtmlTemplateNode | { start: number; end: number; list: KeyedList };
+
 // Index of the first node whose start is >= pos.
-function lowerBound(nodes: HtmlTemplateNode[], pos: number): number {
+function lowerBound(nodes: RenderNode[], pos: number): number {
   let lo = 0;
   let hi = nodes.length;
   while (lo < hi) {
@@ -1462,7 +1409,7 @@ function renderSpan(
   source: string,
   start: number,
   end: number,
-  nodes: HtmlTemplateNode[],
+  nodes: RenderNode[],
   ctx: CompileContext,
 ): string {
   let out = '';
@@ -1470,7 +1417,7 @@ function renderSpan(
   for (let i = lowerBound(nodes, start); i < nodes.length && nodes[i]!.start < end; i++) {
     const node = nodes[i]!;
     if (node.start < pos) continue;
-    out += source.slice(pos, node.start) + renderTemplate(node, source, nodes, ctx);
+    out += source.slice(pos, node.start) + renderNode(node, source, nodes, ctx);
     pos = node.end;
   }
   return out + source.slice(pos, end);
@@ -1486,6 +1433,176 @@ function isFatalTemplateError(err: unknown): boolean {
   );
 }
 
+function parseTemplate(node: HtmlTemplateNode): FragmentNode {
+  return parse(node.quasi.quasis.map((q) => q.value.raw));
+}
+
+// Only ordinary text slots can be initialized once. Attribute, event and
+// raw-text consumers retain their own coercion and binding rules.
+function ownsText(node: ASTNode, index: number): boolean {
+  if (node.type === 'expression') return node.index === index;
+  return (
+    node.type === 'element' && !node.raw && node.children.some((child) => ownsText(child, index))
+  );
+}
+
+function indexSelections(program: Program, nodes: HtmlTemplateNode[]): RenderNode[] {
+  const { rows, lists } = keyedSelections(program);
+  for (const node of nodes) {
+    const candidate = rows.get(node.start);
+    if (!candidate || (node.prepared && 'error' in node.prepared)) continue;
+    try {
+      node.prepared ??= { ast: parseTemplate(node) };
+      const ast = condenseWhitespace(node.prepared.ast) as FragmentNode;
+      const root = ast.children[0];
+      if (
+        ast.children.length !== 1 ||
+        root?.type !== 'element' ||
+        root.ns ||
+        root.tag.includes('-') ||
+        root.tag.toLowerCase() === 'template' ||
+        root.attributes.some((attr) => attr.name.toLowerCase() === 'is')
+      )
+        continue;
+      const update = selectionUpdate(root.attributes, candidate);
+      if (!update) continue;
+      // A proven direct return and a property-only key contain no other templates
+      // after this tag. Own the tail so nested each() calls still use one edit.
+      candidate.keyText = candidate.keyText?.filter((slot) => ownsText(root, slot));
+      node.selection = { ...candidate, update };
+      node.end = candidate.call.end;
+    } catch (error) {
+      node.prepared = { error };
+    }
+  }
+  if (!lists.length) return nodes;
+  // Start at the exact state read. The argument prefix stays intact, and
+  // later callbacks may themselves contain lists or tagged templates.
+  const combined: RenderNode[] = [...nodes];
+  for (const list of lists)
+    combined.push({ start: list.selectedRead.start, end: list.call.end, list });
+  return combined.sort((a, b) => a.start - b.start);
+}
+
+function selectionLiteral(value: string | number): string {
+  return JSON.stringify(value).replace(
+    /[<>\u2028\u2029]/g,
+    (ch) => '\\u' + ch.charCodeAt(0).toString(16).padStart(4, '0'),
+  );
+}
+
+function choice({ active, inactive }: KeyedRow['bindings'][number] | KeyedList) {
+  return `on?${selectionLiteral(active)}:${selectionLiteral(inactive)}`;
+}
+
+// Reflected properties can overwrite the same DOM attribute. Keep competing
+// bindings in their original evaluation order, including ARIA reflection.
+function selectionUpdate(attrs: AttributeNode[], row: KeyedRow) {
+  let update = '';
+  for (const binding of row.bindings) {
+    const attr = attrs.find((a) => a.kind !== 'static' && a.index === binding.slot);
+    if (!attr) return;
+    const { name, kind } = attr;
+    const target = bindingTarget(name);
+    if (attrs.some((a) => a !== attr && bindingTarget(a.name) === target)) return;
+    const strings = typeof binding.active === 'string' && typeof binding.inactive === 'string';
+    if (
+      kind === 'dynamic' &&
+      ((strings && /^(class|aria-selected|aria-pressed|aria-current)$/.test(name)) ||
+        name === 'tabindex')
+    )
+      update += `el.setAttribute("${name}",${choice(binding)});`;
+    else if (
+      (kind === 'prop' || kind === 'reactive-prop') &&
+      ((name === 'tabIndex' &&
+        typeof binding.active === 'number' &&
+        typeof binding.inactive === 'number') ||
+        (name === 'className' && strings))
+    )
+      update += `el.${name}=${choice(binding)};`;
+    else return;
+  }
+  return update;
+}
+
+function selectionTail(
+  source: string,
+  selection: KeyedRow | KeyedList,
+  update: string,
+  ctx: CompileContext,
+) {
+  const { call, selected } = selection;
+  const p = ctx.prefix;
+  if (!ctx.indexed) {
+    ctx.indexed = true;
+    ctx.needsWatch = true;
+    // Map uses SameValueZero. NaN never matches the source's strict equality.
+    ctx.hoists.push(`function ${p}_select__(read,write){return get=>{
+      let last=read.peek();
+      return ${p}_watch__(()=>{
+        const next=read();
+        if(next===last)return;
+        const before=last===last&&get(last),after=next===next&&get(next);
+        if(before)write(before,false);
+        if(after)write(after,true);
+        last=next;
+      })
+    }}`);
+  }
+  let pos = skipWsAndComments(source, call.arguments.at(-1)!.end);
+  while (pos < call.end - 1 && source[pos] === ')') pos = skipWsAndComments(source, pos + 1);
+  const pad = call.arguments.length === 2 || 'getter' in selection ? 'void 0,' : '';
+  return `${source[pos] === ',' ? '' : ','}${pad}${p}_select__(${selected},(el,on)=>{${update}}))`;
+}
+
+function renderNode(
+  node: RenderNode,
+  source: string,
+  nodes: RenderNode[],
+  ctx: CompileContext,
+): string {
+  if (!('list' in node)) return renderTemplate(node, source, nodes, ctx);
+  const { list } = node;
+  const tail = renderSpan(source, list.selectedRead.end, list.call.end - 1, nodes, ctx);
+  return (
+    `${list.selected}.peek()${tail}` +
+    selectionTail(source, list, `el.className=${choice(list)};`, ctx)
+  );
+}
+
+// Only the hydratable client needs a module-wide decision. Cache the parsed
+// templates up to the threshold and surface failures in normal source order,
+// including skipping nested templates if their containing template failed.
+function useSharedSlots(nodes: HtmlTemplateNode[]): boolean {
+  let slots = 0;
+  let skipUntil = -1;
+  for (const node of nodes) {
+    if (node.start < skipUntil) continue;
+    try {
+      const ast = parseTemplate(node);
+      node.prepared = { ast };
+      slots += countHydrationSlots(ast);
+      if (slots >= 2) return true;
+    } catch (error) {
+      node.prepared = { error };
+      skipUntil = node.end;
+    }
+  }
+  return false;
+}
+
+// Under a colliding prefix, bind the factory's free helper names as parameters.
+// All user expressions are evaluated outside the generated factory.
+function bindClient(
+  { code: body, helpers: used }: { code: string; helpers: Set<ClientHelper> },
+  ctx: CompileContext,
+): string {
+  for (const name of used) ctx.helpers.add(name);
+  if (ctx.prefix === '__purity' || !used.size) return body;
+  const helpers = [...used];
+  return `((${helpers.map((name) => `__purity_${name}__`).join(', ')}) => (${body}))(${helpers.map((name) => `${ctx.prefix}_${name}__`).join(', ')})`;
+}
+
 /**
  * Compile one html`` template to its runtime factory call. A template whose
  * parse or codegen fails is left as written and the file is marked failed.
@@ -1493,19 +1610,67 @@ function isFatalTemplateError(err: unknown): boolean {
 function renderTemplate(
   node: HtmlTemplateNode,
   source: string,
-  nodes: HtmlTemplateNode[],
+  nodes: RenderNode[],
   ctx: CompileContext,
 ): string {
   const { quasis, expressions } = node.quasi;
   let fnBody: string;
-  let hydrateBody: string | null = null;
-  let hydrateFallback: (() => string) | null = null;
+  let plan: ReturnType<typeof planBindings> | undefined;
+  let folded: ReturnType<typeof foldStaticBindings>;
+  let hydrateBody: string | undefined;
+  let needsWatch = false;
   try {
-    const ast = parse(quasis.map((q) => q.value.raw));
-    fnBody = (ctx.ssr ? generateSSR : generateLinked)(ast);
-    if (!ctx.ssr && ctx.hydratable) {
-      hydrateBody = generateHydrateLinked(ast, { sharedSlots: true });
-      hydrateFallback = () => generateHydrateLinked(ast);
+    if (node.prepared && 'error' in node.prepared) throw node.prepared.error;
+    const ast = node.prepared?.ast ?? parseTemplate(node);
+    if (ctx.ssr) {
+      const server = generateSSR(ast, { metadata: true });
+      // A generator returning only source cannot declare its helper contract.
+      if (typeof server === 'string') {
+        fnBody = server;
+        ctx.ssrHelperFallback = true;
+      } else {
+        fnBody = server.code;
+        for (const name of server.helpers) {
+          if (SSR_HELPERS.some(([known]) => name === known)) ctx.ssrHelpers.add(name);
+          else ctx.ssrHelperFallback = true;
+        }
+      }
+    } else {
+      // Keep the server's marker and adoption contract intact. Selection
+      // plans still address original source slots.
+      if (!ctx.hydratable) folded = foldStaticBindings(ast, expressions);
+      const tree = folded?.ast ?? ast;
+      const remaining = folded ? folded.slots.map((i) => expressions[i]) : expressions;
+      if (ctx.execution) plan = planBindings(tree, remaining, ctx.execution === 'wasm');
+      // Use the original source slots to classify indexed rows. Object keys
+      // can defer String coercion, so their text still needs both paths.
+      const getters = ctx.hydratable
+        ? undefined
+        : remaining.map((expr, index) => {
+            const i = folded ? folded.slots[index] : index;
+            if (node.selection?.bindings.some((binding) => binding.slot === i)) return false;
+            if (node.selection?.keyText?.includes(i)) return;
+            if (expr.type === 'ArrowFunctionExpression' || expr.type === 'FunctionExpression')
+              return true;
+          });
+      const groups = plan ? { bindingGroups: plan.bindingGroups } : undefined;
+      const create = generateLinked(tree, {
+        metadata: true,
+        ...groups,
+        // An expression inside a comment still runs even without a DOM slot.
+        cloneElement: !!folded,
+        getters,
+      });
+      fnBody = bindClient(create, ctx);
+      needsWatch = !ctx.hydratable && create.watch;
+      if (ctx.hydratable) {
+        const hydrate = generateHydrateLinked(ast, {
+          ...groups,
+          sharedSlots: ctx.sharedSlots,
+          metadata: true,
+        });
+        hydrateBody = bindClient(hydrate, ctx);
+      }
     }
   } catch (err) {
     // Security failures must not fall back to an uncompiled template.
@@ -1523,48 +1688,18 @@ function renderTemplate(
   // document.createElement('template') / innerHTML parse) only runs once per
   // file, not per call from inside a loop or arrow fn.
   ctx.compiled++;
-  if (ctx.ssr) {
-    const ssrDependencies = ssrFactoryDependencies(fnBody);
-    if (ssrDependencies) for (const name of ssrDependencies) ctx.ssrHelpers.add(name);
-    else ctx.ssrHelperFallback = true;
-  }
-  const dependencies = ctx.ssr ? null : factoryDependencies(fnBody);
-  const needsWatch = !ctx.ssr && !ctx.hydratable && dependencies!.watch;
   ctx.needsWatch ||= needsWatch;
   const p = ctx.prefix;
   const tplVar = `${p}_tpl_${ctx.nextTplId++}`;
-  // Client factories reference shared helpers by fixed names. Under another
-  // prefix, bind those names as parameters: a
-  // factory holds only generated code (slot expressions are passed in at the
-  // call site), so the parameters cannot shadow anything the user wrote.
-  const bind = (body: string, factoryDeps: FactoryDependencies | null): string => {
-    if (!factoryDeps) return body;
-    const helpers = factoryDeps.helpers;
-    for (const name of helpers) ctx.helpers.add(name);
-    if (p === '__purity') return body;
-    if (helpers.length === 0) return body;
-    return `((${helpers.map((name) => `__purity_${name}__`).join(', ')}) => (${body}))(${helpers.map((name) => `${p}_${name}__`).join(', ')})`;
-  };
-  ctx.hoists.push(`const ${tplVar} = ${bind(fnBody, dependencies)};`);
-  if (hydrateBody !== null) {
-    const hydrationDependencies = factoryDependencies(hydrateBody);
-    ctx.hydrationSlots += hydrationDependencies.hydrationSlots;
-    const index = ctx.hoists.length;
-    ctx.hoists.push(`const ${tplVar}_hydrate = ${bind(hydrateBody, hydrationDependencies)};`);
-    ctx.hydrationAlternatives.push({
-      index,
-      fallback: () => {
-        const body = hydrateFallback!();
-        return `const ${tplVar}_hydrate = ${bind(body, factoryDependencies(body))};`;
-      },
-    });
-  }
+  ctx.hoists.push(`const ${tplVar} = ${fnBody};`);
+  if (hydrateBody !== undefined) ctx.hoists.push(`const ${tplVar}_hydrate = ${hydrateBody};`);
 
   // OXC includes `${` and `}` in TypeScript quasi spans but excludes them in
-  // JavaScript spans. Preserve the original expression text, including its
-  // parentheses and comments, while removing only the template delimiters.
+  // JavaScript spans. Retain the original text outside lowered getter bodies.
   const slots: string[] = [];
-  for (let i = 0; i < expressions.length; i++) {
+  const count = folded ? folded.slots.length : expressions.length;
+  for (let index = 0; index < count; index++) {
+    const i = folded ? folded.slots[index] : index;
     let start = quasis[i]!.end;
     let end = quasis[i + 1]!.start;
     if (source.startsWith('${', start)) {
@@ -1573,13 +1708,37 @@ function renderTemplate(
     }
     // Each interpolation is one array element even when it is a sequence
     // expression such as `${a, b}`.
-    slots.push(`(${renderSpan(source, start, end, nodes, ctx)})`);
+    const kernel = plan?.kernels.get(index);
+    const value = kernel
+      ? (ctx.linker ??= new KernelLinker(p, ctx.hoists)).render(kernel, source, start, end)
+      : renderSpan(source, start, end, nodes, ctx);
+    if (node.selection?.bindings.some((binding) => binding.slot === i)) {
+      // Only the list-level effect tracks selection.
+      ctx.helpers.add('untracked');
+      slots.push(`${p}_untracked__(${value})`);
+    } else if (!ctx.hydratable && node.selection?.keyText?.includes(i)) {
+      // A primitive key is stable for this row's lifetime. Object coercion
+      // can itself read signals. Hydration must also repair stale SSR text.
+      const key = `${p}_key__`;
+      slots.push(
+        `${p}_untracked__(()=>{const ${key}=${node.selection.keyRead};return ${key}!==null&&(typeof ${key}==="object"||typeof ${key}==="function")?(${value}):String(${key})})`,
+      );
+    } else slots.push(`(${value})`);
   }
-  return ctx.ssr
+  const rendered = ctx.ssr
     ? `${tplVar}([${slots.join(', ')}], ${p}_h__)`
     : ctx.hydratable
       ? `${p}_renderCompiled__(${tplVar}, ${tplVar}_hydrate, [${slots.join(', ')}])`
-      : `${tplVar}([${slots.join(', ')}]${needsWatch ? `, ${p}_watch__` : ''})`;
+      : slots.length
+        ? `${tplVar}([${slots.join(', ')}]${needsWatch ? `, ${p}_watch__` : ''})`
+        : `${tplVar}()`;
+  const { selection } = node;
+  if (!selection) return rendered;
+  return (
+    rendered +
+    source.slice(selection.template.end, selection.call.end - 1) +
+    selectionTail(source, selection, selection.update, ctx)
+  );
 }
 
 type ModuleLang = 'ts' | 'tsx' | 'jsx';
@@ -1622,6 +1781,8 @@ function compileTemplates(
   ssr: boolean,
   strictAot: boolean,
   hydratable: boolean,
+  execution?: PurityPluginOptions['execution'],
+  keyedSelection = false,
 ): CompileResult {
   const warnings: string[] = [];
   const lineStarts = buildLineStarts(source);
@@ -1631,6 +1792,9 @@ function compileTemplates(
   if (lang === undefined) return { changed: false, code: source, map: null, warnings };
   const { program, errors } = parseSync(filename, source, { lang, preserveParens: false });
   if (errors.length > 0) {
+    // A list-only optimization must not turn a syntax diagnostic from a later
+    // transform into a strict template compilation failure.
+    if (!source.includes('html`')) return { changed: false, code: source, map: null, warnings };
     // Syntax errors are reported by Vite itself. Do not guess at templates.
     const { line, column } = offsetToLineCol(lineStarts, errors[0]?.labels?.[0]?.start ?? 0);
     warnings.push(
@@ -1647,10 +1811,20 @@ function compileTemplates(
   );
   let prefix = '__purity';
   for (let n = 0; decoded.includes(`${prefix}_`); n++) prefix = `__purity${n}`;
+  // Kernels live at module scope. Conservatively skip lowering for any
+  // declaration or import of globalThis, including destructuring and escapes.
+  if (
+    !ssr &&
+    execution === 'wasm' &&
+    decoded.includes('globalThis') &&
+    someAstNode(program, (n) => bindsName(n.id, 'globalThis') || bindsName(n.local, 'globalThis'))
+  ) {
+    execution = 'js';
+  }
   const ctx: CompileContext = {
     hoists: [],
-    hydrationSlots: 0,
-    hydrationAlternatives: [],
+    execution,
+    sharedSlots: !ssr && hydratable && useSharedSlots(nodes),
     nextTplId: 0,
     prefix,
     failed: false,
@@ -1666,35 +1840,36 @@ function compileTemplates(
     ssrHelpers: new Set(),
     ssrHelperFallback: false,
   };
+  const renderNodes = keyedSelection ? indexSelections(program, nodes) : nodes;
   const edits: Edit[] = [];
   let lastEnd = -1;
-  for (const node of nodes) {
+  for (const node of renderNodes) {
     // Templates nested in an outer one are rendered by that outer template.
     if (node.start < lastEnd) continue;
-    edits.push({ start: node.start, end: node.end, out: renderTemplate(node, source, nodes, ctx) });
+    edits.push({
+      start: node.start,
+      end: node.end,
+      out: renderNode(node, source, renderNodes, ctx),
+    });
     lastEnd = node.end;
   }
 
-  if (ctx.compiled === 0) {
+  if (ctx.compiled === 0 && !ctx.indexed) {
     return { changed: false, code: source, map: null, warnings };
   }
 
-  if (ctx.hydrationSlots < 2) {
-    for (const alternative of ctx.hydrationAlternatives)
-      ctx.hoists[alternative.index] = alternative.fallback();
-  } else {
-    ctx.helpers.add('sw');
+  if (ctx.helpers.has('hslot')) {
     // Nested hydration can reenter this helper. Write the result only after
     // callbacks return; generated callers copy and clear it immediately.
     ctx.hoists.unshift(`var ${prefix}_hscratch__=[];
 function ${prefix}_hhold__(a,w){return a.length>1?a:a[0]||w.parentNode.insertBefore(document.createTextNode(''),w);}
-function ${prefix}_hslot__(o,v,j,i,c,e,m){
+function ${prefix}_hslot__(o,v,j,i,c,e,m,p){
 c&&c(o,'open');var a=[],d=1,w=o.nextSibling;
 while(w){if(w.nodeType===8){if(w.data==='[')d++;else if(w.data===']'&&--d===0)break;}a.push(w);w=w.nextSibling;}
 var x=v[j],f=typeof x==='function',t;
 if(f)t=${prefix}_hhold__(a,w);
 else if(x!=null&&typeof x==='object'){
-if(x.__purity_deferred__===true){var df=document.createDocumentFragment();df.append.apply(df,a);i(x,df);w.before(df);}
+if(x.__purity_deferred__===true){if(p&&a.length)i(x,w.parentNode,false,false,a[0],w);else{var df=document.createDocumentFragment();df.append.apply(df,a);i(x,df);w.before(df);}}
 else if(x.__purity_deferred_each__===true)e(x,a,w);
 else if(x.__purity_deferred_match__===true)m(x,a,w);
 else if(typeof x.__purity_ssr_html__==='string'){}
@@ -1720,11 +1895,14 @@ ${prefix}_hscratch__[0]=w;${prefix}_hscratch__[1]=x;${prefix}_hscratch__[2]=f;${
     ssr && !ctx.ssrHelperFallback
       ? `const ${prefix}_h__ = { ${ssrImports.map(([name]) => `${name}: ${prefix}_ssr_${name}__`).join(', ')} };\n`
       : '';
+  const watchImport = ctx.needsWatch
+    ? `import { watchEffectInternal as ${prefix}_watch__ } from '@purityjs/core/csr-runtime';\n`
+    : '';
   const runtimeImport = ssr
     ? `${ssrRuntimeImport}import '@purityjs/ssr';\n`
-    : hydratable
-      ? `import { renderCompiledTemplateAot as ${prefix}_renderCompiled__ } from '@purityjs/core/runtime';\n${helperImport}`
-      : `${ctx.needsWatch ? `import { watchEffectInternal as ${prefix}_watch__ } from '@purityjs/core/csr-runtime';\n` : ''}${helperImport}`;
+    : hydratable && ctx.compiled
+      ? `import { renderCompiledTemplateAot as ${prefix}_renderCompiled__ } from '@purityjs/core/runtime';\n${watchImport}${helperImport}`
+      : watchImport + helperImport;
   /* v8 ignore next -- edits.length > 0 implies at least one hoist was pushed */
   const hoistsBlock = ctx.hoists.length > 0 ? `${ctx.hoists.join('\n')}\n` : '';
   const hoistPos = findHoistInsertionOffset(source, program);
@@ -1745,7 +1923,7 @@ ${prefix}_hscratch__[0]=w;${prefix}_hscratch__[1]=x;${prefix}_hscratch__[2]=f;${
   // Removing `html` from `@purityjs/core/jit` import statements — but ONLY when
   // every template compiled. If any failed, the failed `html\`\`` is left in
   // the output as runtime code and still needs the import to resolve.
-  if (!ctx.failed) edits.push(...findHtmlImportEdits(source, program));
+  if (ctx.compiled && !ctx.failed) edits.push(...findHtmlImportEdits(source, program));
 
   // Sort: by start ASC, then by length ASC (insertions before replacements at
   // the same offset). Stable order for same-start same-length is fine.

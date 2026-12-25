@@ -542,6 +542,13 @@ only rows inside the changed range (fewest moves, via `moveBefore` where the
 browser has it). Keys must be unique; a repeated key renders only its first
 occurrence and logs a warning.
 
+The default Purity Vite transform can reuse this index when an `each()`
+row compares a selected state with its key, for example
+`class=${() => selected() === item().id ? 'active' : ''}` with `row => row.id`.
+The same optimization applies to `list()` with a matching class getter,
+even in a module without templates. Only the previous and next rows receive
+the selection update. See the [supported expressions and examples](https://github.com/KoalaFacts/Purity/tree/main/packages/vite-plugin#select-a-row-without-scanning-the-list).
+
 The renderer's second argument is the index the row was created at; the third,
 `position`, is an accessor for its current index, so ordinal labels and
 position-based actions stay right after a keyed reorder without re-rendering
@@ -576,6 +583,11 @@ stable keys when items can be inserted, removed, or reordered. Rows get the same
 third argument as `each()`: `position()` is the row's index in the whole list,
 not in the rendered window, and follows keyed moves. SSR still renders
 the full list; hydration adopts those rows before windowing them.
+
+The virtual list shows the first window when data arrives after an empty
+render. Uniform heights use direct offsets. Variable heights use a measured
+index. Keep selection in a signal outside the row renderer so a row can
+recover its selected state after scrolling out of view and back in.
 
 To replace a part of the page when it fails, wrap it in `errorBoundary`:
 

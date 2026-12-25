@@ -7,10 +7,11 @@
 // ---------------------------------------------------------------------------
 
 import { getCurrentComponent } from '@purityjs/signals';
+import { replaceRoots } from '../control/nodes.ts';
 import { slotNodesReplaced } from '../hooks.ts';
 
 /** @internal Single-callback effect used by generated client templates. */
-export { watchEffectInternal } from '@purityjs/signals';
+export { untracked, watchEffectInternal } from '@purityjs/signals';
 
 /**
  * Shared lazy `<template>` cloner (`__purity_tmpl__`).
@@ -90,18 +91,25 @@ export function swapSlot(
   v: unknown,
   inflate?: Inflate,
 ): ChildNode | ChildNode[] {
-  const leaves = Array.isArray(v) ? flattenValue(v, [], null) : v == null || v === false ? [] : [v];
+  // Scalar text never needs a leaf array. Arrays and deferred nodes still
+  // normalize in source order, coercing each non-node exactly once.
   let text = '';
-  let nodes = false;
-  for (let i = 0; i < leaves.length; i++) {
-    let y = leaves[i] as { __purity_deferred__?: boolean } | null;
-    if (inflate && y != null && y.__purity_deferred__ === true) {
-      const f = document.createDocumentFragment();
-      inflate(y as never, f, false, true);
-      leaves[i] = y = f as never;
+  let nodes: unknown[] | undefined;
+  if (v != null && v !== false) {
+    if (typeof v !== 'object') text = String(v);
+    else {
+      const leaves = Array.isArray(v) ? flattenValue(v, [], null) : [v];
+      for (let i = 0; i < leaves.length; i++) {
+        let y = leaves[i] as { __purity_deferred__?: boolean } | null;
+        if (inflate && y != null && y.__purity_deferred__ === true) {
+          const f = document.createDocumentFragment();
+          inflate(y as never, f, false, true);
+          leaves[i] = y = f as never;
+        }
+        if (y instanceof Node) nodes = leaves;
+        else text += leaves[i] = String(y);
+      }
     }
-    if (y instanceof Node) nodes = true;
-    else text += leaves[i] = String(y);
   }
   // CQ-04: reuse the Text node, skip equal writes, and allocate the node
   // list only when nodes change. A node list has no nodeType.
@@ -113,8 +121,8 @@ export function swapSlot(
   if (!nodes) {
     next.push(document.createTextNode(text));
   } else {
-    for (let i = 0; i < leaves.length; i++) {
-      const y = leaves[i];
+    for (let i = 0; i < nodes.length; i++) {
+      const y = nodes[i];
       if (!(y instanceof Node)) next.push(document.createTextNode(y as string));
       else if (y.nodeType === 11) for (let c = y.firstChild; c; c = c.nextSibling) next.push(c);
       else next.push(y as ChildNode);
@@ -138,13 +146,7 @@ export function swapSlot(
     if (root && parent === root._rootContainer) {
       const replaced = new Set(old);
       for (let owner = component; owner; owner = owner.parent ?? null) {
-        const roots = owner.nodes;
-        if (!roots) continue;
-        const index = roots.findIndex((node) => replaced.has(node));
-        if (index !== -1) {
-          const updated = roots.filter((node) => !replaced.has(node));
-          owner.nodes = [...updated.slice(0, index), ...next, ...updated.slice(index)];
-        }
+        if (owner.nodes) owner.nodes = replaceRoots(owner.nodes, replaced, next) ?? owner.nodes;
       }
     }
     slotNodesReplaced?.(old, next);

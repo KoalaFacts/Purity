@@ -31,32 +31,6 @@ import { captureHydratingEach, ENABLE_SSR, isHydratingPassive, type SSRHtml } fr
 import { ssrControls } from './control/dispatch.ts';
 import { getSSRRenderContext } from './ssr/state.ts';
 
-interface FirstOccurrenceRows<T> {
-  items: T[];
-  indices: number[];
-  keys: unknown[];
-}
-
-function firstOccurrenceRows<T>(
-  items: T[],
-  getKey: (item: T, index: number) => unknown,
-): FirstOccurrenceRows<T> {
-  const seen = new Set<unknown>();
-  const rows: FirstOccurrenceRows<T> = { items: [], indices: [], keys: [] };
-  for (let i = 0; i < items.length; i++) {
-    const key = getKey(items[i], i);
-    if (seen.has(key)) {
-      warnDuplicateKey(key, i, 'virtualEach()');
-      continue;
-    }
-    seen.add(key);
-    rows.items.push(items[i]);
-    rows.indices.push(i);
-    rows.keys.push(key);
-  }
-  return rows;
-}
-
 interface EachWindowRange {
   start: number;
   end: number;
@@ -73,12 +47,12 @@ interface EachWindowSpacers {
 
 type EachScrollViewport = HTMLElement | Window;
 
-/** Stores measured row heights and answers prefix/range queries in O(log n). */
+/** Uniform heights use arithmetic. Variable heights use a Fenwick tree. */
 class EachWindowHeightIndex {
   #keys: unknown[] = [];
   #positions = new Map<unknown, number>();
   #measured = new Map<unknown, number>();
-  #tree: number[] = [];
+  #tree?: number[];
   #estimatedHeight = EACH_WINDOW_ESTIMATED_ROW_HEIGHT;
   #estimateLocked = false;
 
@@ -86,25 +60,47 @@ class EachWindowHeightIndex {
     return this.#keys.length;
   }
 
-  rebuild(keys: unknown[]): void {
+  rebuild<T>(input: T[], getKey: (item: T, index: number) => unknown) {
+    const items: T[] = [];
+    const indices: number[] = [];
+    const keys: unknown[] = [];
     const positions = new Map<unknown, number>();
     const measured = new Map<unknown, number>();
-
-    for (let i = 0; i < keys.length; i++) {
-      const key = keys[i];
-      positions.set(key, i);
-      const height = this.#measured.get(key);
-      if (height !== undefined) measured.set(key, height);
+    // One index both detects duplicate source keys and locates measured rows.
+    // Publish the snapshot only after all user key reads succeed.
+    for (let i = 0; i < input.length; i++) {
+      const key = getKey(input[i], i);
+      if (positions.has(key)) {
+        warnDuplicateKey(key, i, 'virtualEach()');
+        continue;
+      }
+      positions.set(key, keys.length);
+      keys.push(key);
+      items.push(input[i]);
+      indices.push(i);
     }
+    for (const [key, height] of this.#measured) if (positions.has(key)) measured.set(key, height);
 
     this.#keys = keys;
     this.#positions = positions;
     this.#measured = measured;
     this.#estimateLocked = measured.size >= Math.min(EACH_WINDOW_INITIAL_ROWS, keys.length);
     this.#rebuildTree();
+    return { items, indices, keys };
   }
 
   #rebuildTree(): void {
+    // Uniform rows need neither an O(n) tree nor a prefix search.
+    this.#tree = undefined;
+    for (const height of this.#measured.values()) {
+      if (height !== this.#estimatedHeight) {
+        this.#tree = this.#buildTree();
+        break;
+      }
+    }
+  }
+
+  #buildTree(): number[] {
     const tree = new Array<number>(this.length + 1).fill(0);
     for (let i = 0; i < this.length; i++) {
       tree[i + 1] = this.#measured.get(this.#keys[i]) ?? this.#estimatedHeight;
@@ -113,7 +109,7 @@ class EachWindowHeightIndex {
       const parent = i + (i & -i);
       if (parent < tree.length) tree[parent] += tree[i];
     }
-    this.#tree = tree;
+    return tree;
   }
 
   indexOf(key: unknown): number | undefined {
@@ -122,6 +118,7 @@ class EachWindowHeightIndex {
 
   prefix(count: number): number {
     let index = Math.max(0, Math.min(this.length, count));
+    if (!this.#tree) return index * this.#estimatedHeight;
     let total = 0;
     while (index > 0) {
       total += this.#tree[index];
@@ -137,6 +134,7 @@ class EachWindowHeightIndex {
   indexAt(offset: number): number {
     if (offset <= 0) return 0;
     if (offset >= this.total()) return this.length;
+    if (!this.#tree) return Math.floor(offset / this.#estimatedHeight);
 
     let index = 0;
     let prefix = 0;
@@ -160,16 +158,16 @@ class EachWindowHeightIndex {
     const wasMeasured = this.#measured.has(key);
     const previous = this.#measured.get(key) ?? this.#estimatedHeight;
     if (wasMeasured && Math.abs(height - previous) < 0.5) return false;
-    this.#measured.set(key, height);
-
     let node = index + 1;
     const delta = height - previous;
     if (Math.abs(delta) >= 0.5) {
-      while (node < this.#tree.length) {
-        this.#tree[node] += delta;
+      const tree = (this.#tree ??= this.#buildTree());
+      while (node < tree.length) {
+        tree[node] += delta;
         node += node & -node;
       }
     }
+    this.#measured.set(key, height);
 
     let estimateChanged = false;
     if (
@@ -267,6 +265,15 @@ function getEachWindowRange(
       (viewport.innerHeight || EACH_WINDOW_INITIAL_ROWS * EACH_WINDOW_ESTIMATED_ROW_HEIGHT);
   }
 
+  // Preserve a usable window while the data is empty. Clamping its end to
+  // zero would render only spacers until the next animation frame.
+  if (!heights.length)
+    return {
+      start: 0,
+      end:
+        Math.ceil((viewportEnd - viewportStart) / EACH_WINDOW_ESTIMATED_ROW_HEIGHT) +
+        EACH_WINDOW_OVERSCAN,
+    };
   const firstVisible = heights.indexAt(Math.max(0, viewportStart - spacerPosition));
   const endOffset = Math.max(0, viewportEnd - spacerPosition);
   const lastVisibleIndex = heights.indexAt(endOffset);
@@ -325,7 +332,7 @@ function measureEachWindowRows(
   const rowGap = Number.parseFloat(computedParent.rowGap) || 0;
 
   for (let i = 0; i < keys.length; i++) {
-    metrics[i] = getEachEntryMetrics(eachState.keyToEntry.get(keys[i]), view);
+    metrics[i] = getEachEntryMetrics(eachState.entries[i], view);
   }
   for (let i = 0; i < keys.length; i++) {
     const current = metrics[i];
@@ -348,7 +355,6 @@ function registerEachWindow<T>(
   range: StateAccessor<EachWindowRange>,
   heights: EachWindowHeightIndex,
   spacers: EachWindowSpacers,
-  onHeightsChanged: () => void,
   onUpdateReady: (scheduleUpdate: () => void) => void,
 ): () => void {
   let cancelled = false;
@@ -407,12 +413,10 @@ function registerEachWindow<T>(
       if (cancelled) return;
       if ('nodeType' in viewport && viewport.clientHeight === 0) return;
       syncObservedRows();
-      if (measureEachWindowRows(eachState as EachState<unknown>, heights, parent, view)) {
-        onHeightsChanged();
-      }
+      const changed = measureEachWindowRows(eachState as EachState<unknown>, heights, parent, view);
       const next = getEachWindowRange(spacers.top, viewport, heights);
       const previous = range();
-      if (next.start !== previous.start || next.end !== previous.end) range(next);
+      if (changed || next.start !== previous.start || next.end !== previous.end) range(next);
     };
     const scheduleUpdate = () => {
       if (frame !== undefined || timeout !== undefined) return;
@@ -431,7 +435,7 @@ function registerEachWindow<T>(
     onUpdateReady(scheduleUpdate);
     syncObservedRows = () => {
       const nextRows = new Set<Element>();
-      for (const entry of eachState.keyToEntry.values()) {
+      for (const entry of eachState.entries) {
         for (let j = 0; j < entry.nodes.length; j++) {
           const node = entry.nodes[j];
           if (node.nodeType === 1) nextRows.add(node as Element);
@@ -538,26 +542,26 @@ function createEachWindowController<T>(
     typeof listAccessor === 'function' ? (listAccessor as () => T[]) : () => listAccessor;
   const heights = new EachWindowHeightIndex();
   const range = state<EachWindowRange>({ start: 0, end: EACH_WINDOW_INITIAL_ROWS });
-  const itemsVersion = state({});
-  let items: T[] = [];
-  let indices: number[] = [];
-  let keys: unknown[] = [];
-  let notifyRowsChanged = () => {};
-  let requestEachWindowUpdate: (() => void) | undefined;
+  const snapshot = state<{ items: T[]; indices: number[]; keys: unknown[] }>({
+    items: [],
+    indices: [],
+    keys: [],
+  });
+  let notifyRowsChanged: (() => void) | undefined;
 
   const disposeItems = watchEffectInternal(() => {
-    const rows = firstOccurrenceRows(getList() || [], getKey);
-    items = rows.items;
-    indices = rows.indices;
-    keys = rows.keys;
-    heights.rebuild(keys);
-    itemsVersion({});
+    const rows = heights.rebuild(getList() || [], getKey);
+    // A clear followed by a refill can occur before the next measurement.
+    const previous = range.peek();
+    if (!rows.items.length && previous.start)
+      range({ start: 0, end: previous.end - previous.start });
+    snapshot(rows);
   });
 
   let disposeRender: () => void;
   try {
     disposeRender = watchEffectInternal(() => {
-      itemsVersion();
+      const { items, indices, keys } = snapshot();
       const parent = spacers.bottom.parentNode;
       if (!parent) return;
       reconcileEachWindow(
@@ -571,7 +575,7 @@ function createEachWindowController<T>(
         heights,
         mapFn,
       );
-      notifyRowsChanged();
+      notifyRowsChanged?.();
     });
   } catch (error) {
     disposeItems();
@@ -584,14 +588,10 @@ function createEachWindowController<T>(
     range,
     heights,
     spacers,
-    () => range((current) => ({ ...current })),
     (scheduleUpdate) => {
-      requestEachWindowUpdate = scheduleUpdate;
+      notifyRowsChanged = scheduleUpdate;
     },
   );
-  notifyRowsChanged = () => {
-    requestEachWindowUpdate?.();
-  };
 
   return () => {
     disposeItems();
@@ -606,11 +606,13 @@ function registerVirtualAutoDispose<T>(
   eachState: EachState<T>,
   endMarker: Node,
   spacers: EachWindowSpacers,
+  bind?: EachHydrationAdapter['bind'],
 ): void {
   registerEachAutoDispose(ownerCtx, dispose, eachState, endMarker, disposeEntry, () => {
     spacers.top.remove();
     spacers.bottom.remove();
   });
+  bind?.((key) => eachState.keyToEntry.get(key)?.nodes[0]);
 }
 
 const virtualHydrationAdapter: EachHydrationAdapter = {
@@ -623,7 +625,7 @@ const virtualHydrationAdapter: EachHydrationAdapter = {
     const doc = parent.ownerDocument ?? document;
     const top = createEachSpacer(doc, parent);
     const bottom = createEachSpacer(doc, parent);
-    const firstNode = eachState.keyToEntry.get(eachState.keys[0])?.nodes[0];
+    const firstNode = eachState.entries[0]?.nodes[0];
     parent.insertBefore(top, firstNode?.parentNode === parent ? firstNode : endMarker);
     parent.insertBefore(bottom, endMarker);
     const spacers = { top, bottom };
@@ -635,7 +637,7 @@ const virtualHydrationAdapter: EachHydrationAdapter = {
       getKey,
       spacers,
     );
-    registerVirtualAutoDispose(ownerCtx, dispose, eachState, endMarker, spacers);
+    registerVirtualAutoDispose(ownerCtx, dispose, eachState, endMarker, spacers, this.bind);
   },
 };
 
@@ -653,13 +655,14 @@ export function virtualEach<T>(
   listAccessor: (() => T[]) | T[],
   mapFn: EachMapFn<T, Node | DocumentFragment | string | SSRHtml>,
   keyFn?: (item: T, index: number) => unknown,
+  bind?: EachHydrationAdapter['bind'],
 ): DocumentFragment | DeferredEach<T> | SSRHtml {
   if (isHydratingPassive() && captureHydratingEach) {
     return captureHydratingEach(
       listAccessor,
       mapFn as EachMapFn<T>,
       keyFn,
-      virtualHydrationAdapter,
+      bind ? { ...virtualHydrationAdapter, bind } : virtualHydrationAdapter,
     ) as DeferredEach<T>;
   }
 
@@ -674,7 +677,7 @@ export function virtualEach<T>(
   const endMarker = document.createComment('e');
   fragment.append(topSpacer, bottomSpacer, endMarker);
 
-  const eachState: EachState<T> = { keyToEntry: new Map(), keys: [] };
+  const eachState: EachState<T> = { keyToEntry: new Map(), keys: [], entries: [] };
   const getKey = keyFn ?? ((item: T, _i: number) => item as unknown);
   const spacers: EachWindowSpacers = { top: topSpacer, bottom: bottomSpacer };
   const dispose = createEachWindowController(
@@ -685,6 +688,6 @@ export function virtualEach<T>(
     getKey,
     spacers,
   );
-  registerVirtualAutoDispose(ownerCtx, dispose, eachState, endMarker, spacers);
+  registerVirtualAutoDispose(ownerCtx, dispose, eachState, endMarker, spacers, bind);
   return fragment;
 }

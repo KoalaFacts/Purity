@@ -2,7 +2,15 @@ import fc from 'fast-check';
 import { describe, expect, it, vi } from 'vite-plus/test';
 import { state } from '@purityjs/signals';
 import { mount, onDispose } from '../src/component.ts';
-import { each, list, when } from '../src/control.ts';
+import {
+  each,
+  list,
+  when,
+  reconcileEach,
+  type EachState,
+  type KeyedEntry,
+  type RowOps,
+} from '../src/control.ts';
 
 const tick = () => new Promise<void>((resolve) => queueMicrotask(resolve));
 const firstOccurrence = (ids: number[]) => [...new Set(ids)];
@@ -10,6 +18,53 @@ const firstOccurrence = (ids: number[]) => [...new Set(ids)];
 // CQ-01: keyed reconcile trims the common head/tail and diffs only the changed
 // window; CQ-02: owner node lists are rewritten only when rows change.
 describe('each() keyed reconcile — window diff (CQ-01)', () => {
+  it('preserves the key index across moves and rolls back staged rows on errors', () => {
+    const index = new Map<unknown, KeyedEntry>();
+    const rows: EachState<number, KeyedEntry> = { keyToEntry: index, entries: [], keys: [] };
+    const host = document.createElement('div');
+    const marker = host.appendChild(document.createComment('end'));
+    const released: string[] = [];
+    let failUpdate = false;
+    const ops: RowOps<number, KeyedEntry> = {
+      create(n) {
+        if (n === 99) throw new Error('create');
+        return { nodes: [document.createTextNode(String(n))], _o: 0 };
+      },
+      update(_, n) {
+        if (failUpdate && n === 1) throw new Error('update');
+      },
+      release(entry) {
+        released.push(entry.nodes[0].textContent!);
+      },
+    };
+    const render = (items: number[]) => reconcileEach(rows, items, host, marker, (n) => n, ops);
+    render([1, 2, 3]);
+    const one = index.get(1);
+    const insert = vi.spyOn(index, 'set');
+    const remove = vi.spyOn(index, 'delete');
+    render([3, 2, 1]);
+    expect(rows.keyToEntry).toBe(index);
+    expect(insert).not.toHaveBeenCalled();
+    expect(remove).not.toHaveBeenCalled();
+    render([3, 1]);
+    expect(remove.mock.calls).toEqual([[2]]);
+    expect(() => render([3, 4, 99])).toThrow('create');
+    failUpdate = true;
+    expect(() => render([5, 1, 3])).toThrow('update');
+    expect([...index.keys()]).toEqual([1, 3]);
+    expect(index.get(1)).toBe(one);
+    expect(rows.keys).toEqual([3, 1]);
+    expect(host.textContent).toBe('31');
+    expect(released).toEqual(['2', '4', '5']);
+    failUpdate = false;
+    render([1, 4, 3]);
+    expect(host.textContent).toBe('143');
+    expect(host.firstChild).toBe(one!.nodes[0]);
+    render([]);
+    expect(index.size).toBe(0);
+    expect(released).toEqual(['2', '4', '5', '1', '4', '3']);
+  });
+
   it('computes each key exactly once per reconcile', async () => {
     const items = state([1, 2, 3, 4, 5]);
     let keyCalls = 0;

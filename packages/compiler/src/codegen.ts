@@ -15,6 +15,27 @@ import type { ASTNode, AttributeNode, ElementNode, FragmentNode } from './ast.ts
 import { VOID_TAGS as VOID } from './parser.ts';
 import { escAttr as escapeAttr, escHtml as escapeHtml } from './escape.ts';
 
+/** Linkage information requested by build tools. JIT callers only need source. */
+interface ClientDependencies {
+  helpers: Set<'fl' | 'sw' | 'url' | 'tmpl' | 'hslot'>;
+  watch: boolean;
+}
+
+type ClientFactory = ClientDependencies & { code: string };
+type SSRHelper = 'mark' | 'toHtml' | 'toAttr' | 'rawText' | 'element';
+type SSRFactory = { code: string; helpers: Set<SSRHelper> };
+type WithMetadata = { metadata: true };
+type ClientOptions = WithMetadata & {
+  /** AOT may fold all bindings of a single element. Preserve its return type. */
+  cloneElement?: boolean;
+  /** Client-only AOT marks getters (true) and initial string/number writes
+   * (false). Unknown slots and hydration retain runtime dispatch. */
+  getters?: readonly (boolean | undefined)[];
+  /** Optional build-time group ID per interpolation. Adjacent reactive
+   * bindings with equal IDs share a watcher, in original evaluation order. */
+  bindingGroups?: readonly number[];
+};
+
 // JSON quoting protects JavaScript syntax; HTML delimiters must also be escaped
 // when a caller embeds generated code in an inline script. This only runs at
 // compile time, and evaluating the literal preserves the original string.
@@ -61,6 +82,7 @@ function assertSafeName(name: string, kind: string): void {
 }
 
 function assertSafeBinding(name: string, kind: string): void {
+  assertSafeName(name, 'attribute');
   if (kind !== 'event' && (/^on/i.test(name) || name.toLowerCase() === 'srcdoc')) {
     throw new Error(
       `[Purity] Unsafe dynamic binding "${name}"; use @event listeners or explicit DOM APIs for trusted HTML.`,
@@ -97,8 +119,9 @@ const URL_BINDINGS = new Set(
   ),
 );
 
-function safeBindingValue(name: string, expr: string): string {
+function safeBindingValue(name: string, expr: string, deps?: ClientDependencies): string {
   if (!URL_BINDINGS.has(name.toLowerCase())) return expr;
+  deps?.helpers.add('url');
   // Escape-only attribute binding does not stop executable URL schemes.
   // Return the checked string so stateful toString() cannot change it later.
   return `__purity_url__(${expr})`;
@@ -106,15 +129,16 @@ function safeBindingValue(name: string, expr: string): string {
 
 // ---------------------------------------------------------------------------
 // Positional path: encode the DOM position of each dynamic part
-// as a series of firstChild (0) and nextSibling (1) steps from root
+// as a string of firstChild (0) and nextSibling (1) steps from root.
+// Paths serve directly as keys for sharing navigation prefixes.
 // ---------------------------------------------------------------------------
 
-type PathStep = 0 | 1; // 0 = firstChild, 1 = nextSibling
+const navigationStep = (step: string): string => (step === '0' ? '.firstChild' : '.nextSibling');
 
 interface ExprSlot {
   type: 'expr';
   index: number;
-  path: PathStep[];
+  path: string;
   // True when the placeholder at `path` is a Text node (the EXPR_PLACEHOLDER
   // optimization). False when it is a Comment node — needed when the
   // expression has a text or expression sibling, since the HTML parser
@@ -126,7 +150,7 @@ interface AttrSlot {
   type: 'attr';
   tag: string;
   attrs: AttributeNode[];
-  path: PathStep[];
+  path: string;
 }
 
 // A raw-text / RCDATA element with expression children. The HTML parser makes
@@ -135,7 +159,7 @@ interface AttrSlot {
 interface RawContentSlot {
   type: 'raw';
   children: ASTNode[];
-  path: PathStep[];
+  path: string;
 }
 
 type Slot = ExprSlot | AttrSlot | RawContentSlot;
@@ -214,74 +238,76 @@ export function condenseWhitespace(node: ASTNode): ASTNode {
  * free names. Host code must bind them: compile.ts for JIT, an import for AOT
  * modules. Static templates reference neither.
  */
-export function generateLinked(ast: FragmentNode): string {
+export function generateLinked(ast: FragmentNode, options: ClientOptions): ClientFactory;
+export function generateLinked(ast: FragmentNode): string;
+export function generateLinked(ast: FragmentNode, options?: ClientOptions): string | ClientFactory {
+  return linkClient(ast, options, emitClient);
+}
+
+function linkClient(
+  ast: FragmentNode,
+  options: Partial<ClientOptions> | undefined,
+  emit: (ast: FragmentNode, ctx: Bindings) => string,
+): string | ClientFactory {
   assertSafeScriptContent(ast);
   // Strip pure-indentation text nodes from the entire tree (not just edges).
   // Indentation between sibling tags becomes real text nodes after innerHTML,
   // multiplying per-item DOM cost in each() — a row template with whitespace
   // between 5 sibling tags adds 5 text nodes per row.
-  ast = condenseWhitespace(ast) as FragmentNode;
+  const deps: ClientDependencies | undefined = options?.metadata
+    ? { helpers: new Set(), watch: false }
+    : undefined;
+  const ctx: Bindings = {
+    ...options,
+    deps,
+    setup: [],
+    runs: [],
+    groups: [],
+  };
+  const code = emit(condenseWhitespace(ast) as FragmentNode, ctx);
+  return deps ? { code, ...deps } : code;
+}
 
-  if (!hasDynamic(ast)) {
-    const html = buildStaticHtml(ast);
-    if (!html.trim()) return 'function(){return document.createDocumentFragment();}';
-    // Generate DOM API calls instead of innerHTML to prevent code injection
-    const stmts: string[] = ["var _t=document.createElement('template');"];
-    const counter = { n: 0 };
-    genStaticDOM(ast, '_t.content', stmts, counter);
-    stmts.push('return function(){return _t.content.cloneNode(true);};');
+function emitClient(ast: FragmentNode, ctx: Bindings): string {
+  const root =
+    ast.children.length === 1 && ast.children[0].type === 'element' ? ast.children[0] : null;
+  const dynamic = hasDynamic(ast);
+  if (root && !root.raw && (dynamic || ctx.cloneElement) && root.children.every(isTextSlot))
+    return genSimpleTemplate(root, ctx, dynamic);
+  if (!dynamic) {
+    // Only an empty or whitespace-only fragment vanishes. No serialization
+    // pass is needed for the DOM API path.
+    if (ast.children.every((ch) => ch.type === 'text' && !ch.value.trim())) {
+      return 'function(){return document.createDocumentFragment();}';
+    }
+    // Only the first clone needs to build the prototype.
+    const stmts: string[] = ["var _t=document.createElement('template').content;"];
+    genStaticDOM(ast.children, '_t', stmts, 0);
+    const prototype = ctx.cloneElement && root ? '_t.firstChild' : '_t';
     // codeql[js/code-injection] — see "Codegen safety contract" near SAFE_NAME.
-    return `(function(){${stmts.join('')}})()`;
-  }
-
-  // Fast path: simple template (1 element with only text/expression children)
-  // Use direct createElement — faster than cloneNode for small templates
-  const simple = isSimpleTemplate(ast);
-  if (simple) {
-    return genSimpleTemplate(simple);
+    return `(function(){var r;return function(){if(!r){${stmts.join('')}r=${prototype}}return r.cloneNode(true)}})()`;
   }
 
   // Complex template — lazy __purity_tmpl__ clone + positional paths.
   // Single-root HTML elements clone the root Element directly (skipping the
   // outer DocumentFragment allocation per clone and shortening every slot path
   // by 1 `.firstChild` step).
-  const singleRoot =
-    ast.children.length === 1 &&
-    ast.children[0].type === 'element' &&
-    !ast.children[0].ns &&
-    ast.children[0].tag.toLowerCase() !== 'template';
+  const singleRoot = root && !root.ns && root.tag.toLowerCase() !== 'template';
   const slots: Slot[] = [];
-  const html = buildDynamicHtml(singleRoot ? ast.children[0] : ast, slots, []);
+  const html = buildHtml(singleRoot ? root : ast, slots);
 
-  const sharedGroup =
-    slots.reduce(
-      (count, slot) =>
-        count +
-        (slot.type === 'attr'
-          ? slot.attrs.filter((attr) => attr.kind === 'bind' && attr.name === 'group').length
-          : 0),
-      0,
-    ) >= 2;
-  const bindCode = genPositionalBindings(slots, sharedGroup);
-  const templatePrep = genTemplateCommentToTextConversion(slots, singleRoot);
+  ctx.deps?.helpers.add('tmpl');
+  const bindCode = genPositionalBindings(slots, ctx);
+  const templatePrep = genTemplateCommentToTextConversion(slots, !!singleRoot);
   const prepArg = templatePrep ? `,function(_c){${templatePrep}}` : '';
   const singleArg = singleRoot ? ',1' : prepArg ? ',0' : '';
 
   // codeql[js/code-injection] — see "Codegen safety contract" near SAFE_NAME.
-  // `html` was built by buildDynamicHtml which JSON.stringify's all values
-  // and assertSafeName-validates all tag/attr names. `bindCode` interpolates
+  // `html` was built by buildHtml then quoted by jsString.
+  // `bindCode` interpolates
   // only validated names through JSON.stringify and bracket notation.
-  return [
-    '(function(){',
-    `var _t=__purity_tmpl__(${jsString(html)}${singleArg}${prepArg});`,
-    sharedGroup ? GROUP_BINDING_HELPER : '',
-    'return function(_v,_w,_d){',
-    'var _r=_t();',
-    bindCode,
-    'return _r;',
-    '};',
-    '})()',
-  ].join('');
+  const init = `var _t=__purity_tmpl__(${jsString(html)}${singleArg}${prepArg});`;
+  return withGroupHelper(ctx, `function(_v,_w,_d){var _r=_t();${bindCode}return _r;}`, init);
 }
 
 // One-time template prep: convert each comment placeholder (used for
@@ -298,7 +324,7 @@ function genTemplateCommentToTextConversion(slots: Slot[], singleRoot = false): 
     if (slot.type !== 'expr' || slot.textPlaceholder) continue;
     const id = bindVarCounter++;
     let nav = singleRoot ? '_c.firstChild' : '_c';
-    for (const step of slot.path) nav += step === 0 ? '.firstChild' : '.nextSibling';
+    for (const step of slot.path) nav += navigationStep(step);
     stmts.push(
       `var _cs${id}=${nav};_cs${id}.parentNode.replaceChild(document.createTextNode(''),_cs${id});`,
     );
@@ -328,49 +354,106 @@ function genTemplateCommentToTextConversion(slots: Slot[], singleRoot = false): 
 // can't be reused because per-slot content sizes vary at runtime.
 // ---------------------------------------------------------------------------
 
-interface HydrateCtx {
+interface Bindings extends Partial<ClientOptions> {
+  sharedSlots?: boolean;
+  deps?: ClientDependencies;
   setup: string[];
-  reactive: string[];
-  flags: string[];
+  runs: Array<{ id?: number; flags: string[]; body: string }>;
   groups: Array<{ position: number; code: string }>;
+}
+
+function addBinding(ctx: Bindings, index: number, { setup, reactive, flag }: BindingParts): void {
+  if (setup) ctx.setup.push(setup);
+  if (flag === undefined) return;
+  if (ctx.deps) ctx.deps.watch = true;
+  // Compare IDs only at compile time. Reopening an earlier watcher across
+  // another group would reorder the synchronous first reads and DOM writes.
+  const id = ctx.bindingGroups?.[index];
+  let run = ctx.runs.at(-1);
+  if (!run || run.id !== id) {
+    run = { id, flags: [], body: '' };
+    ctx.runs.push(run);
+  }
+  run.body += flag ? `if(${flag}){${reactive}}` : reactive;
+  run.flags.push(flag);
+}
+
+function addAttribute(ctx: Bindings, el: string, attr: AttributeNode, tag: string): void {
+  if (attr.kind === 'static') return;
+  if (attr.kind === 'bind' && attr.name === 'group') {
+    ctx.groups.push({ position: ctx.setup.length, code: `_gb(${el},_v,${attr.index},_w);` });
+  }
+  addBinding(ctx, attr.index, genAttrBinding(el, attr, tag, ctx));
+}
+
+function finishBindings({ setup, runs, groups }: Bindings): string {
+  if (groups.length > 1) for (const group of groups) setup[group.position] = group.code;
+  // An eager watcher cleans up its own failed initial read. Stop earlier
+  // watchers too, even without an owner. Use locals to avoid an array per row.
+  let rollback = '';
+  if (runs.length > 1) setup.push('try{');
+  for (let i = 0; i < runs.length; i++) {
+    const { flags, body } = runs[i];
+    const guard = flags.includes('') ? '' : `if(${flags.join('||')})`;
+    const watch = `_w(function(){${body}});`;
+    if (i + 1 < runs.length) {
+      setup.push(`var _stop${i};${guard}_stop${i}=${watch}`);
+      rollback += `if(_stop${i})_stop${i}();`;
+    } else setup.push(guard + watch);
+  }
+  if (rollback) setup.push(`}catch(e){${rollback}throw e}`);
+  return setup.join('');
+}
+
+interface HydrateCtx extends Bindings {
   id: number;
-  sharedSlots: boolean;
+}
+
+function walksHydrationChildren(node: ElementNode): boolean {
+  return node.children.length > 0 && !node.tag.includes('-') && !VOID.has(node.tag.toLowerCase());
+}
+
+/** Count only marker ranges visited by this template's hydration walker.
+ * Raw content is rebuilt as text and custom-element interiors hydrate separately. */
+export function countHydrationSlots(node: ASTNode): number {
+  if (node.type === 'expression') return 1;
+  if (node.type !== 'element' && node.type !== 'fragment') return 0;
+  if (node.type === 'element' && (node.raw || !walksHydrationChildren(node))) return 0;
+  let count = 0;
+  for (const child of node.children) count += countHydrationSlots(child);
+  return count;
 }
 
 /** Hydrate factory source with the same free-name contract as generateLinked. */
 export function generateHydrateLinked(
   ast: FragmentNode,
+  options: ClientOptions & { sharedSlots?: boolean },
+): ClientFactory;
+export function generateHydrateLinked(
+  ast: FragmentNode,
   options?: { sharedSlots?: boolean },
-): string {
-  assertSafeScriptContent(ast);
-  ast = condenseWhitespace(ast) as FragmentNode;
+): string;
+export function generateHydrateLinked(
+  ast: FragmentNode,
+  options?: Partial<ClientOptions> & { sharedSlots?: boolean },
+): string | ClientFactory {
+  return linkClient(ast, options, emitHydrateFactory);
+}
 
+function emitHydrateFactory(ast: FragmentNode, bindings: Bindings): string {
   if (!hasDynamic(ast)) {
     return 'function(_v,_w,_r,_i,_c,_e,_m,_s){return _r;}';
   }
 
   const ctx: HydrateCtx = {
-    setup: [],
-    reactive: [],
-    flags: [],
-    groups: [],
+    ...bindings,
     id: 0,
-    sharedSlots: options?.sharedSlots === true,
   };
   // Top-level cursor = first child of the SSR root container.
   ctx.setup.push('var _c0=_s===undefined?_r.firstChild:_s;');
   emitHydrateChildren(ast.children, ctx, '_c0');
 
-  if (ctx.groups.length > 1) {
-    for (const group of ctx.groups) ctx.setup[group.position] = group.code;
-  }
-  let body = ctx.setup.join('');
-  if (ctx.reactive.length > 0) {
-    const guard = ctx.flags.length > 0 ? `if(${ctx.flags.join('||')})` : '';
-    body += `${guard}_w(function(){${ctx.reactive.join('')}});`;
-  }
-  body += 'return _r;';
-
+  const body = finishBindings(ctx) + 'return _r;';
   // All identifiers spliced into `body` are framework-internal counters
   // (_c0, _el<id>, _open<id>, …) or have been validated/JSON.stringify'd by
   // the genAttrBinding / inline emitters used here. `_i` is the runtime
@@ -381,10 +464,12 @@ export function generateHydrateLinked(
   // Parsed indices are numeric; names are validated above and literal text
   // is emitted with JSON.stringify.
   // codeql[js/bad-code-sanitization]
-  const factory = `function(_v,_w,_r,_i,_c,_e,_m,_s){${body}}`;
-  return ctx.groups.length > 1
-    ? `(function(){${GROUP_BINDING_HELPER}return ${factory};})()`
-    : factory;
+  return withGroupHelper(ctx, `function(_v,_w,_r,_i,_c,_e,_m,_s,_p){${body}}`);
+}
+
+function withGroupHelper(ctx: Bindings, factory: string, init = ''): string {
+  if (ctx.groups.length > 1) init += GROUP_BINDING_HELPER;
+  return init ? `(function(){${init}return ${factory};})()` : factory;
 }
 
 // Standalone helper definitions, equivalent to flattenValue / swapSlot /
@@ -443,7 +528,12 @@ function rawContentBinding(
   children: ASTNode[],
   value: (index: number) => string,
   hydrating: boolean,
+  deps?: ClientDependencies,
 ): string {
+  if (deps) {
+    deps.watch = true;
+    deps.helpers.add('fl');
+  }
   const id = bindVarCounter++;
   const parts = `_rp${id}`;
   const write = `_rw${id}`;
@@ -482,24 +572,24 @@ function rawContentBinding(
   return `${setup}_w(function(){${parts}=[].concat(${list.join(',')});${write}();return function(){${observer}.disconnect();};});`;
 }
 
-function standalone(code: string): string {
+function standalone({ code, helpers }: ClientFactory): string {
   let defs = '';
-  if (code.includes('__purity_fl__') || code.includes('__purity_sw__')) defs += FL_DEF;
-  if (code.includes('__purity_sw__')) defs += SW_DEF;
-  if (code.includes('__purity_url__')) defs += URL_DEF;
-  if (code.includes('__purity_tmpl__')) defs += TMPL_DEF;
+  if (helpers.has('fl') || helpers.has('sw')) defs += FL_DEF;
+  if (helpers.has('sw')) defs += SW_DEF;
+  if (helpers.has('url')) defs += URL_DEF;
+  if (helpers.has('tmpl')) defs += TMPL_DEF;
   if (!defs) return code;
   return `(function(){${defs}return ${code};})()`;
 }
 
 /** Public: standalone client factory source, evaluable with `new Function`. */
 export function generate(ast: FragmentNode): string {
-  return standalone(generateLinked(ast));
+  return standalone(generateLinked(ast, { metadata: true }));
 }
 
 /** Public: standalone hydrate factory source, evaluable with `new Function`. */
 export function generateHydrate(ast: FragmentNode): string {
-  return standalone(generateHydrateLinked(ast));
+  return standalone(generateHydrateLinked(ast, { metadata: true }));
 }
 
 function emitHydrateChildren(children: ASTNode[], ctx: HydrateCtx, cursor: string): void {
@@ -537,17 +627,19 @@ function emitHydrate(node: ASTNode, ctx: HydrateCtx, cursor: string): void {
       const w = `_w${id}`;
       const depth = `_depth${id}`;
       const val = `_v[${node.index}]`;
+      const binding = { setup: '', reactive: slotUpdate(xv, tn, true), flag: fl };
 
+      ctx.deps?.helpers.add('sw');
       if (ctx.sharedSlots) {
+        ctx.deps?.helpers.add('hslot');
         const result = `_hs${id}`;
         ctx.setup.push(
-          `var ${result}=__purity_hslot__(${cursor},_v,${node.index},_i,_c,_e,_m);`,
+          `var ${result}=__purity_hslot__(${cursor},_v,${node.index},_i,_c,_e,_m,_p);`,
           `var ${close}=${result}[0],${xv}=${result}[1],${fl}=${result}[2],${tn}=${result}[3];`,
           `${result}.length=0;`,
           `${cursor}=${close}.nextSibling;`,
         );
-        ctx.reactive.push(`if(${fl}){`, slotUpdate(xv, tn, true), `}`);
-        ctx.flags.push(fl);
+        addBinding(ctx, node.index, binding);
         return;
       }
 
@@ -579,9 +671,11 @@ function emitHydrate(node: ASTNode, ctx: HydrateCtx, cursor: string): void {
         // Static value branches.
         `else if(${xv}!=null&&typeof ${xv}==='object'){`,
         `if(${xv}.__purity_deferred__===true){`,
-        // Nested template — inflate against a fragment containing this slot's
-        // SSR content; re-insert before the close marker afterward.
-        `var _df${id}=document.createDocumentFragment();_df${id}.append.apply(_df${id},${cont});_i(${xv},_df${id});${close}.before(_df${id});`,
+        // A range-aware host passes _p. Keep existing nodes connected so
+        // active inputs retain focus. Older two-argument inflaters need an
+        // isolated fragment, as does fresh rendering into an empty range.
+        `if(_p&&${cont}.length)_i(${xv},${close}.parentNode,false,false,${cont}[0],${close});`,
+        `else{var _df${id}=document.createDocumentFragment();_df${id}.append.apply(_df${id},${cont});_i(${xv},_df${id});${close}.before(_df${id});}`,
         `}`,
         // Deferred each() — adopt SSR rows in place rather than rebuild.
         `else if(${xv}.__purity_deferred_each__===true){_e(${xv},${cont},${close});}`,
@@ -597,8 +691,7 @@ function emitHydrate(node: ASTNode, ctx: HydrateCtx, cursor: string): void {
         // Primitive — SSR text already correct (or correctly empty); no-op.
       );
 
-      ctx.reactive.push(`if(${fl}){`, slotUpdate(xv, tn, true), `}`);
-      ctx.flags.push(fl);
+      addBinding(ctx, node.index, binding);
 
       // Advance cursor past the close marker.
       ctx.setup.push(`${cursor}=${close}.nextSibling;`);
@@ -617,31 +710,14 @@ function emitHydrate(node: ASTNode, ctx: HydrateCtx, cursor: string): void {
       // correct against an existing element (setAttribute on an already-set
       // attribute is a no-op; props weren't set by SSR and need to be).
       for (const attr of node.attributes) {
-        if (attr.kind !== 'static') {
-          const { setup, reactive, flag } = genAttrBinding(el, attr, node.tag);
-          if (attr.kind === 'bind' && attr.name === 'group') {
-            ctx.groups.push({
-              position: ctx.setup.length,
-              code: `_gb(${el},_v,${attr.index},_w);`,
-            });
-          }
-          if (setup) ctx.setup.push(setup);
-          if (reactive) {
-            ctx.reactive.push(reactive);
-            if (flag) ctx.flags.push(flag);
-          }
-        }
+        addAttribute(ctx, el, attr, node.tag);
       }
 
       // Raw-text / RCDATA content with dynamic parts: SSR wrote no markers, so
       // rebuild the element's text from its parts instead of walking children.
       if (node.raw && hasExpressionChild(node)) {
-        ctx.setup.push(rawContentBinding(el, node.children, (i) => `_v[${i}]`, true));
-      } else if (
-        !VOID.has(node.tag.toLowerCase()) &&
-        node.children.length > 0 &&
-        !node.tag.includes('-')
-      ) {
+        ctx.setup.push(rawContentBinding(el, node.children, (i) => `_v[${i}]`, true, ctx.deps));
+      } else if (walksHydrationChildren(node)) {
         // Recurse into children. Hyphenated tags are Custom Elements — their
         // shadow root is opaque to the outer hydrator; the element's own
         // connectedCallback handles its interior. Skip walking children here.
@@ -666,92 +742,30 @@ function emitHydrate(node: ASTNode, ctx: HydrateCtx, cursor: string): void {
 // e.g. <li>${text}</li>, <span>${a} ${b}</span>, <div class=${cls}>${x}</div>
 // ---------------------------------------------------------------------------
 
-interface SimpleTemplate {
-  tag: string;
-  staticAttrs: { name: string; value: string }[];
-  dynamicAttrs: AttributeNode[];
-  children: ASTNode[]; // text + expression nodes only
+function isTextSlot(ch?: ASTNode): boolean {
+  return ch?.type === 'text' || ch?.type === 'expression';
 }
 
-function isSimpleTemplate(ast: FragmentNode): SimpleTemplate | null {
-  if (ast.children.length !== 1) return null;
-  const root = ast.children[0];
-  // Raw-text / RCDATA content is one text node built by the raw slot, not
-  // appended child nodes.
-  if (root.type !== 'element' || root.raw) return null;
-
-  // Check children are only text/expression (no nested elements)
-  for (const ch of root.children) {
-    if (ch.type !== 'text' && ch.type !== 'expression') return null;
-  }
-
-  const staticAttrs: SimpleTemplate['staticAttrs'] = [];
-  const dynamicAttrs: SimpleTemplate['dynamicAttrs'] = [];
-  for (const a of root.attributes) {
-    if (a.kind === 'static') staticAttrs.push({ name: a.name, value: a.value });
-    else dynamicAttrs.push(a);
-  }
-
-  return { tag: root.tag, staticAttrs, dynamicAttrs, children: root.children };
-}
-
-function genSimpleTemplate(tpl: SimpleTemplate): string {
-  assertSafeName(tpl.tag, 'tag');
-  const setupParts: string[] = [];
-  const reactiveParts: string[] = [];
-  const reactiveFlags: string[] = [];
-
-  setupParts.push(`var _e=document.createElement(${jsString(tpl.tag)});`);
-
-  // Static attributes
-  for (const a of tpl.staticAttrs) {
-    if (a.name === 'id' || a.name === 'class') {
-      const prop = a.name === 'class' ? 'className' : 'id';
-      setupParts.push(`_e.${prop}=${jsString(a.value)};`);
-    } else {
-      setupParts.push(`_e.setAttribute(${jsString(a.name)},${jsString(a.value || '')});`);
-    }
-  }
+function genSimpleTemplate(tpl: ElementNode, ctx: Bindings, dynamic: boolean): string {
+  const setupParts = ctx.setup;
+  createElement(tpl, '_e', setupParts);
 
   // Dynamic attributes — folded into the shared watch where possible
-  for (const a of tpl.dynamicAttrs) {
-    const { setup, reactive, flag } = genAttrBinding('_e', a, tpl.tag);
-    if (setup) setupParts.push(setup);
-    if (reactive) {
-      reactiveParts.push(reactive);
-      if (flag) reactiveFlags.push(flag);
-    }
-  }
+  for (const a of tpl.attributes) addAttribute(ctx, '_e', a, tpl.tag);
 
   for (const ch of tpl.children) {
     if (ch.type === 'text') {
-      if (ch.value !== '') {
-        setupParts.push(`_e.appendChild(document.createTextNode(${jsString(ch.value)}));`);
-      }
+      setupParts.push(`_e.appendChild(document.createTextNode(${jsString(ch.value)}));`);
     } else if (ch.type === 'expression') {
-      const { setup, reactive, flag } = genExprBinding(
-        "_e.appendChild(document.createTextNode(''))",
-        ch.index,
-      );
-      setupParts.push(setup);
-      if (reactive) {
-        reactiveParts.push(reactive);
-        if (flag) reactiveFlags.push(flag);
-      }
+      addExpression(ctx, "_e.appendChild(document.createTextNode(''))", ch.index);
     }
   }
-
-  let body = setupParts.join('');
-  if (reactiveParts.length > 0) {
-    const guard = reactiveFlags.length > 0 ? `if(${reactiveFlags.join('||')})` : '';
-    body += `${guard}_w(function(){${reactiveParts.join('')}});`;
-  }
-  body += 'return _e;';
+  const body = finishBindings(ctx) + 'return _e;';
   // codeql[js/code-injection] — see "Codegen safety contract" comment near
   // SAFE_NAME / assertSafeName at the top of this file. All names and
   // values spliced into `body` are regex-validated and/or JSON.stringify'd
   // before reaching this point; user input cannot escape the literal.
-  return `function(_v,_w,_d){${body}}`;
+  return withGroupHelper(ctx, `function(${dynamic ? '_v,_w,_d' : ''}){${body}}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -773,100 +787,56 @@ function hasDynamic(node: ASTNode, customElements = false): boolean {
 }
 
 // ---------------------------------------------------------------------------
-// buildStaticHtml (no markers)
-// ---------------------------------------------------------------------------
-
-// The enclosing raw-content mode preserves raw text and encodes RCDATA CRs
-// before HTML input preprocessing can normalize them.
-function buildStaticHtml(node: ASTNode, rawParent?: ElementNode['raw']): string {
-  switch (node.type) {
-    case 'text': {
-      // `raw: true` marks SGML declarations like `<!doctype html>` parsed
-      // verbatim from the template; escaping would corrupt them.
-      const text = node.raw || rawParent === 'text' ? node.value : escapeHtml(node.value);
-      return rawParent === 'rcdata' ? text.replace(/\r/g, '&#13;') : text;
-    }
-    case 'comment':
-      return `<!--${node.value.replace(/--!?>/g, '--&gt;')}-->`;
-    case 'element': {
-      assertSafeName(node.tag, 'tag');
-      let s = `<${node.tag}`;
-      for (const a of node.attributes) {
-        if (a.kind === 'static') s += attrMarkup(a);
-      }
-      if (VOID.has(node.tag.toLowerCase())) return `${s}/>`;
-      s += node.preserveLeadingNewline ? '>\n' : '>';
-      for (const ch of node.children) s += buildStaticHtml(ch, node.raw);
-      return `${s}</${node.tag}>`;
-    }
-    case 'fragment':
-      return node.children.map((ch) => buildStaticHtml(ch)).join('');
-    default:
-      /* v8 ignore next -- defensive fallthrough; AST has no other types */
-      return '';
-  }
-}
-
-// ---------------------------------------------------------------------------
 // genStaticDOM — generate DOM API calls for static templates (no innerHTML)
 // ---------------------------------------------------------------------------
 
-function genStaticDOM(
-  node: ASTNode,
-  parent: string,
-  stmts: string[],
-  counter: { n: number },
-): void {
-  switch (node.type) {
-    case 'text': {
-      const id = `_n${counter.n++}`;
-      stmts.push(
-        `var ${id}=document.createTextNode(${jsString(node.value)});${parent}.appendChild(${id});`,
-      );
-      break;
-    }
-    case 'comment': {
-      const id = `_n${counter.n++}`;
-      stmts.push(
-        `var ${id}=document.createComment(${jsString(node.value)});${parent}.appendChild(${id});`,
-      );
-      break;
-    }
-    case 'element': {
-      assertSafeName(node.tag, 'tag');
-      const id = `_n${counter.n++}`;
-      const tag = node.tag.toLowerCase();
-      const namespaceURI =
-        'http://www.w3.org/' + (node.ns === 'svg' ? '2000/svg' : '1998/Math/MathML');
-      stmts.push(
-        `var ${id}=document.${node.ns ? `createElementNS(${jsString(namespaceURI)},` : 'createElement('}${jsString(node.tag)});`,
-      );
-      for (const a of node.attributes) {
-        if (a.kind === 'static') {
-          stmts.push(
-            a.value
-              ? `${id}.setAttribute(${jsString(a.name)},${jsString(a.value)});`
-              : `${id}.setAttribute(${jsString(a.name)},'');`,
-          );
-        }
-      }
-      for (const ch of node.children) {
-        genStaticDOM(ch, !node.ns && tag === 'template' ? `${id}.content` : id, stmts, counter);
-      }
-      stmts.push(`${parent}.appendChild(${id});`);
-      break;
-    }
-    case 'fragment': {
-      for (const ch of node.children) {
-        genStaticDOM(ch, parent, stmts, counter);
-      }
-      break;
-    }
+function createElement(node: ElementNode, id: string, stmts: string[]) {
+  assertSafeName(node.tag, 'tag');
+  const namespace = node.ns
+    ? 'NS(' +
+      jsString('http://www.w3.org/' + (node.ns === 'svg' ? '2000/svg' : '1998/Math/MathML')) +
+      ','
+    : '(';
+  stmts.push(`var ${id}=document.createElement${namespace}${jsString(node.tag)});`);
+  for (const a of node.attributes) {
+    if (a.kind === 'static')
+      stmts.push(`${id}.setAttribute(${jsString(a.name)},${jsString(a.value)});`);
   }
 }
 
+function genStaticDOM(
+  children: ASTNode[],
+  parent: string,
+  stmts: string[],
+  counter: number,
+): number {
+  for (const node of children) {
+    if (node.type === 'fragment') {
+      counter = genStaticDOM(node.children, parent, stmts, counter);
+      continue;
+    }
+    const id = `_n${counter++}`;
+    if (node.type === 'element') {
+      createElement(node, id, stmts);
+      counter = genStaticDOM(
+        node.children,
+        !node.ns && node.tag.toLowerCase() === 'template' ? `${id}.content` : id,
+        stmts,
+        counter,
+      );
+    } else if (node.type === 'text' || node.type === 'comment') {
+      const create = node.type === 'text' ? 'createTextNode' : 'createComment';
+      stmts.push(`${parent}.appendChild(document.${create}(${jsString(node.value)}));`);
+      continue;
+    }
+    stmts.push(`${parent}.appendChild(${id});`);
+  }
+  return counter;
+}
+
 // ---------------------------------------------------------------------------
-// buildDynamicHtml — build HTML + record positional paths for each slot
+// buildHtml — serialize static markup for SSR and DOM, recording positional
+// paths and emitting placeholders when the client requests dynamic slots.
 //
 // currentPath tracks the position of the current node relative to root.
 // Each child increments via nextSibling, entering a child uses firstChild.
@@ -875,25 +845,27 @@ function genStaticDOM(
 // useTextPlaceholder is decided by the parent (element/fragment) based on the
 // expression's siblings. False forces a `<!---->` comment so the HTML parser
 // won't merge an adjacent text node into the placeholder.
-function buildDynamicHtml(
+function buildHtml(
   node: ASTNode,
-  slots: Slot[],
-  currentPath: PathStep[],
-  useTextPlaceholder: boolean = true,
+  slots?: Slot[],
+  path = '',
+  textPlaceholder = true,
+  rawParent?: ElementNode['raw'],
 ): string {
   switch (node.type) {
-    case 'text':
+    case 'text': {
+      // Declarations and RAWTEXT are verbatim. Protect RCDATA CRs from
+      // normalization by the HTML parser.
+      const text = node.raw || rawParent === 'text' ? node.value : escapeHtml(node.value);
+      return rawParent === 'rcdata' ? text.replace(/\r/g, '&#13;') : text;
+    }
     case 'comment':
-      return buildStaticHtml(node);
+      return `<!--${node.value.replace(/--!?>/g, '--&gt;')}-->`;
 
     case 'expression': {
-      slots.push({
-        type: 'expr',
-        index: node.index,
-        path: [...currentPath],
-        textPlaceholder: useTextPlaceholder,
-      });
-      return useTextPlaceholder ? EXPR_PLACEHOLDER : '<!---->';
+      if (!slots) return '';
+      slots.push({ type: 'expr', index: node.index, path, textPlaceholder });
+      return textPlaceholder ? EXPR_PLACEHOLDER : '<!---->';
     }
 
     case 'element': {
@@ -910,30 +882,22 @@ function buildDynamicHtml(
       }
 
       if (dynamicAttrs.length > 0) {
-        slots.push({ type: 'attr', tag: node.tag, attrs: dynamicAttrs, path: [...currentPath] });
+        slots?.push({ type: 'attr', tag: node.tag, attrs: dynamicAttrs, path });
       }
 
       if (VOID.has(node.tag.toLowerCase())) return `${s}/>`;
       s += node.preserveLeadingNewline ? '>\n' : '>';
-      if (node.raw) {
-        // Content is one text node: no placeholders inside. Static content is
-        // serialized as-is (the open tag matches `s`: static attributes only);
-        // dynamic content is written by the element's raw slot.
-        if (!hasExpressionChild(node)) return buildStaticHtml(node);
-        slots.push({ type: 'raw', children: node.children, path: [...currentPath] });
+      if (slots && node.raw && hasExpressionChild(node)) {
+        // Dynamic raw content is a single text node with no placeholders.
+        slots.push({ type: 'raw', children: node.children, path });
       } else {
-        s += emitChildrenHtml(
-          node.children,
-          slots,
-          currentPath,
-          !node.ns && TEXT_HOSTILE_TAGS.test(node.tag),
-        );
+        s += emitChildrenHtml(node, slots, path);
       }
       return `${s}</${node.tag}>`;
     }
 
     case 'fragment':
-      return emitChildrenHtml(node.children, slots, currentPath);
+      return emitChildrenHtml(node, slots, path);
 
     default:
       /* v8 ignore next -- defensive fallthrough; AST has no other types */
@@ -956,41 +920,33 @@ const TEXT_HOSTILE_TAGS = /^(?:table|tbody|thead|tfoot|tr|colgroup)$/i;
 // navigation. `textHostile` (see TEXT_HOSTILE_TAGS) forces comment
 // placeholders for every expression child.
 function emitChildrenHtml(
-  children: ASTNode[],
-  slots: Slot[],
-  currentPath: PathStep[],
-  textHostile = false,
+  node: ElementNode | FragmentNode,
+  slots: Slot[] | undefined,
+  path: string,
 ): string {
+  const { children } = node;
   let s = '';
+  const raw = node.type === 'element' ? node.raw : undefined;
+  if (!slots || raw) {
+    for (const ch of children) s += buildHtml(ch, undefined, '', true, raw);
+    return s;
+  }
+  const textHostile = node.type === 'element' && !node.ns && TEXT_HOSTILE_TAGS.test(node.tag);
+  path += '0';
   for (let i = 0; i < children.length; i++) {
-    const ch = children[i];
-    let useTextPlaceholder = !textHostile;
-    if (ch.type === 'expression' && useTextPlaceholder) {
-      const prev = children[i - 1];
-      const next = children[i + 1];
-      if (prev && (prev.type === 'text' || prev.type === 'expression')) useTextPlaceholder = false;
-      if (next && (next.type === 'text' || next.type === 'expression')) useTextPlaceholder = false;
-    }
-    s += buildDynamicHtml(ch, slots, childPathFromParent(currentPath, i), useTextPlaceholder);
+    const isolated = !textHostile && !isTextSlot(children[i - 1]) && !isTextSlot(children[i + 1]);
+    s += buildHtml(children[i], slots, path, isolated);
+    path += '1';
   }
   return s;
-}
-
-// Path to the i-th child of a parent: firstChild + (i-1) nextSiblings
-function childPathFromParent(parentPath: PathStep[], childIndex: number): PathStep[] {
-  const path = [...parentPath, 0 as PathStep]; // firstChild
-  for (let i = 0; i < childIndex; i++) {
-    path.push(1 as PathStep); // nextSibling for each step
-  }
-  return path;
 }
 
 // ---------------------------------------------------------------------------
 // genPositionalBindings — navigate to each slot via firstChild/nextSibling
 // No TreeWalker, no querySelector, no switch/case — just direct path walk.
 //
-// Reactive bindings within the same template instance are folded into a
-// single _w() call. With N reactive bindings (typical row template: 3-5),
+// By default reactive bindings within the same template instance are folded
+// into a single _w() call. With N reactive bindings (typical row template: 3-5),
 // this collapses N Computed allocations + N observer registrations into
 // one. A typical 10k-row table goes from ~50k watches to ~10k watches at
 // instantiation time.
@@ -999,16 +955,16 @@ function childPathFromParent(parentPath: PathStep[], childIndex: number): PathSt
 // re-runs all reactive lines (gated by per-line `_f*` booleans frozen at
 // setup), so every accessor is called again. Attribute and property bindings
 // keep their last value (`_l*`, CQ-03) and skip unchanged writes; text slots
-// skip unchanged writes in swapSlot (CQ-04). The re-run accessor calls are
-// dwarfed by the watch-creation savings.
+// skip unchanged writes in swapSlot (CQ-04). AOT can delimit independent
+// runs when unrelated fields would otherwise invalidate one another.
 // ---------------------------------------------------------------------------
 
 let bindVarCounter = 0;
 
 interface BindingParts {
   setup: string; // synchronous code: typeof checks, text-node creation, static assignments
-  reactive: string; // body for the shared watch — guarded by per-binding _f* flags
-  flag?: string; // boolean runtime flag variable name gating whether reactive runs
+  reactive: string;
+  flag?: string; // omitted for setup only, empty for unconditional reads
 }
 
 function groupBinding(el: string, value: string, watch: string): string {
@@ -1021,79 +977,44 @@ function groupBinding(el: string, value: string, watch: string): string {
 
 const GROUP_BINDING_HELPER = `function _gb(e,v,i,w){${groupBinding('e', 'v[i]', 'w')}}`;
 
-function genPositionalBindings(slots: Slot[], sharedGroup = false): string {
-  // Cache paths used by multiple slots so cloned instances traverse them once.
-  const prefixCounts = new Map<string, number>();
-  for (const slot of slots) {
-    let prefix = '';
-    for (const step of slot.path) {
-      prefix += step;
-      prefixCounts.set(prefix, (prefixCounts.get(prefix) ?? 0) + 1);
-    }
-  }
-
+function genPositionalBindings(slots: Slot[], ctx: Bindings): string {
+  const { deps } = ctx;
   // Locate every slot before a binding can replace a placeholder with nodes.
   const navigationParts: string[] = [];
   const sharedPaths = new Map<string, string>();
-  const setupParts: string[] = [];
-  const reactiveParts: string[] = [];
-  const reactiveFlags: string[] = [];
-
-  for (const slot of slots) {
+  for (const [index, slot] of slots.entries()) {
+    // Slots follow DOM order. All paths sharing a prefix are consecutive, so
+    // one lookahead is enough to decide whether to cache a traversal step.
+    const next = slots[index + 1]?.path;
     let prefix = '';
-    let nav = '_r';
+    let nodeVar = '_r';
     for (const step of slot.path) {
       prefix += step;
-      nav += step === 0 ? '.firstChild' : '.nextSibling';
-      if ((prefixCounts.get(prefix) ?? 0) > 1) {
-        let cached = sharedPaths.get(prefix);
-        if (cached === undefined) {
-          cached = `_n${bindVarCounter++}`;
-          navigationParts.push(`var ${cached}=${nav};`);
-          sharedPaths.set(prefix, cached);
-        }
-        nav = cached;
+      const cached = sharedPaths.get(prefix);
+      if (cached) {
+        nodeVar = cached;
+        continue;
       }
-    }
-    let nodeVar: string;
-    if (slot.path.length === 0) {
-      nodeVar = '_r';
-    } else {
-      nodeVar = sharedPaths.get(prefix) ?? `_n${bindVarCounter++}`;
-      if (!sharedPaths.has(prefix)) navigationParts.push(`var ${nodeVar}=${nav};`);
+      nodeVar += navigationStep(step);
+      if (prefix === slot.path || next?.startsWith(prefix)) {
+        const local = `_n${bindVarCounter++}`;
+        navigationParts.push(`var ${local}=${nodeVar};`);
+        sharedPaths.set(prefix, local);
+        nodeVar = local;
+      }
     }
 
     if (slot.type === 'expr') {
-      const { setup, reactive, flag } = genExprBinding(nodeVar, slot.index);
-      setupParts.push(setup);
-      if (reactive) {
-        reactiveParts.push(reactive);
-        if (flag) reactiveFlags.push(flag);
-      }
+      addExpression(ctx, nodeVar, slot.index);
     } else if (slot.type === 'raw') {
-      setupParts.push(
-        rawContentBinding(nodeVar, slot.children, (i) => `_d?_d(_v[${i}]):_v[${i}]`, false),
+      ctx.setup.push(
+        rawContentBinding(nodeVar, slot.children, (i) => `_d?_d(_v[${i}]):_v[${i}]`, false, deps),
       );
     } else {
-      for (const attr of slot.attrs) {
-        if (attr.kind !== 'static') {
-          const { setup, reactive, flag } = genAttrBinding(nodeVar, attr, slot.tag, sharedGroup);
-          setupParts.push(setup);
-          if (reactive) {
-            reactiveParts.push(reactive);
-            if (flag) reactiveFlags.push(flag);
-          }
-        }
-      }
+      for (const attr of slot.attrs) addAttribute(ctx, nodeVar, attr, slot.tag);
     }
   }
-
-  let result = navigationParts.join('') + setupParts.join('');
-  if (reactiveParts.length > 0) {
-    const guard = reactiveFlags.length > 0 ? `if(${reactiveFlags.join('||')})` : '';
-    result += `${guard}_w(function(){${reactiveParts.join('')}});`;
-  }
-  return result;
+  return navigationParts.join('') + finishBindings(ctx);
 }
 
 // ---------------------------------------------------------------------------
@@ -1107,7 +1028,8 @@ function genPositionalBindings(slots: Slot[], sharedGroup = false): string {
 // old comment-placeholder behavior.
 // ---------------------------------------------------------------------------
 
-function genExprBinding(slotVar: string, index: number): BindingParts {
+function addExpression(ctx: Bindings, slotVar: string, index: number): void {
+  ctx.deps?.helpers.add('sw');
   // The slot is always a Text node by the time the per-row factory runs:
   // - textPlaceholder=true: ZWSP text node stamped directly in the HTML.
   // - textPlaceholder=false: was a comment in the HTML, but converted to a
@@ -1118,58 +1040,62 @@ function genExprBinding(slotVar: string, index: number): BindingParts {
   const id = bindVarCounter++;
   const xv = `_xv${id}`;
   const tn = `_tn${id}`;
-  const fl = `_f${id}`;
+  const fl = ctx.getters?.[index] ? '' : `_f${id}`;
   const val = `_v[${index}]`;
 
-  // Keep expression value, accessor flag, and text node in one ordered
-  // declaration; multiple var statements add bytes to every generated slot.
+  // Only JIT and hydratable factories accept an optional deferred inflater.
+  const read = ctx.getters ? val : `_d?_d(${val}):${val}`;
   const setup =
-    `var ${xv}=_d?_d(${val}):${val},${fl}=typeof ${xv}==='function',` +
-    `${tn}=${slotVar};if(!${fl})__purity_sw__(${tn},${xv});`;
-
-  const reactive = `if(${fl}){${slotUpdate(xv, tn)}}`;
-
-  return { setup, reactive, flag: fl };
+    `var ${xv}=${read},${tn}=${slotVar};` +
+    (fl ? `var ${fl}=typeof ${xv}==='function';if(!${fl})__purity_sw__(${tn},${xv});` : '');
+  addBinding(ctx, index, { setup, reactive: slotUpdate(xv, tn), flag: fl });
 }
 
 // ---------------------------------------------------------------------------
 // Attribute binding (complex template path).
-// Returns { setup, reactive }: same fold contract as genExprBinding.
+// Returns setup and optional work for the shared watch.
 // ---------------------------------------------------------------------------
 
 function genAttrBinding(
   el: string,
-  attr: AttributeNode,
+  attr: Exclude<AttributeNode, { kind: 'static' }>,
   tag: string,
-  sharedGroup = false,
+  { deps, getters }: Bindings,
 ): BindingParts {
-  if (attr.kind === 'static') return { setup: '', reactive: '' };
-  assertSafeName(attr.name, 'attribute');
   assertSafeBinding(attr.name, attr.kind);
 
   const id = bindVarCounter++;
   const av = `_av${id}`;
-  const fl = `_af${id}`;
+  const getter = getters?.[attr.index];
+  const fl = getter ? '' : `_af${id}`;
   const val = `_v[${attr.index}]`;
   const qname = jsString(attr.name);
   // Custom-element properties are typed component data, not native URL sinks.
   const propertyValue = (expr: string): string =>
-    tag.includes('-') ? expr : safeBindingValue(attr.name, expr);
+    tag.includes('-') ? expr : safeBindingValue(attr.name, expr, deps);
 
   // CQ-03: per-binding last value for the shared watch, so a sibling's change
   // does not re-apply this binding (attribute writes invalidate style; `.value`
   // writes reset caret, selection and IME state). Reactive value bindings
   // start at 0/0 (NaN): strict inequality always forces the first write,
   // even when an accessor returns the caller-owned `_v` array or NaN.
-  // Boolean bindings normalize to booleans, so `_v` is a safe sentinel there.
   const last = `_l${id}`;
-  // Group the three sequential var initializers into one declaration in
-  // generated factories. This removes two redundant 'var' keywords per
-  // value binding without changing the initializers' evaluation order.
-  const head = `var ${av}=${val},${fl}=typeof ${av}==='function',${last}=`;
   // Cache the original accessor result only after a DOM write/URL check succeeds.
   // Otherwise a throwing setter or rejected URL incorrectly suppresses retries.
-  const memo = (x: string, write: string) => `var ${x}=${av}();if(${x}!==${last}){${write}}`;
+  const value = `v${id}`;
+  const remove = `${el}.removeAttribute(${qname});`;
+  const memo = (guard: string, initial: string, write: string, bool = false): BindingParts => {
+    const head = `var ${av}=${val}`;
+    if (getter === false) return { setup: head + ';' + initial, reactive: '' };
+    return {
+      setup:
+        head +
+        `,${last}=0/0` +
+        (fl ? `,${fl}=typeof ${av}==='function';if(!${fl}${guard})${initial}` : ';'),
+      reactive: `var ${value}=${bool ? '!!' : ''}${av}();if(${value}!==${last}){${write}${last}=${value};}`,
+      flag: fl,
+    };
+  };
 
   switch (attr.kind) {
     case 'event':
@@ -1177,44 +1103,40 @@ function genAttrBinding(
 
     case 'dynamic': {
       const set = (x: string) =>
-        `${el}.setAttribute(${qname},${x}===true?'':String(${safeBindingValue(attr.name, x)}));`;
-      return {
-        setup: `${head}0/0;if(!${fl}&&${av}!=null&&${av}!==false)${set(av)}`,
-        reactive: `if(${fl}){${memo(`v${id}`, `if(v${id}==null||v${id}===false)${el}.removeAttribute(${qname});else ${set(`v${id}`)}${last}=v${id};`)}}`,
-        flag: fl,
-      };
+        `${el}.setAttribute(${qname},${x}===true?'':String(${safeBindingValue(attr.name, x, deps)}));`;
+      return memo(
+        `&&${av}!=null&&${av}!==false`,
+        set(av),
+        `if(${value}==null||${value}===false)${remove}else ${set(value)}`,
+      );
     }
 
-    case 'bool':
-      return {
-        setup: `${head}_v;if(!${fl}&&${av})${el}.setAttribute(${qname},'');`,
-        reactive: `if(${fl}){var v${id}=!!${av}();if(v${id}!==${last}){if(v${id})${el}.setAttribute(${qname},'');else ${el}.removeAttribute(${qname});${last}=v${id};}}`,
-        flag: fl,
-      };
+    case 'bool': {
+      const set = `${el}.setAttribute(${qname},'');`;
+      return memo(`&&${av}`, set, `if(${value})${set}else ${remove}`, true);
+    }
 
     case 'prop':
-    case 'reactive-prop':
-      return {
-        setup: `${head}0/0;if(!${fl})${el}[${qname}]=${propertyValue(av)};`,
-        reactive: `if(${fl}){${memo(`v${id}`, `${el}[${qname}]=${propertyValue(`v${id}`)};${last}=v${id};`)}}`,
-        flag: fl,
-      };
+    case 'reactive-prop': {
+      const set = (x: string) => `${el}[${qname}]=${propertyValue(x)};`;
+      return memo('', set(av), set(value));
+    }
 
     case 'bind': {
+      if (deps) deps.watch = true;
       // Bind keeps its own watch — its reactive read is asymmetric (signal ->
       // element) AND it installs an event listener that writes the signal.
       // The setup includes both. Folding doesn't help here because the
       // listener is per-input.
-      const evt = attr.name === 'checked' || attr.name === 'group' ? 'change' : 'input';
+      const evt = attr.name === 'checked' ? 'change' : 'input';
       const qevt = jsString(evt);
       if (attr.name === 'group') {
-        if (sharedGroup) return { setup: `_gb(${el},_v,${attr.index},_w);`, reactive: '' };
         return {
           setup: groupBinding(el, val, '_w'),
           reactive: '',
         };
       }
-      const readSrc = attr.name === 'checked' ? `${el}.checked` : `${el}[${qname}]`;
+      const readSrc = `${el}[${qname}]`;
       // codeql[js/code-injection] — qname/qevt are JSON.stringify'd and
       // attr.name has passed assertSafeName. `el`/`val` are framework-
       // generated identifiers (`_n${id}`, `_v[${idx}]`), never user data.
@@ -1251,95 +1173,87 @@ function genAttrBinding(
 // path drift from HTML-parser text coalescing.
 // ---------------------------------------------------------------------------
 
-export function generateSSR(ast: FragmentNode): string {
+export function generateSSR(ast: FragmentNode, options: WithMetadata): SSRFactory;
+export function generateSSR(ast: FragmentNode): string;
+export function generateSSR(ast: FragmentNode, options?: WithMetadata): string | SSRFactory {
+  if (!options?.metadata) return emitSSRFactory(ast);
+  const helpers = new Set<SSRHelper>();
+  return { code: emitSSRFactory(ast, helpers), helpers };
+}
+
+function emitSSRFactory(ast: FragmentNode, helpers?: Set<SSRHelper>): string {
   assertSafeScriptContent(ast);
   ast = condenseWhitespace(ast) as FragmentNode;
-  const ctx: SSRGenCtx = { parts: [], counter: 0, out: '_o', spans: '_r', lastLitHtml: null };
+  helpers?.add('mark');
+  const ctx: SSRGenCtx = {
+    code: '',
+    counter: 0,
+    out: '_o',
+    spans: '_r',
+    literal: '',
+    helpers,
+    needsUrl: false,
+  };
   // Static-prefix optimization: if the entire tree is static AND contains no
   // hyphenated tags (which require runtime component dispatch), emit a closure
   // returning the prebuilt string. Avoids per-call work and skips the _v / _h
   // arguments entirely.
   if (!hasDynamic(ast, true)) {
-    const html = buildStaticHtml(ast);
-    // `html` is built by buildStaticHtml which assertSafeName-validates
+    const html = buildHtml(ast);
+    // `html` is built by buildHtml which assertSafeName-validates
     // tag/attr names and escapeHtml/escapeAttr-escapes text/attribute literals
     // from the parser. JSON.stringify wraps the result in a valid JS string
     // literal — the only interpolated value below. See "Codegen safety
     // contract" near SAFE_NAME at the top.
     // codeql[js/code-injection] — see "Codegen safety contract" near SAFE_NAME.
-    return [
-      '(function(){var _s;return function(_v,_h){return _s||(_s=_h.mark(',
-      jsString(html),
-      '));};})()',
-    ].join('');
+    return `(function(){var _s;return function(_v,_h){return _s||(_s=_h.mark(${jsString(html)}));};})()`;
   }
   buildSSRBody(ast, ctx);
-  // Every part appended to ctx.parts is either (a) a JSON.stringify'd string
+  pushRaw(ctx);
+  // Every part appended to ctx.code is either (a) a JSON.stringify'd string
   // literal, (b) a regex-validated identifier, or (c) a framework-internal
   // variable reference (`_v[N]`, `_av${id}`). See "Codegen safety contract"
   // near SAFE_NAME at the top.
   // codeql[js/code-injection] — see "Codegen safety contract" near SAFE_NAME.
-  return standalone(
-    ["function(_v,_h){var _o='',_r=[];", ctx.parts.join(''), 'return _h.mark(_o,_r);}'].join(''),
-  );
+  const code = `function(_v,_h){var _o='',_r=[];${ctx.code}return _h.mark(_o,_r);}`;
+  return ctx.needsUrl ? `(function(){${URL_DEF}return ${code};})()` : code;
 }
 
 interface SSRGenCtx {
-  parts: string[]; // JS source fragments that mutate the active output var
+  helpers?: Set<SSRHelper>;
+  needsUrl: boolean;
+  code: string; // JS source that mutates the active output var
   counter: number; // unique-id counter for emitted local variables
   out: string; // current output variable name (default '_o', changes for slot capture)
   spans: string; // original raw-text spans belonging to the active output
-  // Coalescing state: when the most recent push was a literal HTML append
-  // (`_o+="…";`), track the raw HTML so we can extend the last entry without
-  // re-parsing it out of the JS source. Reset whenever a non-literal part is
-  // pushed. Previously this used a regex over `last`, which CodeQL flagged as
-  // polynomial-redos — keeping the unstringified value side-by-side sidesteps
-  // both the perf risk and the alert.
-  lastLitHtml: string | null;
+  literal: string; // pending HTML for this output, quoted once when flushed
 }
 
-// Append a JS literal that adds a static HTML chunk to the active output var.
-// Coalesces with the previous chunk if it also appends a literal to the same
-// output var, keeping output compact.
-function emitLit(ctx: SSRGenCtx, html: string): void {
-  if (html === '') return;
-  const prefix = `${ctx.out}+=`;
-  if (ctx.lastLitHtml !== null) {
-    const merged = ctx.lastLitHtml + html;
-    ctx.parts[ctx.parts.length - 1] = `${prefix}${jsString(merged)};`;
-    ctx.lastLitHtml = merged;
-    return;
+// Flush before a dynamic statement or output switch. Quoting every static
+// prefix repeatedly would take quadratic work for long static stretches.
+function pushRaw(ctx: SSRGenCtx, code = ''): void {
+  if (ctx.literal) {
+    ctx.code += `${ctx.out}+=${jsString(ctx.literal)};`;
+    ctx.literal = '';
   }
-  ctx.parts.push(`${prefix}${jsString(html)};`);
-  ctx.lastLitHtml = html;
-}
-
-// Push a non-literal JS source fragment and invalidate the coalescing state.
-// Use this anywhere `ctx.parts.push(...)` would otherwise have been called for
-// non-literal code.
-function pushRaw(ctx: SSRGenCtx, code: string): void {
-  ctx.parts.push(code);
-  ctx.lastLitHtml = null;
+  ctx.code += code;
 }
 
 function buildSSRBody(node: ASTNode, ctx: SSRGenCtx): void {
   switch (node.type) {
     case 'text':
-      // `raw: true` declarations (DOCTYPE, etc.) bypass the escape.
-      emitLit(ctx, node.raw ? node.value : escapeHtml(node.value));
-      return;
-
     case 'comment':
-      emitLit(ctx, `<!--${node.value.replace(/--!?>/g, '--&gt;')}-->`);
+      ctx.literal += buildHtml(node);
       return;
 
     case 'expression': {
       // Reactive slot: wrapped in hydration markers so PR 4 can locate it.
       // _h.toHtml handles signal-accessor calls, branded HTML, arrays, and
       // primitive escaping in one place.
-      emitLit(ctx, '<!--[-->');
+      ctx.literal += '<!--[-->';
+      ctx.helpers?.add('toHtml');
       pushRaw(ctx, `${ctx.out}+=_h.toHtml(_v[${node.index}],${ctx.spans},${ctx.out}.length);`);
-      emitLit(ctx, '<!--]-->');
+      ctx.literal += '<!--]-->';
       return;
     }
 
@@ -1356,14 +1270,13 @@ function buildSSRBody(node: ASTNode, ctx: SSRGenCtx): void {
         emitCustomElement(node, ctx);
         return;
       }
-      emitLit(ctx, `<${node.tag}`);
+      ctx.literal += `<${node.tag}`;
       for (const a of node.attributes) emitSSRAttr(a, ctx, node);
       if (VOID.has(node.tag.toLowerCase())) {
-        emitLit(ctx, '/>');
+        ctx.literal += '/>';
         return;
       }
-      emitLit(ctx, '>');
-      if (node.preserveLeadingNewline) emitLit(ctx, '\n');
+      ctx.literal += node.preserveLeadingNewline ? '>\n' : '>';
       if (node.raw) {
         // Raw-text / RCDATA content is one text node: no hydration markers
         // (they would become literal text), and the whole content is coerced
@@ -1372,10 +1285,11 @@ function buildSSRBody(node: ASTNode, ctx: SSRGenCtx): void {
         // Static raw text is the author's own source (dynamic <script> content
         // is rejected), so it is emitted as written.
         if (node.raw === 'text' && !hasExpressionChild(node)) {
-          for (const ch of node.children) if (ch.type === 'text') emitLit(ctx, ch.value);
+          for (const ch of node.children) if (ch.type === 'text') ctx.literal += ch.value;
         } else {
           const parts = node.children.map((ch) => rawPart(ch, (i) => `_v[${i}]`));
           const spanArgs = `,undefined,${ctx.spans},${ctx.out}.length`;
+          ctx.helpers?.add('rawText');
           pushRaw(
             ctx,
             `${ctx.out}+=_h.rawText([${parts}]${node.raw === 'text' ? spanArgs : ',1'});`,
@@ -1384,7 +1298,7 @@ function buildSSRBody(node: ASTNode, ctx: SSRGenCtx): void {
       } else {
         for (const ch of node.children) buildSSRBody(ch, ctx);
       }
-      emitLit(ctx, `</${node.tag}>`);
+      ctx.literal += `</${node.tag}>`;
       return;
     }
   }
@@ -1394,6 +1308,7 @@ function buildSSRBody(node: ASTNode, ctx: SSRGenCtx): void {
 // child slot HTML into a separate string, and dispatch through _h.element. The
 // helper registers a renderer hook that @purityjs/ssr installs on import.
 function emitCustomElement(node: import('./ast.ts').ElementNode, ctx: SSRGenCtx): void {
+  ctx.helpers?.add('element');
   const id = ctx.counter++;
   const attrsVar = `_attrs${id}`;
   const slotVar = `_slot${id}`;
@@ -1408,7 +1323,6 @@ function emitCustomElement(node: import('./ast.ts').ElementNode, ctx: SSRGenCtx)
       continue;
     }
     if (a.kind === 'event') continue;
-    assertSafeName(a.name, 'attribute');
     assertSafeBinding(a.name, a.kind);
     if (a.kind === 'bool') {
       // Boolean attribute: resolve any signal-accessor function and
@@ -1419,16 +1333,10 @@ function emitCustomElement(node: import('./ast.ts').ElementNode, ctx: SSRGenCtx)
       // `disabled=""` — a silent hydration mismatch. With the !! coerce,
       // both sides agree: truthy → bare name, falsy → omitted.
       const bv = `_b${a.index}`;
-      pushRaw(
-        ctx,
-        `var ${bv}=_v[${a.index}];if(typeof ${bv}==='function')${bv}=${bv}();${attrsVar}[${jsString(a.name)}]=!!${bv};`,
-      );
+      pushRaw(ctx, readSSRValue(bv, a.index) + `${attrsVar}[${jsString(a.name)}]=!!${bv};`);
     } else {
       const val = `_v[${a.index}]`;
-      const resolved =
-        a.kind === 'dynamic' && URL_BINDINGS.has(a.name.toLowerCase())
-          ? safeBindingValue(a.name, `(typeof ${val}==='function'?${val}():${val})`)
-          : val;
+      const resolved = a.kind === 'dynamic' ? ssrBindingValue(a.name, val, ctx) : val;
       pushRaw(ctx, `${attrsVar}[${jsString(a.name)}]=${resolved};`);
     }
   }
@@ -1442,6 +1350,7 @@ function emitCustomElement(node: import('./ast.ts').ElementNode, ctx: SSRGenCtx)
   ctx.out = slotVar;
   ctx.spans = slotSpans;
   for (const ch of node.children) buildSSRBody(ch, ctx);
+  pushRaw(ctx);
   ctx.out = prevOut;
   ctx.spans = prevSpans;
 
@@ -1465,13 +1374,22 @@ function attrMarkup(a: import('./ast.ts').StaticAttribute): string {
   return a.value ? ` ${a.name}="${escapeAttr(a.value)}"` : ` ${a.name}`;
 }
 
+function readSSRValue(local: string, index: number): string {
+  return `var ${local}=_v[${index}];if(typeof ${local}==='function')${local}=${local}();`;
+}
+
+function ssrBindingValue(name: string, val: string, ctx: SSRGenCtx): string {
+  if (!URL_BINDINGS.has(name.toLowerCase())) return val;
+  ctx.needsUrl = true;
+  return safeBindingValue(name, `(typeof ${val}==='function'?${val}():${val})`);
+}
+
 function emitSSRAttr(a: AttributeNode, ctx: SSRGenCtx, node: import('./ast.ts').ElementNode): void {
   if (a.kind === 'static') {
-    emitLit(ctx, attrMarkup(a));
+    ctx.literal += attrMarkup(a);
     return;
   }
 
-  assertSafeName(a.name, 'attribute');
   assertSafeBinding(a.name, a.kind);
   const id = ctx.counter++;
   const av = `_av${id}`;
@@ -1510,9 +1428,8 @@ function emitSSRAttr(a: AttributeNode, ctx: SSRGenCtx, node: import('./ast.ts').
       // The remaining kinds read the current value (calling the accessor if
       // it's a function) and emit it as a quoted attribute. `bind` skips the
       // listener install — that's a hydration-time concern.
-      const resolved = URL_BINDINGS.has(a.name.toLowerCase())
-        ? safeBindingValue(a.name, `(typeof ${val}==='function'?${val}():${val})`)
-        : val;
+      const resolved = ssrBindingValue(a.name, val, ctx);
+      ctx.helpers?.add('toAttr');
       pushRaw(ctx, `var ${av}=_h.toAttr(${resolved});`);
       pushRaw(ctx, `if(${av}!==null)${ctx.out}+=${namePrefix}+(${av}===''?'':'="'+${av}+'"');`);
       return;
@@ -1520,7 +1437,7 @@ function emitSSRAttr(a: AttributeNode, ctx: SSRGenCtx, node: import('./ast.ts').
 
     case 'bool': {
       // Boolean attribute: present (no value) when truthy, absent otherwise.
-      pushRaw(ctx, `var ${av}=${val};if(typeof ${av}==='function')${av}=${av}();`);
+      pushRaw(ctx, readSSRValue(av, a.index));
       pushRaw(ctx, `if(${av})${ctx.out}+=${namePrefix};`);
       return;
     }
@@ -1561,7 +1478,7 @@ function emitGroupBindSSR(
   const gv = `_g${id}`;
   const qval = jsString(value);
   // Resolve the signal (call accessor if function) once.
-  pushRaw(ctx, `var ${gv}=${`_v[${a.index}]`};if(typeof ${gv}==='function')${gv}=${gv}();`);
+  pushRaw(ctx, readSSRValue(gv, a.index));
   const selected =
     type === 'radio'
       ? `${gv}===${qval}`

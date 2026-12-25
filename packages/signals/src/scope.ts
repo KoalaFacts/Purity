@@ -111,7 +111,10 @@ export function addDisposer(fn: () => void): void {
     } catch (err) {
       console.error('[Purity] Error during disposal:', err);
     }
-  } else (ctx.disposers ??= []).push(fn);
+  } else if (ctx.disposers) ctx.disposers.push(fn);
+  // A row usually owns just one effect. Start with that single entry rather
+  // than growing an empty array and retaining unused capacity for every row.
+  else ctx.disposers = [fn];
 }
 
 /**

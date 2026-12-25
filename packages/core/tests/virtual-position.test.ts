@@ -55,6 +55,26 @@ const rowsOf = (n: number, from = 0): Row[] =>
   Array.from({ length: n }, (_, i) => ({ id: from + i, label: `r${from + i}` }));
 
 describe('virtualEach() current position (SV2-008 slice 2)', () => {
+  it('shows the first window in the data flush after the empty viewport was measured', async () => {
+    const rows = state<Row[]>([]);
+    const { host, unmount } = renderRows(rows);
+    try {
+      await tick();
+      expect(texts(host)).toEqual([]);
+      for (const first of [1, 101]) {
+        rows(rowsOf(1000, first));
+        await tick();
+        expect(texts(host)[0]).toBe(`1. r${first}`);
+        expect(texts(host).length).toBeLessThan(100);
+        rows([]);
+        await tick();
+        expect(texts(host)).toEqual([]);
+      }
+    } finally {
+      unmount();
+    }
+  });
+
   it('passes a position accessor that follows keyed prepend and reverse', async () => {
     const rows = state<Row[]>(rowsOf(3, 1));
     const { host, renders, unmount } = renderRows(rows);

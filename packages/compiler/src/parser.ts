@@ -21,19 +21,24 @@ export { VOID_TAGS } from './ast.ts';
 const LT = 60; // <
 const GT = 62; // >
 const SLASH = 47; // /
-const BANG = 33; // !
 const DASH = 45; // -
 const EQ = 61; // =
 const QUOTE = 34; // "
 const APOS = 39; // '
-const AT = 64; // @
-const QMARK = 63; // ?
 const DOT = 46; // .
 const COLON = 58; // :
 const SPACE = 32;
 const TAB = 9;
 const NL = 10;
 const CR = 13;
+
+const bindingKinds = new Map<string, Exclude<AttributeNode['kind'], 'static'>>([
+  ['@', 'event'],
+  ['?', 'bool'],
+  ['.', 'prop'],
+  [':', 'reactive-prop'],
+  ['::', 'bind'],
+]);
 
 function isWhitespace(c: number): boolean {
   return c === SPACE || c === TAB || c === NL || c === CR;
@@ -84,7 +89,6 @@ class Parser {
   #strings: readonly string[];
   #strIdx = 0; // current string index
   #pos = 0; // position within current string
-  #exprIndex = 0; // next expression index
   // Namespace the current children are parsed in. Outside HTML, style/script/
   // title/textarea are foreign elements whose content is markup.
   #ns: Namespace = 'html';
@@ -105,9 +109,8 @@ class Parser {
 
   // Current char code, or -1 if at expression boundary or end
   #peek(): number {
-    const s = this.#strings[this.#strIdx];
-    if (this.#pos >= s.length) return -1;
-    return s.charCodeAt(this.#pos);
+    const s = this.#current();
+    return this.#pos < s.length ? s.charCodeAt(this.#pos) : -1;
   }
 
   #advance(): void {
@@ -120,44 +123,28 @@ class Parser {
 
   // Are we at the boundary between two template strings (expression position)?
   #atExprBoundary(): boolean {
-    return (
-      this.#pos >= this.#strings[this.#strIdx].length && this.#strIdx < this.#strings.length - 1
-    );
+    return this.#pos >= this.#current().length && this.#strIdx < this.#strings.length - 1;
   }
 
   // `/>` directly after the current position, within the same string segment.
   // A bare `/` starts literal text (e.g. `href=${base}/users`) and must not end
   // an unquoted value.
   #atSelfClosingSlash(): boolean {
-    const s = this.#current();
-    return (
-      this.#pos + 1 < s.length &&
-      s.charCodeAt(this.#pos) === SLASH &&
-      s.charCodeAt(this.#pos + 1) === GT
-    );
+    return this.#current().startsWith('/>', this.#pos);
   }
 
-  // Consume the expression boundary, returning the expression index
+  // The boundary after segment i always corresponds to expression i.
   #consumeExpr(): number {
-    const idx = this.#exprIndex++;
-    this.#strIdx++;
     this.#pos = 0;
-    return idx;
+    return this.#strIdx++;
   }
 
   #atEnd(): boolean {
-    return (
-      this.#strIdx >= this.#strings.length - 1 && this.#pos >= this.#strings[this.#strIdx].length
-    );
+    return this.#strIdx >= this.#strings.length - 1 && this.#pos >= this.#current().length;
   }
 
   #skipWhitespace(): void {
-    while (!this.#atEnd()) {
-      if (this.#atExprBoundary()) break;
-      const c = this.#peek();
-      if (c === -1 || !isWhitespace(c)) break;
-      this.#advance();
-    }
+    while (isWhitespace(this.#peek())) this.#advance();
   }
 
   // Read until a char code, returning the collected string
@@ -202,17 +189,12 @@ class Parser {
         const s = this.#current();
 
         // Closing tag — stop and let parent handle it
-        if (this.#pos + 1 < s.length && s.charCodeAt(this.#pos + 1) === SLASH) {
+        if (s.startsWith('</', this.#pos)) {
           break;
         }
 
         // Comment
-        if (
-          this.#pos + 3 < s.length &&
-          s.charCodeAt(this.#pos + 1) === BANG &&
-          s.charCodeAt(this.#pos + 2) === DASH &&
-          s.charCodeAt(this.#pos + 3) === DASH
-        ) {
+        if (s.startsWith('<!--', this.#pos)) {
           children.push(this.#parseComment());
           continue;
         }
@@ -224,7 +206,7 @@ class Parser {
         // document from a single `html\`\`` template). Without this we
         // fall through to `parseElement`, where `readName()` can't
         // consume `!` and `parseAttribute()` spins forever (no advance).
-        if (this.#pos + 1 < s.length && s.charCodeAt(this.#pos + 1) === BANG) {
+        if (s.startsWith('<!', this.#pos)) {
           children.push(this.#parseDeclaration());
           continue;
         }
@@ -242,28 +224,13 @@ class Parser {
   }
 
   #parseText(): ASTNode {
-    const s = this.#current();
-    const start = this.#pos;
-    while (this.#pos < s.length && s.charCodeAt(this.#pos) !== LT) {
-      this.#pos++;
-    }
-    const value = s.slice(start, this.#pos);
-    return { type: 'text', value };
+    return { type: 'text', value: this.#readUntil(LT) };
   }
 
   #parseDeclaration(): ASTNode {
-    // Skip `<!`
     this.#pos += 2;
-    const s = this.#current();
-    const start = this.#pos;
-    // Scan for `>` — declarations don't nest, so first `>` wins.
-    while (this.#pos < s.length && s.charCodeAt(this.#pos) !== GT) {
-      this.#pos++;
-    }
-    const body = s.slice(start, this.#pos);
-    if (this.#pos < s.length) this.#pos++; // consume `>`
-    // Re-emit as a raw text node — bytes flow through codegen unescaped
-    // so `<!doctype html>` survives intact. `raw` is the discriminator.
+    const body = this.#readUntil(GT);
+    if (this.#peek() === GT) this.#advance();
     return { type: 'text', value: `<!${body}>`, raw: true };
   }
 
@@ -296,32 +263,15 @@ class Parser {
     const tag = this.#readName();
     const attributes = this.#parseAttributes();
 
-    // Expression in attribute position, e.g. spread `<div ${attrs}>`.
-    // `parseAttributes()` stops at the boundary without consuming it; left
-    // alone, the `>` after the expression would never be consumed and the
-    // expression plus `>` would leak into the element's children. Spread
-    // attributes are not a supported binding form (there is no spread-
-    // attribute AST node), so we CONSUME the expression(s) and re-scan for
-    // any following attributes — which ARE preserved. `exprIndex` advances
-    // so later slots stay aligned. `skipWhitespace()` first so the boundary
-    // check isn't blocked by trailing whitespace inside the open tag.
-    this.#skipWhitespace();
-    while (this.#atExprBoundary()) {
-      this.#consumeExpr(); // drop the spread expression itself
-      // Keep any real attributes that follow the spread (e.g. `<div ${s} id="x">`).
-      for (const a of this.#parseAttributes()) attributes.push(a);
-      this.#skipWhitespace();
-    }
-
     // Self-closing or void? (whitespace already skipped above)
     let selfClosing = false;
-    if (!this.#atEnd() && !this.#atExprBoundary() && this.#peek() === SLASH) {
+    if (this.#peek() === SLASH) {
       selfClosing = true;
       this.#advance();
     }
 
     // Skip >
-    if (!this.#atEnd() && !this.#atExprBoundary() && this.#peek() === GT) {
+    if (this.#peek() === GT) {
       this.#advance();
     }
 
@@ -331,9 +281,8 @@ class Parser {
     // `</BR>` close tag and swallow following siblings as children. Custom
     // elements (which must contain a `-`) are never in VOID_TAGS, so the
     // lowercase doesn't affect them.
-    const isVoid = VOID_TAGS.has(tag.toLowerCase()) || selfClosing;
-
     const lower = tag.toLowerCase();
+    const isVoid = VOID_TAGS.has(lower) || selfClosing;
     const namespace = elementNamespace(this.#ns, lower, this.#parent?.[0], this.#parent?.[1]);
     // Only HTML-namespace elements are raw text. When unsure, treat content as
     // markup: SSR then escapes it, which is safe; misreading foreign content as
@@ -367,7 +316,7 @@ class Parser {
       this.#ns = outer;
       this.#parent = parent;
       // Consume closing tag </tag>
-      this.#consumeClosingTag(tag);
+      this.#consumeClosingTag(lower);
     }
 
     const element: ElementNode = { type: 'element', tag, attributes, children, isVoid };
@@ -404,17 +353,13 @@ class Parser {
   #consumeClosingTag(tag: string): void {
     const s = this.#current();
     // Expect </tagname>
-    if (
-      this.#pos + 1 < s.length &&
-      s.charCodeAt(this.#pos) === LT &&
-      s.charCodeAt(this.#pos + 1) === SLASH
-    ) {
+    if (s.startsWith('</', this.#pos)) {
       this.#pos += 2;
-      if (this.#readName().toLowerCase() !== tag.toLowerCase()) this.#mismatched = true;
+      if (this.#readName().toLowerCase() !== tag) this.#mismatched = true;
       // Skip whitespace
       this.#skipWhitespace();
       // Skip >
-      if (!this.#atEnd() && !this.#atExprBoundary() && this.#peek() === GT) {
+      if (this.#peek() === GT) {
         this.#advance();
       }
     }
@@ -426,11 +371,15 @@ class Parser {
     while (true) {
       this.#skipWhitespace();
 
-      if (this.#atEnd()) break;
-      if (this.#atExprBoundary()) break;
-
       const c = this.#peek();
-      if (c === GT || c === SLASH || c === -1) break;
+      if (c === GT || c === SLASH) break;
+      if (c === -1) {
+        if (!this.#atExprBoundary()) break;
+        // Unsupported spreads have no AST node. Consume their expression
+        // and continue parsing any following attributes in the same list.
+        this.#consumeExpr();
+        continue;
+      }
 
       attrs.push(this.#parseAttribute());
     }
@@ -440,24 +389,10 @@ class Parser {
 
   #parseAttribute(): AttributeNode {
     const s = this.#current();
-    const startPos = this.#pos;
-    const firstChar = s.charCodeAt(this.#pos);
-
     // Detect prefix: @event, ?bool, .prop, ::two-way, :one-way
-    let prefix = '';
-    if (firstChar === AT || firstChar === QMARK || firstChar === DOT) {
-      prefix = s[this.#pos];
-      this.#advance();
-    } else if (firstChar === COLON) {
-      // Check for :: (two-way) vs : (one-way)
-      if (this.#pos + 1 < s.length && s.charCodeAt(this.#pos + 1) === COLON) {
-        prefix = '::';
-        this.#pos += 2;
-      } else {
-        prefix = ':';
-        this.#advance();
-      }
-    }
+    const prefix = s.startsWith('::', this.#pos) ? '::' : s[this.#pos];
+    const kind = bindingKinds.get(prefix);
+    if (kind) this.#pos += prefix.length;
 
     // Read attribute name
     const name = this.#readName();
@@ -468,15 +403,15 @@ class Parser {
     // unrecognized character at attribute position (e.g. `<!doctype>`
     // mistakenly routed to parseElement before the declaration
     // handler shipped) would spin forever.
-    if (name === '' && prefix === '' && this.#pos === startPos) {
-      if (!this.#atEnd() && !this.#atExprBoundary()) this.#advance();
+    if (!name && !kind) {
+      this.#advance();
       return { kind: 'static', name: '', value: '' };
     }
 
     // Check for = (value assignment)
     this.#skipWhitespace();
 
-    if (this.#atEnd() || this.#atExprBoundary() || this.#peek() !== EQ) {
+    if (this.#peek() !== EQ) {
       // Boolean attribute with no value: <input disabled>
       return { kind: 'static', name, value: '' };
     }
@@ -487,12 +422,10 @@ class Parser {
     // Skip optional quote
     this.#skipWhitespace();
     let quoteChar = 0;
-    if (!this.#atEnd() && !this.#atExprBoundary()) {
-      const qc = this.#peek();
-      if (qc === QUOTE || qc === APOS) {
-        quoteChar = qc;
-        this.#advance();
-      }
+    const qc = this.#peek();
+    if (qc === QUOTE || qc === APOS) {
+      quoteChar = qc;
+      this.#advance();
     }
 
     // Check if value is an expression
@@ -509,7 +442,7 @@ class Parser {
       if (this.#atExprBoundary() || !closes) throw interpolatedAttrError(name);
       if (quoteChar) this.#advance();
 
-      return this.#classifyDynamicAttr(prefix, name, exprIdx);
+      return { kind: kind ?? 'dynamic', name, index: exprIdx };
     }
 
     // Static value
@@ -520,7 +453,7 @@ class Parser {
       // There is no concatenated-attribute AST node, so this is rejected
       // rather than emitting a truncated static attribute.
       if (this.#atExprBoundary()) throw interpolatedAttrError(name);
-      if (!this.#atEnd() && this.#peek() === quoteChar) {
+      if (this.#peek() === quoteChar) {
         this.#advance();
       }
     } else {
@@ -540,22 +473,5 @@ class Parser {
     }
 
     return { kind: 'static', name, value };
-  }
-
-  #classifyDynamicAttr(prefix: string, name: string, index: number): AttributeNode {
-    switch (prefix) {
-      case '@':
-        return { kind: 'event', name, index };
-      case '?':
-        return { kind: 'bool', name, index };
-      case '.':
-        return { kind: 'prop', name, index };
-      case ':':
-        return { kind: 'reactive-prop', name, index };
-      case '::':
-        return { kind: 'bind', name, index };
-      default:
-        return { kind: 'dynamic', name, index };
-    }
   }
 }

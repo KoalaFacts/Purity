@@ -4,7 +4,7 @@ AOT template compilation for Purity. Transforms `html` tagged templates at build
 
 ## What It Does
 
-- **Template AOT compile** — finds `html`...``in user source, parses via`@purityjs/compiler`(separate subpath — no runtime code), generates direct`document.createElement`calls (or string-builder factories on the SSR build path), replaces the template literal with compiled output, removes`html`from imports (dead code eliminated), auto-injects`import { watch as **purity_w** } from '@purityjs/core'` once per file
+- **Template AOT compile** — use the OXC module AST and `@purityjs/compiler` to replace tagged templates with client factories or SSR string builders. Link only the declared helpers. Strict AOT is the default.
 - **Server-module strip (ADR 0018)** — replaces `*.server.{ts,js,tsx,jsx}` files with `export {};` in client builds (`opts.ssr !== true`); SSR builds pass through unchanged. Default-on, opt out with `purity({ stripServerModules: false })`. Handler bodies + transitive imports (DB driver, secrets, API tokens) stop shipping to the browser.
 - **Smart serverAction strip (ADR 0043)** — for non-server-convention files: parses each user file with `oxc-parser`, finds `serverAction(url, handler)` calls (import-bound — direct, aliased, or namespace member), and replaces just the inline arrow/function-expression handler with a stub thrower. `.url` and `.invoke()` survive on the client; the handler body and its server-only imports are dropped via tree-shaking. Defense-in-depth on top of ADR 0018. Default-on, opt out with `purity({ stripServerActions: false })`. Cheap precheck: skip files that don't textually mention both `@purityjs/core` and `serverAction` so the parser cost is paid only on hits.
 - **File-system routing (ADR 0019)** — opt-in `routes: { dir }` (or `routes: true` for `pages/`). Scans the directory and exposes a virtual `purity:routes` module exporting a sorted `RouteEntry[]`. Convention: `index.ts` → `/`, `[id].ts` → `:id`, `[...slug].ts` → `*` splat, `_*` reserved (skipped). HMR-aware via `handleHotUpdate`.
@@ -21,6 +21,10 @@ AOT template compilation for Purity. Transforms `html` tagged templates at build
 ```
 src/
   index.ts                — plugin export, template extraction, compilation, routes wiring
+  static-bindings.ts      — fold literal client bindings and map remaining slots back to source
+  execution.ts            — opt-in client binding partitions from the parsed module and template
+  keyed-class.ts          — resolve selected state and keyed row expressions before lowering
+  numeric-kernel.ts       — lazy Wasm f64 arithmetic and equivalent JS fallback from one program
   routes.ts               — pure helpers: filename → pattern, sort, manifest codegen (ADR 0019)
   server-action-strip.ts  — oxc-parser-backed `serverAction()` body strip (ADR 0043)
 ```
@@ -31,9 +35,9 @@ src/
 - `createRoutesWiring(routes)` — per-instance file-system routing state and hooks (`configResolved` / `buildStart` / `resolveId` / `load` / `handleHotUpdate`); inert without the `routes` option
 - `transformModule(ctx, code, id, ssr, settings)` — the `transform` hook body: server-module strip, asset checks, serverAction strip, then the template AOT pass
 - `compileTemplates(source, id)` — collects `Edit[]` for each html``, hoist insert, and `html`import strip; defers all writes to`applyEdits`
-- `compileNestedTemplates(source, ctx)` — handles `html` inside `${...}` expressions
-- `extractTemplateLiteral(source, pos)` — extracts strings + expression sources
-- `extractExpression(source, start)` — handles nested braces, strings, templates
+- `collectHtmlTemplates(program)`, `renderTemplate` and `renderSpan` keep nested templates and source offsets aligned
+- `planBindings` uses `execution: 'js' | 'wasm'` for client creation and adoption. SSR and the default shared watcher stay independent of this option.
+- `keyedSelections` proves row identity and lexical bindings for client `each`, `virtualEach` and `list` calls. `keyedSelection: false` disables this default optimization. Check the template target before emitting writes and keep SSR out of the pass.
 - `findHtmlImportEdits(code)` — emits edits to drop `html` from `@purityjs/core` imports
 - `applyEdits(source, edits, lineStarts, id)` — applies sorted edits and emits the v3 sourcemap (`vlqEncode` for VLQ, `buildLineStarts` / `offsetToLineCol` for position math)
 

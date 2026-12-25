@@ -1,6 +1,14 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vite-plus/test';
-import { generate, generateHydrateLinked, generateSSR, parse } from '../src/index.ts';
+import {
+  countHydrationSlots,
+  generate,
+  generateHydrate,
+  generateHydrateLinked,
+  generateLinked,
+  generateSSR,
+  parse,
+} from '../src/index.ts';
 
 const immediate = (fn: () => void) => fn();
 const compile = (source: string) => new Function(`return ${source}`)();
@@ -9,6 +17,82 @@ const ssrHelpers = {
   toAttr: (value: unknown) => (value == null || value === false ? null : String(value)),
   mark: (value: string) => value,
 };
+
+describe('compiler linkage metadata', () => {
+  it('isolates the slot for standalone two-argument inflaters and empty ranges', () => {
+    const hydrate = compile(generateHydrate(parse(['<main>', '</main>'])));
+    for (const empty of [false, true]) {
+      const root = document.createElement('div');
+      root.innerHTML = `<main><!--[-->${empty ? '' : '<b>server</b>'}<!--]--></main>`;
+      const inflate = vi.fn((_value: unknown, target: DocumentFragment) => {
+        expect(target.nodeType).toBe(Node.DOCUMENT_FRAGMENT_NODE);
+        expect(target.textContent).toBe(empty ? '' : 'server');
+        target.textContent = 'updated';
+      });
+      hydrate(
+        [{ __purity_deferred__: true }],
+        immediate,
+        root,
+        inflate,
+        null,
+        null,
+        null,
+        undefined,
+        empty,
+      );
+      expect(inflate).toHaveBeenCalledOnce();
+      expect(root.innerHTML).toBe('<main><!--[-->updated<!--]--></main>');
+    }
+  });
+
+  it('preserves the string API when generators are used as callbacks', () => {
+    const templates = [parse(['<p>', '</p>']), parse(['<i>', '</i>'])];
+    const create: string[] = templates.map(generateLinked);
+    const server: string[] = templates.map(generateSSR);
+    for (const source of [...create, ...server]) expect(typeof source).toBe('string');
+    const literal = parse(['<b>__purity_url__ __purity_sw__</b>']);
+    expect(generate(literal)).toBe(generateLinked(literal));
+  });
+
+  it('distinguishes marker slots from raw content, bindings and opaque custom elements', () => {
+    const ast = parse([
+      '<section><a href=',
+      '>',
+      '</a><textarea>',
+      '</textarea><x-card><b>',
+      '</b></x-card></section>',
+    ]);
+    expect(countHydrationSlots(ast)).toBe(1);
+    const create = generateLinked(ast, { metadata: true });
+    expect(create.helpers).toEqual(new Set(['tmpl', 'url', 'sw', 'fl']));
+    expect(create.watch).toBe(true);
+    for (const sharedSlots of [false, true]) {
+      const deps = generateHydrateLinked(ast, { sharedSlots, metadata: true });
+      expect(deps.watch).toBe(true);
+      expect(deps.helpers).toEqual(new Set(['url', 'sw', 'fl', ...(sharedSlots ? ['hslot'] : [])]));
+    }
+    const server = generateSSR(ast, { metadata: true });
+    expect(server.helpers).toEqual(new Set(['mark', 'toHtml', 'toAttr', 'rawText', 'element']));
+  });
+
+  it('only reports real helper and watch references, including standalone bind watches', () => {
+    for (const [strings, watch] of [
+      [['<p>_h.toHtml _w __purity_url__ __purity_sw__</p>'], false],
+      [['<button @click=', '>__purity_hslot__</button>'], false],
+      [['<x-card .href=', '></x-card>'], true],
+      [['<input ::group=', '>'], true],
+    ] as const) {
+      const ast = parse(strings);
+      expect(countHydrationSlots(ast)).toBe(0);
+      const create = generateLinked(ast, { metadata: true });
+      const hydrate = generateHydrateLinked(ast, { sharedSlots: true, metadata: true });
+      for (const factory of [create, hydrate]) {
+        expect(factory.helpers.size).toBe(0);
+        expect(factory.watch).toBe(watch);
+      }
+    }
+  });
+});
 
 describe('extracted compiler', () => {
   it('lazily parses a dynamic single-root template and clones its root for each render', () => {
@@ -22,6 +106,26 @@ describe('extracted compiler', () => {
     expect(first).not.toBe(second);
     expect(create.mock.calls.filter(([name]) => name === 'template')).toHaveLength(1);
     create.mockRestore();
+  });
+
+  it('creates a static prototype only on first use and preserves the requested root shape', () => {
+    const ast = parse(['<article><b>42</b></article>']);
+    const create = vi.spyOn(document, 'createElement');
+    try {
+      const { code, helpers, watch } = generateLinked(ast, { metadata: true, cloneElement: true });
+      expect(watch).toBe(false);
+      expect(helpers.size).toBe(0);
+      const element = compile(code);
+      const fragment = compile(generate(ast));
+      expect(create).not.toHaveBeenCalled();
+      const first = element();
+      first.firstChild.remove();
+      expect(element().outerHTML).toBe('<article><b>42</b></article>');
+      expect(create.mock.calls.filter(([tag]) => tag === 'article')).toHaveLength(1);
+      expect(fragment()).toBeInstanceOf(DocumentFragment);
+    } finally {
+      create.mockRestore();
+    }
   });
 
   it('preserves adjacent dynamic text and multi-root fragments', () => {

@@ -16,7 +16,7 @@ async function runCase(options = {}) {
       throw new Error('transport failure');
     if (command === 'npm') {
       packages++;
-      return JSON.stringify({
+      const metadata = {
         version,
         gitHead:
           packages === (options.badPackage ?? 1)
@@ -24,7 +24,10 @@ async function runCase(options = {}) {
               ? undefined
               : (options.packageSha ?? sha)
             : sha,
-      });
+      };
+      return JSON.stringify(
+        options.npmRows === undefined ? metadata : Array(options.npmRows).fill(metadata),
+      );
     }
     if (command === 'gh' && args[0] === 'api')
       return (options.releases ?? []).map((release) => JSON.stringify(release)).join('\n');
@@ -64,6 +67,15 @@ test('publishes release only after every package origin and remote tag are verif
     '--generate-notes',
   ]);
   assert.ok(calls.findIndex((call) => call[1] === 'push') < calls.length - 1);
+});
+
+test('accepts exactly one registry record with npm 12 and refuses ambiguous results', async () => {
+  assert.equal((await runCase({ npmRows: 1 })).error, undefined);
+  for (const npmRows of [0, 2]) {
+    const { calls, error } = await runCase({ npmRows });
+    assert.match(error.message, /source/);
+    assert.ok(!calls.some((call) => ['tag', 'push', 'release'].includes(call[1])));
+  }
 });
 
 test('uses the prepared 0.5.0 release notes when creating the release', async () => {

@@ -16,7 +16,7 @@
     "directory": "packages/cli"
   },
   "bin": {
-    "purity": "./dist/index.js"
+    "purity": "dist/index.js"
   },
   "files": [
     "dist",

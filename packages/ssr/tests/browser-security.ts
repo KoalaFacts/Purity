@@ -5,6 +5,13 @@ import { component, resource, suspense } from '@purityjs/core';
 import { handleAction, serverAction } from '@purityjs/platform/actions';
 import { generate, generateHydrate, generateSSR, parse } from '@purityjs/compiler';
 import { browserEngines } from '../../../benchmark/tools/browser-engines.ts';
+import {
+  assertBindingRejected,
+  assertDenied,
+  assertDoctypeRejected,
+  assertInlineInert,
+  assertUntrustedCopy,
+} from '../../../scripts/security/controls.ts';
 import { isSSRHtml, markSSRHtml, valueToHtml } from '@purityjs/ssr/runtime';
 import {
   html,
@@ -100,9 +107,8 @@ try {
             : (await runtime.renderToStreamResponse(view, { doctype, nonce })).body;
         return new Response(body).text();
       };
-      await assert.rejects(
+      await assertDoctypeRejected(
         render('<!doctype html><script>globalThis.__purityDoctypeAttack=1</script>'),
-        /invalid doctype/,
       );
       assert.equal(viewCalls, 0, 'Invalid options must not start user code');
       for (const field of ['doctype', 'nonce'] as const) {
@@ -130,8 +136,8 @@ try {
   }
 
   for (const compile of [generate, generateHydrate, generateSSR]) {
-    assert.throws(() => compile(parse(['<script>', '</script>'])), /Unsafe dynamic binding/);
-    assert.throws(() => compile(parse(['<script .text=', '></script>'])), /Unsafe dynamic binding/);
+    assertBindingRejected(() => compile(parse(['<script>', '</script>'])));
+    assertBindingRejected(() => compile(parse(['<script .text=', '></script>'])));
   }
   await assert.rejects(
     renderToString(() => html`<script>${'\nglobalThis.__purityAttack=1\n'}</script>`),
@@ -161,7 +167,7 @@ try {
     valueToHtml: typeof valueToHtml;
   };
   for (const runtime of [{ isSSRHtml, markSSRHtml, valueToHtml }, cjs]) {
-    assert.equal(runtime.isSSRHtml(forged), false);
+    assertUntrustedCopy(runtime.isSSRHtml(forged));
     assert.equal(runtime.valueToHtml(forged), '[object Object]');
     assert.equal(
       runtime.valueToHtml(runtime.markSSRHtml('<strong>safe</strong>')),
@@ -327,11 +333,10 @@ try {
       );
       assert.equal(await page.locator('strong').textContent(), 'safe');
       await page.setContent(`<script>globalThis.__purityInlineFactory=${inlineFactory};</script>`);
-      assert.equal(
+      assertInlineInert(
         await page.evaluate(
           () => (globalThis as { __purityLiteralAttack?: number }).__purityLiteralAttack,
         ),
-        undefined,
       );
       const literalTitle = await page.evaluate(() => {
         const render = (
@@ -410,9 +415,8 @@ try {
             formPage.waitForURL(`${victimOrigin}/account`, { waitUntil: 'load' }),
             formPage.getByRole('button', { name: 'Submit' }).click(),
           ]);
-          assert.equal(blocked.status(), 403);
+          assertDenied(blocked.status(), writes);
           assert.equal(cookieSeen, true, 'Attack must include a real session cookie');
-          assert.equal(writes, 0, 'Cross-origin form must not reach the mutation');
           await formPage.goto(victimOrigin);
           const [accepted] = await Promise.all([
             formPage.waitForResponse((response) => response.url() === `${victimOrigin}/account`),

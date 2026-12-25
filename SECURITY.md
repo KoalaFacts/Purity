@@ -1,6 +1,13 @@
 # Security Policy
 
+Contributors should follow the [security engineering process](./docs/security-engineering.md)
+and the [framework security boundaries](./docs/security.md).
+
 ## Supported Versions
+
+Please report suspected issues in any version, including newer releases.
+The table lists explicit maintenance commitments. CI checks the current source
+and does not establish a backport commitment for other versions.
 
 | Version | Supported          |
 | ------- | ------------------ |
@@ -13,7 +20,7 @@ through [GitHub Security Advisories](https://github.com/KoalaFacts/Purity/securi
 with a detailed description of the issue, including:
 
 - A clear explanation of the vulnerability.
-- Steps to reproduce (proof-of-concept if possible).
+- A minimal reproduction using synthetic data, with credentials and personal information removed.
 - The affected versions and environment (OS, browser, runtime, etc.).
 - Any potential impact you have identified.
 

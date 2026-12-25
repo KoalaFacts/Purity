@@ -1,5 +1,8 @@
 # Security boundaries
 
+Contributors should follow the [security engineering process](./security-engineering.md)
+for review, testing and release decisions.
+
 ## Template data
 
 Generated JavaScript string literals escape HTML delimiters and Unicode line
@@ -130,6 +133,13 @@ Purity Edge application's request handler.
 
 ## Verification
 
+Run `npm run evaluate:security` for the offline [security evaluation](./security-engineering.md#security-evaluation)
+of detection, false alarms and repeatability on labelled outcomes.
+
+Run `npm run test:security` after building the affected packages for fast
+checks with synthetic negative controls. `npm run check:security` includes
+the dependency audit, a fresh build and the browser and adapter checks below.
+
 Run `npm run test:browser:security` for the built ESM/CommonJS and three-browser
 rendering checks. Compiler tests cover runtime, AOT, hydration, reactive updates,
 and allowed-value controls. Vite plugin tests inspect actual production outputs.
@@ -138,3 +148,6 @@ do not constitute a complete application security audit.
 
 Run `npm run test:security:requests` for generated Node adapter request-target,
 path traversal, and symlink/junction regressions. Both CI and publishing run it.
+
+Run `npm run test:browser:strict-aot-csp` for the packaged strict AOT and CSP
+checks. Both CI and publishing run them on Chromium, Firefox and WebKit.

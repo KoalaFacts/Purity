@@ -10,6 +10,7 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { tmpdir } from 'node:os';
 import type { BrowserType } from 'playwright';
 import { browserEngines } from '../../../benchmark/tools/browser-engines.ts';
+import { releaseDigest, verifyDigest } from '../../../scripts/release-digest.ts';
 
 const npmCli = process.env.npm_execpath;
 if (!npmCli) throw new Error('Run this check through npm run test:published-cli');
@@ -393,6 +394,15 @@ try {
       versions.set(pkg, version);
       integrities.set(pkg, integrity);
     }
+  }
+  if (process.env.PURITY_RELEASE_DIGEST !== undefined) {
+    assert(requestedVersion, 'Missing release version');
+    const report = [...versions].map(([name, version]) => ({
+      name,
+      version,
+      integrity: integrities.get(name)!,
+    }));
+    verifyDigest(releaseDigest(report, requestedVersion), process.env.PURITY_RELEASE_DIGEST);
   }
   console.log(
     `Published packages: ${[...versions].map(([pkg, version]) => `${pkg}@${version} (${integrities.get(pkg)!.slice(0, 18)}...)`).join(', ')}`,

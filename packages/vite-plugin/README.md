@@ -101,6 +101,14 @@ For remaining client slots, the compiler can identify inline functions and
 emit calls directly. Indexed selection attributes receive their initial
 literal value once. Unknown values and object keys retain runtime checks.
 
+For a simple element such as `<button>${() => count() * 2}</button>`,
+the compiler can prove that the getter produces a primitive and update the
+same text node directly. A client bundle using only these text slots can
+omit the code for replacing nodes, arrays and fragments. Returning `count()`
+directly or adding a TypeScript assertion still allows arbitrary values at
+runtime, so the compiler keeps the general slot helper in those cases.
+Use matching releases of the plugin, compiler and core for generated helpers.
+
 ## Group updates by dependency
 
 For views with independent reactive fields, opt into `purity({ execution: 'js' })`.

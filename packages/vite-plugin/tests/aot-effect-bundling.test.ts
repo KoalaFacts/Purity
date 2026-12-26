@@ -1,5 +1,6 @@
 // @vitest-environment jsdom
 import { resolve } from 'node:path';
+import { gzipSync } from 'node:zlib';
 import { build, type Plugin, type Rolldown } from 'vite';
 import { describe, expect, it, vi } from 'vite-plus/test';
 import { purity } from '../src/index.ts';
@@ -62,6 +63,38 @@ async function bundle(source: string, hydratable = false) {
 }
 
 describe('production AOT template effects', () => {
+  it('drops node replacement from a complete scalar-only counter bundle', async () => {
+    const source = (inline: boolean) => `
+      import { html } from '@purityjs/core/jit';
+      import { mount, state } from '@purityjs/core';
+      export const count = state(0);
+      const read = () => count() * 2;
+      export const start = root => mount(() => html\`<button @click=\${() => count(count() + 1)}>Count: \${${inline ? '() => count() * 2' : 'read'}}</button>\`, root);
+    `;
+    const general = await bundle(source(false));
+    const scalar = await bundle(source(true));
+    expect(general.transformed).toContain('swapSlot as');
+    expect(scalar.transformed).toContain('writeText as');
+    expect(scalar.transformed).not.toContain('swapSlot as');
+    expect(gzipSync(scalar.code).length).toBeLessThan(gzipSync(general.code).length);
+    for (const { app } of [general, scalar]) {
+      const host = document.createElement('div');
+      const mounted = app.start(host);
+      const button = host.querySelector('button')!;
+      const text = button.lastChild;
+      expect(button.textContent).toBe('Count: 0');
+      button.click();
+      await Promise.resolve();
+      expect(button.textContent).toBe('Count: 2');
+      expect(button.lastChild).toBe(text);
+      mounted.unmount();
+      app.count(5);
+      await Promise.resolve();
+      expect(button.textContent).toBe('Count: 2');
+      expect(host.childNodes).toHaveLength(0);
+    }
+  }, 30000);
+
   it('preserves the forms side-effect import in production bundles', async () => {
     const { app } = await bundle(`
       import '@purityjs/core/forms';

@@ -19,6 +19,51 @@ const ssrHelpers = {
 };
 
 describe('compiler linkage metadata', () => {
+  it('keeps each hydration holder independent across nested, empty and static ranges', () => {
+    const hydrate = compile(generateHydrate(parse(['<p>', '', '', '', '</p>'])));
+    const root = document.createElement('div');
+    root.innerHTML =
+      '<p><!--[--><!--[-->old<!--]--><!--]--><!--[--><!--]--><!--[-->server<!--]--><!--[-->last<!--]--></p>';
+    const node = document.createElement('em');
+    node.textContent = 'first';
+    let n = 0;
+    let rerun!: () => void;
+    hydrate(
+      [node, () => n, 'server', () => n + 1],
+      (effect: () => void) => {
+        rerun = effect;
+        effect();
+      },
+      root,
+    );
+    expect(root.textContent).toBe('first0server1');
+    const p = root.firstElementChild!;
+    const children = [...p.childNodes];
+    n++;
+    rerun();
+    expect(root.textContent).toBe('first1server2');
+    expect(p.querySelector('em')).toBe(node);
+    expect(children.every((child, i) => child === p.childNodes[i])).toBe(true);
+  });
+
+  it('keeps raw element observers and expression captures local to their element', async () => {
+    const parts = ['<div><textarea>A', '</textarea><textarea>B', '</textarea></div>'];
+    const render = compile(generate(parse(parts)));
+    const first = document.createTextNode('one');
+    const second = document.createTextNode('two');
+    const dispose: Array<() => void> = [];
+    const view = render([first, second], (effect: () => () => void) => dispose.push(effect()));
+    const contents = () => Array.from(view.children as HTMLCollection, (el) => el.textContent);
+    expect(contents()).toEqual(['Aone', 'Btwo']);
+    first.data = 'update';
+    await Promise.resolve();
+    expect(contents()).toEqual(['Aupdate', 'Btwo']);
+    for (const stop of dispose) stop();
+    second.data = 'after disposal';
+    await Promise.resolve();
+    expect(contents()).toEqual(['Aupdate', 'Btwo']);
+  });
+
   it('isolates the slot for standalone two-argument inflaters and empty ranges', () => {
     const hydrate = compile(generateHydrate(parse(['<main>', '</main>'])));
     for (const empty of [false, true]) {

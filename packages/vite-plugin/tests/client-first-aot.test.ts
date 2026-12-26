@@ -2,7 +2,7 @@
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 import { hydrate, mount, onDestroy, onDispose, state, watch } from '@purityjs/core';
 import { flattenValue, renderCompiledTemplateAot, swapSlot } from '@purityjs/core/runtime';
-import { safeUrl, template } from '@purityjs/core/csr-runtime';
+import { safeUrl, template, writeText } from '@purityjs/core/csr-runtime';
 import { markSSRHtml, valueToHtml } from '@purityjs/ssr/runtime';
 import { purity, type PurityPluginOptions } from '../src/index.ts';
 
@@ -21,6 +21,14 @@ function compile(code = source, options?: PurityPluginOptions) {
   return result.code;
 }
 
+function textSlot(getter: string) {
+  return (
+    "import { html } from '@purityjs/core/jit'; export const make = (value) => html`<p>${" +
+    getter +
+    '}</p>`;'
+  );
+}
+
 function moduleBody(compiled: string) {
   return compiled.replace(/^\s*import .+$/gm, '').replace(/\bexport /g, '');
 }
@@ -29,12 +37,13 @@ function execute(code: string): (...values: any[]) => Node {
   const body = moduleBody(compile(code));
   return new Function(
     '__purity_watch__',
+    '__purity_tx__',
     '__purity_fl__',
     '__purity_sw__',
     '__purity_url__',
     '__purity_tmpl__',
     `${body}\nreturn make;`,
-  )(watch, flattenValue, swapSlot, safeUrl, template);
+  )(watch, writeText, flattenValue, swapSlot, safeUrl, template);
 }
 
 function executeHydratable(code: string): (...values: any[]) => Node {
@@ -98,6 +107,120 @@ describe('client-first AOT build contract', () => {
     const paragraph = execute(code)();
     expect(paragraph).toBeInstanceOf(HTMLParagraphElement);
     expect(paragraph.textContent).toBe('Hello world!');
+  });
+
+  it.each([
+    '() => value() * 2',
+    '() => "n=" + value()',
+    '() => value() === 1',
+    '() => !value()',
+    '() => `value=${value()}`',
+    '() => value() ? 1n : null',
+    '() => (value() * 2 as number) satisfies number',
+    '() => (value() + 1)!',
+  ])('omits the node swapper for scalar text from %s', (getter) => {
+    const code = textSlot(getter);
+    const output = compile(code);
+    expect(output).toContain('watchEffectInternal as __purity_watch__');
+    expect(output).not.toContain('__purity_sw__');
+    expect(compile(code, { hydratable: true })).toContain('swapSlot as __purity_sw__');
+  });
+
+  it.each([
+    '() => value()',
+    '() => value() as string',
+    '() => String(value())',
+    '() => value() ? 1 : other()',
+    '() => value() && other()',
+    '() => value() ?? 0',
+    '() => tag`value=${value()}`',
+    '() => /pattern/',
+    'async () => value() + 1',
+    'function* () { yield 1 }',
+  ])('retains general slot handling for %s', (getter) => {
+    expect(compile(textSlot(getter))).toContain('swapSlot as __purity_sw__');
+  });
+
+  it('keeps parser-created placeholders, raw content and attributes on their existing paths', () => {
+    const code =
+      "import { html } from '@purityjs/core/jit'; export const make = (n) => html`<div title=${() => n() + 1}><b>${() => n() * 2}</b><textarea>${() => n() - 1}</textarea></div>`;";
+    const output = compile(code);
+    expect(output).not.toContain('writeText as');
+    expect(output).toContain('swapSlot as');
+    expect(output).toContain('flattenValue as');
+    const make = execute(code);
+    const host = render(() => make(() => 3));
+    expect(host.querySelector('div')!.title).toBe('4');
+    expect(host.querySelector('b')!.textContent).toBe('6');
+    expect(host.querySelector('textarea')!.value).toBe('2');
+  });
+
+  it('keeps dynamic interpolation text inert even with a shadowed String binding', () => {
+    const make = execute(
+      "const String = () => 'shadow';\n" + textSlot('() => `<b>${value()}</b>`'),
+    );
+    const host = render(() => make(() => 'item'));
+    expect(host.textContent).toBe('<b>item</b>');
+    expect(host.querySelector('b')).toBeNull();
+  });
+
+  it('updates primitive slots in order and skips equal writes on shared invalidation', async () => {
+    const code =
+      "import { html } from '@purityjs/core/jit'; export const make = (read) => html`<p>${() => read(1) % 2}${() => read(2) === 3}${() => read(3) ? null : 0n}</p>`;";
+    expect(compile(code)).not.toContain('__purity_sw__');
+    const make = execute(code);
+    const value = state(1);
+    const read = vi.fn((_slot: number) => value());
+    const host = render(() => make(read));
+    const paragraph = host.firstElementChild!;
+    const [first, second, third] = paragraph.childNodes;
+    expect(paragraph.textContent).toBe('1');
+    const writes: Node[] = [];
+    const observer = new MutationObserver((records) =>
+      writes.push(...records.map((r) => r.target)),
+    );
+    observer.observe(paragraph, { characterData: true, subtree: true });
+    try {
+      value(3);
+      await Promise.resolve();
+      expect(paragraph.textContent).toBe('1true');
+      expect(writes.concat(observer.takeRecords().map((r) => r.target))).toEqual([second]);
+      expect(read.mock.calls).toEqual([[1], [2], [3], [1], [2], [3]]);
+      first.nodeValue = 'edited';
+      value(5);
+      await Promise.resolve();
+      expect(paragraph.textContent).toBe('1');
+      value(0);
+      await Promise.resolve();
+      expect(paragraph.textContent).toBe('00');
+      expect(paragraph.childNodes[0]).toBe(first);
+      expect(paragraph.childNodes[1]).toBe(second);
+      expect(paragraph.childNodes[2]).toBe(third);
+    } finally {
+      observer.disconnect();
+    }
+  });
+
+  it('retains node and array transitions beside direct text after constant folding', async () => {
+    const code =
+      "import { html } from '@purityjs/core/jit'; export const make = (n, child) => html`<p>${'label:'}${() => n() + 1}${() => child()}</p>`;";
+    expect(compile(code)).toContain('swapSlot as __purity_sw__');
+    const make = execute(code);
+    const value = state(0);
+    const node = document.createElement('b');
+    node.textContent = 'bold';
+    const child = state<unknown>(node);
+    const host = render(() => make(value, child));
+    expect(host.querySelector('b')).toBe(node);
+    expect(host.textContent).toBe('label:1bold');
+    value(1);
+    child(['<b>', node, '!']);
+    await Promise.resolve();
+    expect(host.textContent).toBe('label:2<b>bold!');
+    expect(host.querySelectorAll('b')).toHaveLength(1);
+    child(false);
+    await Promise.resolve();
+    expect(host.textContent).toBe('label:2');
   });
 
   it('compacts mixed slots without changing call order, nested updates or events', async () => {

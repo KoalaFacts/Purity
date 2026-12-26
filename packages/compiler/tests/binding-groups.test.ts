@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vite-plus/test';
-import { generateHydrateLinked, generateLinked, parse } from '../src/index.ts';
+import { generateHydrateLinked, generateLinked, hydrationSlotHelper, parse } from '../src/index.ts';
 
 // Exercise generated factories independently of the runtime scheduler. The
 // helpers here only handle the single-root, single-text-slot fixtures below.
@@ -13,8 +13,7 @@ function mount(code: string, values: unknown[], host?: HTMLElement) {
   const factory = new Function(
     '__purity_sw__',
     '__purity_tmpl__',
-    '__purity_hslot__',
-    `return ${code}`,
+    `${hydrationSlotHelper}return ${code}`,
   )(
     (text: Text, value: unknown) => {
       text.data = String(value);
@@ -24,10 +23,6 @@ function mount(code: string, values: unknown[], host?: HTMLElement) {
       const t = document.createElement('template');
       t.innerHTML = html;
       return () => t.content.firstChild!.cloneNode(true);
-    },
-    (open: Comment, slots: unknown[], index: number) => {
-      const text = open.nextSibling!;
-      return [text.nextSibling, slots[index], typeof slots[index] === 'function', text];
     },
   );
   const result = factory(values, watch, host);

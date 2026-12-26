@@ -15,6 +15,18 @@ const counter = (await readFile(resolve(import.meta.dirname, 'counter.ts'), 'utf
   '\r\n',
   '\n',
 );
+// Both buttons show twice the count. Only the inline getter exposes its
+// primitive result to the template compiler.
+const doubled = '() => count() * 2';
+function doubledCounter(inline: boolean) {
+  const init = 'const count = state(0);';
+  const slot = '${count}';
+  assert(counter.includes(init) && counter.includes(slot), 'Counter fixture changed');
+  return counter
+    .replace(init, inline ? init : `${init}\nconst read = ${doubled};`)
+    .replace(slot, '${' + (inline ? doubled : 'read') + '}');
+}
+
 const fixtures = [
   {
     name: 'static',
@@ -38,6 +50,8 @@ const fixtures = [
   },
   { name: 'reactive-counter', source: counter },
   { name: 'reactive-counter-prefix-collision', source: `// __purity_comment\n${counter}` },
+  { name: 'doubled-counter-named-getter', source: doubledCounter(false) },
+  { name: 'doubled-counter-inline-getter', source: doubledCounter(true) },
 ];
 
 const sha256 = (value: string | Buffer): string => createHash('sha256').update(value).digest('hex');
@@ -51,9 +65,19 @@ const packageVersion = async (name: string): Promise<string> => {
 const git = (...args: string[]): string =>
   execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
 
+const args = process.argv.slice(2);
+const verify = args[0] === '--verify';
+if (verify) args.shift();
+assert(
+  args.length === 0 || (args.length === 2 && args[0] === '--out'),
+  'Use [--verify] [--out <file>]',
+);
 const measurements = [];
+const profiles: string[] = [];
+const payloads = new Map<string, string>();
 for (const fixture of fixtures) {
   let transformed = false;
+  let importsSwapSlot = false;
   const input: Plugin = {
     name: 'purity-aot-pruning-input',
     resolveId(id) {
@@ -69,6 +93,7 @@ for (const fixture of fixtures) {
     transform(code, id) {
       if (resolve(id.split('?')[0]!) !== entry) return;
       transformed = true;
+      importsSwapSlot = /\bswapSlot\s+as\s+__purity\d*_sw__/.test(code);
       assert.match(code, /__purity\d*_tpl_/);
       assert.doesNotMatch(code, /html`/);
     },
@@ -96,6 +121,11 @@ for (const fixture of fixtures) {
   assert.equal(chunks.length, result.output.length, 'Unexpected non-JavaScript asset');
   assert.equal(chunks[0].dynamicImports.length, 0, 'A fixture must not hide lazy payload');
   const code = chunks[0].code;
+  if (verify && fixture.name.startsWith('doubled-counter-')) {
+    const profile = `counter-doubled-${fixture.name.slice('doubled-counter-'.length)}-aot`;
+    profiles.push(profile);
+    payloads.set(`/${profile}/entry.js`, code);
+  }
   const bytes = Buffer.from(code);
   const signalRenderedBytes = Object.entries(chunks[0].modules)
     .filter(([id]) => id.replaceAll('\\', '/').includes('/packages/signals/'))
@@ -110,10 +140,12 @@ for (const fixture of fixtures) {
       params: { [constants.BROTLI_PARAM_QUALITY]: 11 },
     }).length,
     signalRenderedBytes,
+    importsSwapSlot,
     containsUnsafeUrlValidator: code.includes('Unsafe URL binding'),
   });
 }
 
+if (verify) assert.equal(profiles.length, 2);
 const report = {
   schemaVersion: 1,
   gap: 'SV2-015',
@@ -139,9 +171,12 @@ const report = {
     hydratable: false,
   },
   measurements,
+  verification: verify
+    ? await (
+        await import('./verify.ts')
+      ).verifyProfiles(root, resolve(root, 'benchmark/dist/bundle-size'), profiles, payloads)
+    : undefined,
 };
-const args = process.argv.slice(2);
-assert(args.length === 0 || (args.length === 2 && args[0] === '--out'), 'Use --out <file>');
 const json = `${JSON.stringify(report, null, 2)}\n`;
 if (args.length === 2) await writeFile(args[1]!, json, 'utf8');
 else process.stdout.write(json);

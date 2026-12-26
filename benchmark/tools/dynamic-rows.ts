@@ -1,6 +1,7 @@
 // SV2-008, SV2-015. Run node benchmark/tools/dynamic-rows.ts after building
 // packages. Use --save <app.js> before changing packages, then --before
 // <app.js> for interleaved trials. --measure times only the current build.
+// --clear compares full and windowed tables separately on the current build.
 import assert from 'node:assert/strict';
 import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
@@ -18,8 +19,11 @@ const { values } = parseArgs({
     save: { type: 'string' },
     measure: { type: 'boolean' },
     layout: { type: 'boolean', default: false },
+    clear: { type: 'boolean', default: false },
   },
 });
+if (values.clear && (values.before || values.save))
+  throw Error('Use --clear separately from --before and --save');
 const result = await build({
   configFile: false,
   envDir: false,
@@ -27,7 +31,14 @@ const result = await build({
   mode: 'production',
   logLevel: 'warn',
   plugins: [purity()],
-  build: { write: false, rolldownOptions: { input: resolve(app, 'app.ts') } },
+  build: {
+    write: false,
+    rolldownOptions: {
+      input: values.clear
+        ? resolve(import.meta.dirname, 'fixtures/clear-rows.ts')
+        : resolve(app, 'app.ts'),
+    },
+  },
 });
 assert(!Array.isArray(result) && 'output' in result);
 const [chunk] = result.output;
@@ -116,20 +127,30 @@ async function trial({ size, layout }: { size: number; layout: boolean }) {
 }
 
 type Timing = Awaited<ReturnType<typeof trial>>['timing'];
+
+function medians<T extends Record<string, number>>(runs: T[]) {
+  const result: Record<string, number> = {};
+  for (const key of Object.keys(runs[0])) {
+    const times = runs.map((run) => run[key]).sort((a, b) => a - b);
+    result[key] = Number(times[runs.length >> 1].toFixed(2));
+  }
+  return result;
+}
+
 const browser = await chromium.launch();
 try {
   const page = await browser.newPage();
   const errors: Error[] = [];
   page.on('pageerror', (error) => errors.push(error));
   const origin = 'https://purity.test/';
-  let code: string;
+  let code = chunk.code;
   await page.route('**/*', (route) => {
     const url = route.request().url();
     if (url === origin)
       return route.fulfill({
         contentType: 'text/html',
         headers: { 'Content-Security-Policy': "script-src 'self'" },
-        body: html,
+        body: values.clear ? '<!doctype html><script type="module" src="/app.ts"></script>' : html,
       });
     if (url === origin + 'app.ts')
       return route.fulfill({ contentType: 'text/javascript', body: code });
@@ -137,35 +158,59 @@ try {
       return route.fulfill({ contentType: 'text/css', body: '' });
     return route.abort();
   });
-  const samples = values.measure || values.before || values.layout ? 9 : 0;
-  console.log({ chromium: browser.version(), samples, layout: values.layout, paint: false });
-  for (const size of [1000, 10000]) {
-    let expectedLabels: string | undefined;
-    const runs = variants.map((variant) => ({ ...variant, timings: [] as Timing[] }));
-    // Fresh documents reset row IDs, random seed and the template factory.
-    // Skip the first pair, then alternate the order to limit drift.
+  const samples = values.measure || values.before || values.layout || values.clear ? 9 : 0;
+  if (values.clear) {
+    type Probe = typeof import('./fixtures/clear-rows.ts').clearRows;
+    const results = [false, true].map((windowed) => ({
+      windowed,
+      runs: [] as Awaited<ReturnType<Probe>>[],
+    }));
     for (let i = 0; i <= samples; i++) {
-      for (const run of i % 2 ? runs.toReversed() : runs) {
-        code = run.code;
+      for (const { runs, windowed } of i % 2 ? results.toReversed() : results) {
         await page.goto(origin);
-        const { labels, timing } = await page.evaluate(trial, { size, layout: values.layout });
+        const run = await page.evaluate(
+          (mode) => (window as unknown as { clearRows: Probe }).clearRows(mode),
+          windowed,
+        );
         assert.deepEqual(errors, []);
-        expectedLabels ??= labels;
-        assert(labels === expectedLabels, 'Generated labels differ between trials');
-        if (i) run.timings.push(timing);
+        if (i) runs.push(run);
       }
     }
-    if (!samples) {
-      console.log(`Verified ${size} rows`);
-      continue;
+    for (const { windowed, runs } of results) {
+      console.log({
+        chromium: browser.version(),
+        samples,
+        windowed,
+        layout: true,
+        paint: false,
+        ...medians(runs),
+      });
     }
-    for (const { name, code, timings } of runs) {
-      const medians: Record<string, number> = {};
-      for (const key of Object.keys(timings[0]) as (keyof Timing)[]) {
-        const times = timings.map((t) => t[key]).sort((a, b) => a - b);
-        medians[key] = Number(times[samples >> 1].toFixed(2));
+  } else {
+    console.log({ chromium: browser.version(), samples, layout: values.layout, paint: false });
+    for (const size of [1000, 10000]) {
+      let expectedLabels: string | undefined;
+      const runs = variants.map((variant) => ({ ...variant, timings: [] as Timing[] }));
+      // Fresh documents reset row IDs, random seed and the template factory.
+      // Skip the first pair, then alternate the order to limit drift.
+      for (let i = 0; i <= samples; i++) {
+        for (const run of i % 2 ? runs.toReversed() : runs) {
+          code = run.code;
+          await page.goto(origin);
+          const { labels, timing } = await page.evaluate(trial, { size, layout: values.layout });
+          assert.deepEqual(errors, []);
+          expectedLabels ??= labels;
+          assert(labels === expectedLabels, 'Generated labels differ between trials');
+          if (i) run.timings.push(timing);
+        }
       }
-      console.log({ name, size, gzip: gzipSync(code, { level: 9 }).length, ...medians });
+      if (!samples) {
+        console.log(`Verified ${size} rows`);
+        continue;
+      }
+      for (const { name, code, timings } of runs) {
+        console.log({ name, size, gzip: gzipSync(code, { level: 9 }).length, ...medians(timings) });
+      }
     }
   }
   await page.close();

@@ -236,6 +236,31 @@ The [virtual list](../../benchmark/apps/purity/virtual.ts) shares one position i
 
 The [virtual browser check](../../benchmark/tools/virtual-browser-check.ts) exercised Chromium 159, Firefox 159 and WebKit 27.2. With 10,000 rows all three showed 18 initial rows and reached position 9,999. Switching by keyboard updated two ARIA attributes and preserved focus. Selection survived scrolling away and back, and retired nodes received no later writes. Multi-root reorders also passed the forced fragment fallback. Server rendering still emits the full list.
 
+## 11. Clear a large table and release retired rows
+
+**SV2-008, SV2-015.** A list directly owned by a mounted component can retire its initial row roots on its first structural change. The component keeps the anchor and its static siblings. A shorter-lived watch can stop while its DOM remains mounted, so it keeps the original component snapshot. Lists inside separate branch scopes are outside this retention result.
+
+The [memory check](../../benchmark/tools/memory-leak-check.ts) holds the mount handle and data source across a forced collection after clearing 10,000 initially mounted rows. Against `6984dcf`, retained row elements fell from **10,000 to zero**. Refilling and unmounting succeeded. The positive control detected all ten deliberately retained mounts.
+
+For more than 32 entries, the list checks every root in DOM order before calling `replaceChildren`. A foreign node in the middle, even one substituted for a row, forces individual removal. A root list populated after mount can also use a single native removal on unmount after the component detaches its anchor.
+
+The [dynamic table check](../../benchmark/tools/dynamic-rows.ts) with `--before` and `--layout` compared the same production app with `6984dcf` in Chromium 159.0.8154.6. After one warmup pair, nine alternating pairs gave medians of 124.2 → 120.8 ms for clear after the 10,000-row sequence and 9.0 → 10.9 ms at 1,000. The sequence removes one selected row before clear. The app grew from 6,875 to 6,936 B gzip.
+
+A separate create-then-clear probe with exactly 10,000 rows and 13 alternating pairs measured 107.7 → 107.2 ms with layout and 9.5 → 11.0 ms without layout. Checking ownership has a cost. These measurements give no reliable speedup for clearing a fully laid-out ordinary table.
+
+In a separate nine-pair root teardown probe on 10,000 four-cell rows, mounting empty and then populating reduced the median direct unmount from 149.9 to 118.8 ms including layout. All 10,000 disposers ran exactly once. Starting full kept the per-node path and measured 148.9 → 128.1 ms with overlapping interquartile ranges. Treat that variation as noise.
+
+### Limit the number of mounted rows when the application allows it
+
+Run `node benchmark/tools/dynamic-rows.ts --clear` after building the packages. The [fixture](../../benchmark/tools/fixtures/clear-rows.ts) uses identical data, four-cell rows, 32 px row height and a 320 px scrollport on the same build. It verifies visibility at both ends, clears at the bottom, checks disposal and scroll extent, then refills at the top and unmounts. The medians below cover nine alternating pairs after one warmup pair. They include synchronous layout and exclude paint.
+
+| Renderer      | Rows at bottom |     Create |    Clear |   Refill |  Unmount |
+| ------------- | -------------: | ---------: | -------: | -------: | -------: |
+| `each`        |         10,000 | 1,017.1 ms | 107.8 ms | 946.8 ms | 121.5 ms |
+| `virtualEach` |             18 |     5.5 ms |   1.3 ms |   3.8 ms |   0.6 ms |
+
+Windowing already existed and remains opt-in. It reduces the DOM available to browser search, printing and accessibility tools. Keep `each` when every row must remain in the document. The data index for a virtual list still depends on the number of source rows.
+
 ## Limits
 
 The scheduler and longest increasing subsequence strategy are unchanged. List reconciliation reuses the input offsets for the subsequence calculation and shares node replacement across slots, branches and lists. Further streaming optimizations depend on profiling. Event replay and a public selection API remain open design questions.

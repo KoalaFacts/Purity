@@ -16,6 +16,7 @@ import {
   pushContext,
   watch,
 } from '@purityjs/signals';
+import { detachNodes } from './control/nodes.ts';
 
 /**
  * A zero-argument function that returns a DOM subtree.
@@ -272,9 +273,7 @@ export function unmountContext(
 
   const nodes = ctx.nodes;
   if (nodes) {
-    if (!keepHostDOM) {
-      for (let i = 0; i < nodes.length; i++) (nodes[i] as ChildNode).remove();
-    }
+    if (!keepHostDOM) detachNodes(nodes);
     // A disconnected custom element keeps its DOM, not stale owner references.
     ctx.nodes = null;
   }

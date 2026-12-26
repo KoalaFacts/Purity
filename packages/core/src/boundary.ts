@@ -21,6 +21,7 @@ import {
   pushContext,
 } from '@purityjs/signals';
 import { scheduleMountCallbacks, unmountContext } from './component.ts';
+import { detachNodes } from './control/nodes.ts';
 import { ENABLE_SSR, isHydratingPassive, type RawTextSpan, withHydrationHook } from './hooks.ts';
 import { HostedContext } from './hosted-context.ts';
 import type { DeferredTemplate, HydrateFactory } from './runtime/hydrate-runtime.ts';
@@ -37,10 +38,6 @@ type HydrateHelpers = {
 
 const runWithHydration = <T>(fn: () => T, active: boolean): T =>
   withHydrationHook ? withHydrationHook(fn, active) : fn();
-
-const detachNodes = (nodes: Node[]): void => {
-  for (let i = 0; i < nodes.length; i++) (nodes[i] as ChildNode).remove();
-};
 
 const insertContent = (content: unknown, before: Node): Node[] => {
   if (content == null) return [];

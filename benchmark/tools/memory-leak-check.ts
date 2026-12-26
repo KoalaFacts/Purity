@@ -155,6 +155,14 @@ try {
   if (process.env.GITHUB_STEP_SUMMARY) {
     await appendFile(process.env.GITHUB_STEP_SUMMARY, '### Purity memory retention\n\n');
   }
+  const size = 10_000;
+  await page.evaluate((count) => window.__purityMemoryProbe.clearMounted(count), size);
+  const cleared = await snapshot();
+  console.log(`Clear while mounted: retained ${cleared.retainedRows}/${size} rows`);
+  await page.evaluate(() => window.__purityMemoryProbe.refillAndUnmount());
+  assert.equal(cleared.retainedRows, 0, 'Active list retained its initial row DOM after clear');
+  await page.evaluate(() => window.__purityMemoryProbe.reset());
+
   for (const scenario of ['keyed', 'virtual'] as const) {
     await runBatch(page, scenario, 20);
     await page.evaluate(() => window.__purityMemoryProbe.reset());

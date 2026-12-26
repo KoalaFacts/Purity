@@ -6,8 +6,8 @@
 // ---------------------------------------------------------------------------
 
 import {
+  addDisposer,
   getCurrentContext,
-  type Scope,
   state,
   type StateAccessor,
   watchEffectInternal,
@@ -23,13 +23,12 @@ import {
   type RowOps,
   reconcileEach,
   registerEachAutoDispose,
+  renderEach,
   replaceOwnedNodes,
   trackEntry,
 } from './control.ts';
 import { warnDuplicateKey } from './control/keys.ts';
-import { captureHydratingEach, ENABLE_SSR, isHydratingPassive, type SSRHtml } from './hooks.ts';
-import { ssrControls } from './control/dispatch.ts';
-import { getSSRRenderContext } from './ssr/state.ts';
+import type { SSRHtml } from './hooks.ts';
 
 interface EachWindowRange {
   start: number;
@@ -79,7 +78,9 @@ class EachWindowHeightIndex {
       items.push(input[i]);
       indices.push(i);
     }
-    for (const [key, height] of this.#measured) if (positions.has(key)) measured.set(key, height);
+    if (keys.length) {
+      for (const [key, height] of this.#measured) if (positions.has(key)) measured.set(key, height);
+    }
 
     this.#keys = keys;
     this.#positions = positions;
@@ -155,12 +156,12 @@ class EachWindowHeightIndex {
     if (index === undefined || !Number.isFinite(value) || value <= 0) return false;
 
     const height = Math.max(1, value);
-    const wasMeasured = this.#measured.has(key);
-    const previous = this.#measured.get(key) ?? this.#estimatedHeight;
-    if (wasMeasured && Math.abs(height - previous) < 0.5) return false;
-    let node = index + 1;
-    const delta = height - previous;
-    if (Math.abs(delta) >= 0.5) {
+    const previous = this.#measured.get(key);
+    const delta = height - (previous ?? this.#estimatedHeight);
+    const changed = Math.abs(delta) >= 0.5;
+    if (previous !== undefined && !changed) return false;
+    if (changed) {
+      let node = index + 1;
       const tree = (this.#tree ??= this.#buildTree());
       while (node < tree.length) {
         tree[node] += delta;
@@ -182,7 +183,7 @@ class EachWindowHeightIndex {
       this.#estimateLocked = true;
       if (estimateChanged) this.#rebuildTree();
     }
-    return Math.abs(delta) >= 0.5 || estimateChanged;
+    return changed || estimateChanged;
   }
 }
 
@@ -245,37 +246,24 @@ function getEachWindowRange(
   viewport: EachScrollViewport,
   heights: EachWindowHeightIndex,
 ): EachWindowRange {
-  let viewportStart: number;
-  let viewportEnd: number;
-  let spacerPosition: number;
-
-  if ('nodeType' in viewport) {
-    const bounds = viewport.getBoundingClientRect();
-    const scrollTop = viewport.scrollTop;
-    spacerPosition =
-      topSpacer.getBoundingClientRect().top - bounds.top - viewport.clientTop + scrollTop;
-    viewportStart = scrollTop;
-    viewportEnd = scrollTop + viewport.clientHeight;
-  } else {
-    const scrollTop = viewport.scrollY || viewport.document.documentElement.scrollTop;
-    spacerPosition = topSpacer.getBoundingClientRect().top + scrollTop;
-    viewportStart = scrollTop;
-    viewportEnd =
-      scrollTop +
-      (viewport.innerHeight || EACH_WINDOW_INITIAL_ROWS * EACH_WINDOW_ESTIMATED_ROW_HEIGHT);
-  }
+  // Both bounds already use viewport coordinates. Adding and subtracting
+  // scrollTop or scrollY cancels out, including for nested scrollports.
+  const element = 'nodeType' in viewport;
+  const height = element
+    ? viewport.clientHeight
+    : viewport.innerHeight || EACH_WINDOW_INITIAL_ROWS * EACH_WINDOW_ESTIMATED_ROW_HEIGHT;
 
   // Preserve a usable window while the data is empty. Clamping its end to
   // zero would render only spacers until the next animation frame.
   if (!heights.length)
     return {
       start: 0,
-      end:
-        Math.ceil((viewportEnd - viewportStart) / EACH_WINDOW_ESTIMATED_ROW_HEIGHT) +
-        EACH_WINDOW_OVERSCAN,
+      end: Math.ceil(height / EACH_WINDOW_ESTIMATED_ROW_HEIGHT) + EACH_WINDOW_OVERSCAN,
     };
-  const firstVisible = heights.indexAt(Math.max(0, viewportStart - spacerPosition));
-  const endOffset = Math.max(0, viewportEnd - spacerPosition);
+  const top = element ? viewport.getBoundingClientRect().top + viewport.clientTop : 0;
+  const offset = top - topSpacer.getBoundingClientRect().top;
+  const firstVisible = heights.indexAt(offset);
+  const endOffset = Math.max(0, height + offset);
   const lastVisibleIndex = heights.indexAt(endOffset);
   const lastVisible = lastVisibleIndex + (heights.prefix(lastVisibleIndex) < endOffset ? 1 : 0);
   const start = Math.max(0, Math.min(heights.length, firstVisible - EACH_WINDOW_OVERSCAN));
@@ -287,15 +275,12 @@ interface EachEntryMetrics {
   top: number;
   bottom: number;
   bottomMargin: number;
-  elements: HTMLElement[];
 }
 
 function getEachEntryMetrics(
-  entry: EachEntry<unknown> | undefined,
+  entry: EachEntry<unknown>,
   view: Window,
 ): EachEntryMetrics | undefined {
-  if (!entry) return undefined;
-  const elements: HTMLElement[] = [];
   let top = Number.POSITIVE_INFINITY;
   let bottom = Number.NEGATIVE_INFINITY;
   let bottomMargin = 0;
@@ -306,7 +291,6 @@ function getEachEntryMetrics(
     const element = node as HTMLElement;
     const bounds = element.getBoundingClientRect();
     if (bounds.height <= 0 && bounds.width <= 0) continue;
-    elements.push(element);
     if (bounds.top < top) top = bounds.top;
     if (bounds.bottom > bottom) {
       bottom = bounds.bottom;
@@ -315,8 +299,7 @@ function getEachEntryMetrics(
     }
   }
 
-  if (elements.length === 0 || !Number.isFinite(top) || !Number.isFinite(bottom)) return undefined;
-  return { top, bottom, bottomMargin, elements };
+  if (Number.isFinite(top) && Number.isFinite(bottom)) return { top, bottom, bottomMargin };
 }
 
 function measureEachWindowRows(
@@ -325,21 +308,19 @@ function measureEachWindowRows(
   parent: Element,
   view: Window,
 ): boolean {
-  const { keys } = eachState;
-  const metrics = new Array<EachEntryMetrics | undefined>(keys.length);
+  const { keys, entries } = eachState;
+  if (!keys.length) return false;
   let changed = false;
-  const computedParent = view.getComputedStyle(parent);
-  const rowGap = Number.parseFloat(computedParent.rowGap) || 0;
-
+  const rowGap = Number.parseFloat(view.getComputedStyle(parent).rowGap) || 0;
+  // Only adjacent rows contribute to a measured stride.
+  let next = getEachEntryMetrics(entries[0], view);
+  let nextIndex = heights.indexOf(keys[0]);
   for (let i = 0; i < keys.length; i++) {
-    metrics[i] = getEachEntryMetrics(eachState.entries[i], view);
-  }
-  for (let i = 0; i < keys.length; i++) {
-    const current = metrics[i];
+    const current = next;
+    const currentIndex = nextIndex;
+    next = i + 1 < keys.length ? getEachEntryMetrics(entries[i + 1], view) : undefined;
+    nextIndex = next ? heights.indexOf(keys[i + 1]) : undefined;
     if (!current) continue;
-    const next = metrics[i + 1];
-    const nextIndex = i + 1 < keys.length ? heights.indexOf(keys[i + 1]) : undefined;
-    const currentIndex = heights.indexOf(keys[i]);
     const height =
       next && currentIndex !== undefined && nextIndex === currentIndex + 1
         ? next.top - current.top
@@ -350,7 +331,6 @@ function measureEachWindowRows(
 }
 
 function registerEachWindow<T>(
-  ownerCtx: Scope | null,
   eachState: EachState<T>,
   range: StateAccessor<EachWindowRange>,
   heights: EachWindowHeightIndex,
@@ -358,13 +338,13 @@ function registerEachWindow<T>(
   onUpdateReady: (scheduleUpdate: () => void) => void,
 ): () => void {
   let cancelled = false;
-  let initialized = false;
   let cleanup: (() => void) | undefined;
   let pendingObserver: MutationObserver | undefined;
+  const ownerCtx = getCurrentContext();
 
   const initialize = () => {
     const parentNode = spacers.top.parentNode;
-    if (cancelled || initialized || parentNode === null) return;
+    if (cancelled || cleanup || parentNode === null) return;
     if (!ownerCtx && !spacers.top.isConnected) {
       if (!pendingObserver) {
         const doc = spacers.top.ownerDocument;
@@ -386,92 +366,68 @@ function registerEachWindow<T>(
     if (!parent) return;
     pendingObserver?.disconnect();
     pendingObserver = undefined;
-    initialized = true;
     const doc = parent.ownerDocument;
     const view = doc.defaultView;
     if (!view) return;
-    const expectedTop = createEachSpacer(doc, parent);
-    if (expectedTop.localName !== spacers.top.localName) {
-      spacers.top.replaceWith(expectedTop);
-      replaceOwnedNodes([spacers.top], [expectedTop]);
-      spacers.top = expectedTop;
-    }
-    const expectedBottom = createEachSpacer(doc, parent);
-    if (expectedBottom.localName !== spacers.bottom.localName) {
-      spacers.bottom.replaceWith(expectedBottom);
-      replaceOwnedNodes([spacers.bottom], [expectedBottom]);
-      spacers.bottom = expectedBottom;
+    for (const side of ['top', 'bottom'] as const) {
+      const spacer = spacers[side];
+      const expected = createEachSpacer(doc, parent);
+      if (expected.localName !== spacer.localName) {
+        spacer.replaceWith(expected);
+        replaceOwnedNodes([spacer], [expected]);
+        spacers[side] = expected;
+      }
     }
 
     const viewport = findEachScrollViewport(parent, view);
     let frame: number | undefined;
-    let timeout: number | undefined;
+    const useFrame = typeof view.requestAnimationFrame === 'function';
     let resizeObserver: ResizeObserver | undefined;
-    const observedRows = new Set<Element>();
-    let syncObservedRows = () => {};
+    let observedRows = new Set<Element>();
     const updateRange = () => {
+      frame = undefined;
       if (cancelled) return;
-      if ('nodeType' in viewport && viewport.clientHeight === 0) return;
       syncObservedRows();
+      if ('nodeType' in viewport && viewport.clientHeight === 0) return;
       const changed = measureEachWindowRows(eachState as EachState<unknown>, heights, parent, view);
       const next = getEachWindowRange(spacers.top, viewport, heights);
       const previous = range();
       if (changed || next.start !== previous.start || next.end !== previous.end) range(next);
     };
     const scheduleUpdate = () => {
-      if (frame !== undefined || timeout !== undefined) return;
-      if (typeof view.requestAnimationFrame === 'function') {
-        frame = view.requestAnimationFrame(() => {
-          frame = undefined;
-          updateRange();
-        });
-      } else {
-        timeout = view.setTimeout(() => {
-          timeout = undefined;
-          updateRange();
-        }, 16);
-      }
+      if (frame === undefined)
+        frame = useFrame
+          ? view.requestAnimationFrame(updateRange)
+          : view.setTimeout(updateRange, 16);
     };
     onUpdateReady(scheduleUpdate);
-    syncObservedRows = () => {
+    function syncObservedRows() {
+      if (!resizeObserver) return;
       const nextRows = new Set<Element>();
-      for (const entry of eachState.entries) {
-        for (let j = 0; j < entry.nodes.length; j++) {
-          const node = entry.nodes[j];
-          if (node.nodeType === 1) nextRows.add(node as Element);
-        }
-      }
-      for (const row of observedRows) {
-        if (nextRows.has(row)) continue;
-        resizeObserver?.unobserve(row);
-        observedRows.delete(row);
-      }
-      for (const row of nextRows) {
-        if (observedRows.has(row)) continue;
-        observedRows.add(row);
-        resizeObserver?.observe(row);
-      }
-    };
+      for (const { nodes } of eachState.entries)
+        for (const node of nodes) if (node.nodeType === 1) nextRows.add(node as Element);
+      for (const row of observedRows) if (!nextRows.has(row)) resizeObserver.unobserve(row);
+      for (const row of nextRows) if (!observedRows.has(row)) resizeObserver.observe(row);
+      observedRows = nextRows;
+    }
     const ResizeObserverCtor = (view as Window & { ResizeObserver?: typeof ResizeObserver })
       .ResizeObserver;
     resizeObserver = ResizeObserverCtor ? new ResizeObserverCtor(scheduleUpdate) : undefined;
-    const scrollTarget: EachScrollViewport = viewport;
-    scrollTarget.addEventListener('scroll', scheduleUpdate, { passive: true });
+    viewport.addEventListener('scroll', scheduleUpdate, { passive: true });
     view.addEventListener('resize', scheduleUpdate, { passive: true });
     resizeObserver?.observe(parent);
     if ('nodeType' in viewport && viewport !== parent) resizeObserver?.observe(viewport);
-    syncObservedRows();
     updateRange();
 
     cleanup = () => {
-      scrollTarget.removeEventListener('scroll', scheduleUpdate);
+      viewport.removeEventListener('scroll', scheduleUpdate);
       view.removeEventListener('resize', scheduleUpdate);
       resizeObserver?.disconnect();
       observedRows.clear();
-      if (frame !== undefined) view.cancelAnimationFrame(frame);
-      if (timeout !== undefined) view.clearTimeout(timeout);
-      frame = undefined;
-      timeout = undefined;
+      if (frame !== undefined) {
+        if (useFrame) view.cancelAnimationFrame(frame);
+        else view.clearTimeout(frame);
+      }
     };
   };
   queueMicrotask(initialize);
@@ -531,15 +487,12 @@ function reconcileEachWindow<T>(
 }
 
 function createEachWindowController<T>(
-  ownerCtx: Scope | null,
   eachState: EachState<T>,
-  listAccessor: (() => T[]) | T[],
+  getList: () => T[],
   mapFn: EachMapFn<T>,
   getKey: (item: T, index: number) => unknown,
   spacers: EachWindowSpacers,
-): () => void {
-  const getList =
-    typeof listAccessor === 'function' ? (listAccessor as () => T[]) : () => listAccessor;
+): void {
   const heights = new EachWindowHeightIndex();
   const range = state<EachWindowRange>({ start: 0, end: EACH_WINDOW_INITIAL_ROWS });
   const snapshot = state<{ items: T[]; indices: number[]; keys: unknown[] }>({
@@ -558,9 +511,8 @@ function createEachWindowController<T>(
     snapshot(rows);
   });
 
-  let disposeRender: () => void;
   try {
-    disposeRender = watchEffectInternal(() => {
+    watchEffectInternal(() => {
       const { items, indices, keys } = snapshot();
       const parent = spacers.bottom.parentNode;
       if (!parent) return;
@@ -582,37 +534,11 @@ function createEachWindowController<T>(
     throw error;
   }
 
-  const disposeWindow = registerEachWindow(
-    ownerCtx,
-    eachState,
-    range,
-    heights,
-    spacers,
-    (scheduleUpdate) => {
+  addDisposer(
+    registerEachWindow(eachState, range, heights, spacers, (scheduleUpdate) => {
       notifyRowsChanged = scheduleUpdate;
-    },
+    }),
   );
-
-  return () => {
-    disposeItems();
-    disposeRender();
-    disposeWindow();
-  };
-}
-
-function registerVirtualAutoDispose<T>(
-  ownerCtx: Scope | null,
-  dispose: () => void,
-  eachState: EachState<T>,
-  endMarker: Node,
-  spacers: EachWindowSpacers,
-  bind?: EachHydrationAdapter['bind'],
-): void {
-  registerEachAutoDispose(ownerCtx, dispose, eachState, endMarker, disposeEntry, () => {
-    spacers.top.remove();
-    spacers.bottom.remove();
-  });
-  bind?.((key) => eachState.keyToEntry.get(key)?.nodes[0]);
 }
 
 const virtualHydrationAdapter: EachHydrationAdapter = {
@@ -621,7 +547,7 @@ const virtualHydrationAdapter: EachHydrationAdapter = {
   warnDuplicateKey(key, index) {
     warnDuplicateKey(key, index, 'virtualEach()');
   },
-  finish(ownerCtx, eachState, getList, mapFn, getKey, parent, endMarker) {
+  finish(eachState, getList, mapFn, getKey, parent, endMarker) {
     const doc = parent.ownerDocument ?? document;
     const top = createEachSpacer(doc, parent);
     const bottom = createEachSpacer(doc, parent);
@@ -629,15 +555,12 @@ const virtualHydrationAdapter: EachHydrationAdapter = {
     parent.insertBefore(top, firstNode?.parentNode === parent ? firstNode : endMarker);
     parent.insertBefore(bottom, endMarker);
     const spacers = { top, bottom };
-    const dispose = createEachWindowController(
-      ownerCtx,
-      eachState,
-      getList,
-      mapFn as EachMapFn<any>,
-      getKey,
-      spacers,
-    );
-    registerVirtualAutoDispose(ownerCtx, dispose, eachState, endMarker, spacers, this.bind);
+    createEachWindowController(eachState, getList, mapFn as EachMapFn<any>, getKey, spacers);
+    registerEachAutoDispose(eachState, endMarker, disposeEntry, () => {
+      spacers.top.remove();
+      spacers.bottom.remove();
+    });
+    this.bind?.((key) => eachState.keyToEntry.get(key)?.nodes[0]);
   },
 };
 
@@ -657,37 +580,5 @@ export function virtualEach<T>(
   keyFn?: (item: T, index: number) => unknown,
   bind?: EachHydrationAdapter['bind'],
 ): DocumentFragment | DeferredEach<T> | SSRHtml {
-  if (isHydratingPassive() && captureHydratingEach) {
-    return captureHydratingEach(
-      listAccessor,
-      mapFn as EachMapFn<T>,
-      keyFn,
-      bind ? { ...virtualHydrationAdapter, bind } : virtualHydrationAdapter,
-    ) as DeferredEach<T>;
-  }
-
-  if (ENABLE_SSR && getSSRRenderContext()) {
-    return ssrControls.each(listAccessor, mapFn, keyFn);
-  }
-
-  const ownerCtx = getCurrentContext();
-  const fragment = document.createDocumentFragment();
-  const topSpacer = createEachSpacer(document, fragment);
-  const bottomSpacer = createEachSpacer(document, fragment);
-  const endMarker = document.createComment('e');
-  fragment.append(topSpacer, bottomSpacer, endMarker);
-
-  const eachState: EachState<T> = { keyToEntry: new Map(), keys: [], entries: [] };
-  const getKey = keyFn ?? ((item: T, _i: number) => item as unknown);
-  const spacers: EachWindowSpacers = { top: topSpacer, bottom: bottomSpacer };
-  const dispose = createEachWindowController(
-    ownerCtx,
-    eachState,
-    listAccessor,
-    mapFn as EachMapFn<T>,
-    getKey,
-    spacers,
-  );
-  registerVirtualAutoDispose(ownerCtx, dispose, eachState, endMarker, spacers, bind);
-  return fragment;
+  return renderEach(listAccessor, mapFn, keyFn, virtualHydrationAdapter, bind);
 }

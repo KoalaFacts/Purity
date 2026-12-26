@@ -7,19 +7,11 @@
 // free of `control.ts` (`lis`, `reconcileEach`, `list`).
 // ---------------------------------------------------------------------------
 
-import {
-  getCurrentContext,
-  itemSignalInternal,
-  popContext,
-  pushContext,
-  untracked,
-} from '@purityjs/signals';
+import { getCurrentContext, popContext, pushContext, untracked } from '@purityjs/signals';
 import { captureHydrationCache } from '../ssr/hydration-cache.ts';
 import type {
-  EachEntry,
   EachHydrationAdapter,
   EachMapFn,
-  EachState,
   MatchCases,
   MatchHydrationAdapter,
   MatchState,
@@ -27,6 +19,7 @@ import type {
 } from '../control.ts';
 import { setEachHydrationHook, setMatchHydrationHook } from '../hooks.ts';
 import { rowPosition } from './position.ts';
+import { createEachState, createRow, itemKey, listSource, resetRows } from './keys.ts';
 import { detachNodes, extractNodes } from './nodes.ts';
 import {
   inflateControl,
@@ -55,28 +48,30 @@ function decodeRowKey(s: string): string {
 // the later range. Inner lists keep their own row boundaries for their walker.
 function parseSSRRows(nodes: Node[]): Map<string, Node[]> {
   const rows = new Map<string, Node[]>();
+  let start = 0;
+  let depth = 0;
+  let key = '';
   for (let i = 0; i < nodes.length; i++) {
     const node = nodes[i] as ChildNode;
-    node.remove();
-    if (node.nodeType !== 8 || !(node as Comment).data.startsWith('er:')) continue;
-    const key = decodeRowKey((node as Comment).data.slice(3));
-    const start = i + 1;
-    let depth = 1;
-    while (++i < nodes.length) {
-      if (nodes[i].nodeType !== 8) continue;
-      const marker = (nodes[i] as Comment).data;
-      if (marker.startsWith('er:')) depth++;
-      else if (marker === '/er' && !--depth) break;
+    if (node.nodeType === 8) {
+      const marker = (node as Comment).data;
+      if (marker.startsWith('er:')) {
+        if (depth++ === 0) {
+          key = decodeRowKey(marker.slice(3));
+          start = i + 1;
+          node.remove();
+        }
+        continue;
+      }
+      if (marker === '/er' && depth && !--depth) {
+        const previous = rows.get(key);
+        if (previous) detachNodes(previous);
+        rows.set(key, nodes.slice(start, i));
+      }
     }
-    const row = nodes.slice(start, i);
-    if (depth) detachNodes(row);
-    else {
-      (nodes[i] as ChildNode).remove();
-      const previous = rows.get(key);
-      if (previous) detachNodes(previous);
-      rows.set(key, row);
-    }
+    if (!depth) node.remove();
   }
+  if (depth) detachNodes(nodes.slice(start));
   return rows;
 }
 
@@ -98,17 +93,15 @@ export function inflateDeferredEach<T>(
   if (!parent) return;
 
   const { listAccessor, mapFn, keyFn, adapter } = deferred;
-  const getList =
-    typeof listAccessor === 'function' ? (listAccessor as () => T[]) : () => listAccessor;
-  const getKey = keyFn ?? ((item: T, _i: number) => item as unknown);
+  const getList = listSource(listAccessor);
+  const getKey = keyFn ?? itemKey;
 
   const endMarker = parent.insertBefore(document.createComment('e'), closeMarker);
 
   const ssrByKey = parseSSRRows(contNodes);
 
-  const ownerCtx = getCurrentContext();
   const items = getList() || [];
-  const eachState: EachState<T> = { keyToEntry: new Map(), keys: [], entries: [] };
+  const eachState = createEachState<T>();
 
   try {
     for (let i = 0; i < items.length; i++) {
@@ -122,14 +115,7 @@ export function inflateDeferredEach<T>(
       const serialized = String(key);
       const ssrRow = ssrByKey.get(serialized);
       if (ssrRow) ssrByKey.delete(serialized);
-      const data = itemSignalInternal(item);
-      const entry: EachEntry<T> = {
-        nodes: [],
-        data,
-        disposers: null,
-        i,
-        _o: eachState.entries.length + 1,
-      };
+      const entry = createRow(item, i, eachState.entries.length + 1);
       eachState.entries.push(entry);
       eachState.keyToEntry.set(key, entry);
       eachState.keys.push(key);
@@ -137,7 +123,10 @@ export function inflateDeferredEach<T>(
       try {
         // Rows added during loading have no server nodes to adopt. Render
         // their controls live instead of capturing handles for a walker.
-        const content = withHydration(() => mapFn(data, i, rowPosition(entry)), !!ssrRow?.length);
+        const content = withHydration(
+          () => mapFn(entry.data, i, rowPosition(entry)),
+          !!ssrRow?.length,
+        );
         const template = isDeferred(content);
         let nodes: Node[];
         if (template || isControl(content)) {
@@ -166,12 +155,10 @@ export function inflateDeferredEach<T>(
 
     ssrByKey.forEach(detachNodes);
 
-    adapter.finish(ownerCtx, eachState, getList, mapFn, getKey, parent, endMarker);
+    adapter.finish(eachState, getList, mapFn, getKey, parent, endMarker);
   } catch (error) {
     for (const entry of eachState.entries) adapter.release(entry);
-    eachState.entries.length = 0;
-    eachState.keyToEntry.clear();
-    eachState.keys = [];
+    resetRows(eachState);
     throw error;
   }
 }

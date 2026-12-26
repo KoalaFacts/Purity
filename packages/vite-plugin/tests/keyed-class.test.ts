@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { parseSync } from 'oxc-parser';
 import { describe, expect, it } from 'vite-plus/test';
+import { analyzeBindings } from '../src/module-bindings.ts';
 import { keyedSelections } from '../src/keyed-class.ts';
 
 const imports = `import { each, state } from '@purityjs/core';
@@ -14,7 +15,7 @@ const withText = call.replace('</tr>', '<td>${() => String(item().id)}</td></tr>
 function selections(code: string) {
   const { program, errors } = parseSync('app.ts', code, { preserveParens: false });
   expect(errors).toEqual([]);
-  return keyedSelections(program);
+  return keyedSelections(analyzeBindings(program, true, false, []));
 }
 
 function analyze(code: string) {

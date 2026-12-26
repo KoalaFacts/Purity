@@ -69,7 +69,7 @@ function literal(expr: Expression): Constant | undefined {
 
 // Classify the result, never the operands. A call can return a Node even
 // when TypeScript or the spelling of its callee suggests a primitive.
-function primitiveResult(expr: Expression, depth = 0): boolean {
+export function primitiveResult(expr: Expression, depth = 0): boolean {
   if (depth > 12) return false;
   switch (expr.type) {
     case 'Literal':

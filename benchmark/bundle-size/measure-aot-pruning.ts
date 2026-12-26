@@ -15,15 +15,16 @@ const counter = (await readFile(resolve(import.meta.dirname, 'counter.ts'), 'utf
   '\r\n',
   '\n',
 );
-// Both buttons show twice the count. Only the inline getter exposes its
-// primitive result to the template compiler.
+// Same behavior, three ways to bind the getter. A mutable binding must
+// keep the general update path even if the bundler later inlines it.
 const doubled = '() => count() * 2';
-function doubledCounter(inline: boolean) {
+function doubledCounter(binding: 'inline' | 'const' | 'let') {
+  const inline = binding === 'inline';
   const init = 'const count = state(0);';
   const slot = '${count}';
   assert(counter.includes(init) && counter.includes(slot), 'Counter fixture changed');
   return counter
-    .replace(init, inline ? init : `${init}\nconst read = ${doubled};`)
+    .replace(init, inline ? init : `${init}\n${binding} read = ${doubled};`)
     .replace(slot, '${' + (inline ? doubled : 'read') + '}');
 }
 
@@ -50,8 +51,9 @@ const fixtures = [
   },
   { name: 'reactive-counter', source: counter },
   { name: 'reactive-counter-prefix-collision', source: `// __purity_comment\n${counter}` },
-  { name: 'doubled-counter-named-getter', source: doubledCounter(false) },
-  { name: 'doubled-counter-inline-getter', source: doubledCounter(true) },
+  { name: 'doubled-counter-named-getter', source: doubledCounter('const') },
+  { name: 'doubled-counter-inline-getter', source: doubledCounter('inline') },
+  { name: 'doubled-counter-mutable-getter', source: doubledCounter('let') },
 ];
 
 const sha256 = (value: string | Buffer): string => createHash('sha256').update(value).digest('hex');
@@ -122,6 +124,7 @@ for (const fixture of fixtures) {
   assert.equal(chunks[0].dynamicImports.length, 0, 'A fixture must not hide lazy payload');
   const code = chunks[0].code;
   if (verify && fixture.name.startsWith('doubled-counter-')) {
+    assert.equal(importsSwapSlot, fixture.name === 'doubled-counter-mutable-getter', fixture.name);
     const profile = `counter-doubled-${fixture.name.slice('doubled-counter-'.length)}-aot`;
     profiles.push(profile);
     payloads.set(`/${profile}/entry.js`, code);
@@ -145,7 +148,7 @@ for (const fixture of fixtures) {
   });
 }
 
-if (verify) assert.equal(profiles.length, 2);
+if (verify) assert.equal(profiles.length, 3);
 const report = {
   schemaVersion: 1,
   gap: 'SV2-015',

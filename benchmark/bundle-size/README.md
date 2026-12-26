@@ -28,14 +28,15 @@ Purity packages are external.
 ## Focused AOT comparison
 
 After building the packages, run `node benchmark/bundle-size/measure-aot-pruning.ts`
-to print the SV2-015 measurements. The two `doubled-counter` fixtures mount the
-same clickable button and display 0, 2, 4 as the count increases. The named
-getter passes `read` into the template. The inline getter exposes
-`() => count() * 2` so the compiler can emit a direct text update.
+to print the SV2-015 measurements. The three `doubled-counter` fixtures mount
+the same clickable button and display 0, 2, 4 as the count increases.
+Both the inline getter `() => count() * 2` and the named `const read` allow a
+direct text update. The `let read` control keeps general slot handling because
+the binding can change.
 
 `importsSwapSlot` records whether the transformed entry imports the general
 slot helper before minification. Compare raw, gzip and Brotli totals for the
-complete production chunks. Add `--verify` to load both measured counter
+complete production chunks. Add `--verify` to load all three doubled counter
 chunks under strict CSP in Chromium, Firefox and WebKit and click each
 button three times. Use `--out <file>` to save the JSON report. For a
 before-and-after comparison across revisions, match each fixture by source

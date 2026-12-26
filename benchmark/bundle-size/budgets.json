@@ -167,10 +167,14 @@
       "functionConstructorCalls": 0
     },
     "counter-csr-aot": {
-      "functionConstructorCalls": 0
+      "functionConstructorCalls": 0,
+      "gzipBytes": 2432,
+      "brotliBytes": 2176
     },
     "counter-client-csr-aot": {
-      "functionConstructorCalls": 0
+      "functionConstructorCalls": 0,
+      "gzipBytes": 2432,
+      "brotliBytes": 2176
     },
     "controls-csr-aot": {
       "functionConstructorCalls": 0

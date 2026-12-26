@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vite-plus/test';
+import { describe, expect, it, onTestFinished, vi } from 'vite-plus/test';
 import { state, watch } from '@purityjs/signals';
 import { mount, onDispose } from '../src/component.ts';
-import { virtualEach } from '../src/virtual.ts';
+import { fixedEach, virtualEach } from '../src/virtual.ts';
 
 const tick = () => new Promise<void>((resolve) => queueMicrotask(resolve));
 
@@ -55,6 +55,42 @@ const rowsOf = (n: number, from = 0): Row[] =>
   Array.from({ length: n }, (_, i) => ({ id: from + i, label: `r${from + i}` }));
 
 describe('virtualEach() current position (SV2-008 slice 2)', () => {
+  it('releases observed rows on clear even while the viewport is hidden', async () => {
+    const observed = new Set<Element>();
+    const view = document.defaultView!;
+    const previous = Object.getOwnPropertyDescriptor(view, 'ResizeObserver');
+    Object.defineProperty(view, 'ResizeObserver', {
+      configurable: true,
+      value: class {
+        observe(node: Element) {
+          observed.add(node);
+        }
+        unobserve(node: Element) {
+          observed.delete(node);
+        }
+        disconnect() {
+          observed.clear();
+        }
+      },
+    });
+    onTestFinished(() => {
+      if (previous) Object.defineProperty(view, 'ResizeObserver', previous);
+      else Reflect.deleteProperty(view, 'ResizeObserver');
+    });
+    const rows = state(rowsOf(3));
+    const { host, unmount } = renderRows(rows);
+    try {
+      await tick();
+      expect(observed.size).toBe(4);
+      Object.defineProperty(host, 'clientHeight', { value: 0 });
+      rows([]);
+      await vi.waitFor(() => expect([...observed]).toEqual([host]));
+    } finally {
+      unmount();
+    }
+    expect(observed.size).toBe(0);
+  });
+
   it('shows the first window in the data flush after the empty viewport was measured', async () => {
     const rows = state<Row[]>([]);
     const { host, unmount } = renderRows(rows);
@@ -195,5 +231,145 @@ describe('virtualEach() current position (SV2-008 slice 2)', () => {
     expect(second.at()).toBe(1);
     unmount();
     expect(log.sort()).toEqual(['dispose 1', 'dispose 2', 'dispose 3', 'dispose 9']);
+  });
+});
+
+describe('fixed-height windows (SV2-008, SV2-015)', () => {
+  it('keeps the bottom spacer when the first measurement leaves 40 rows mounted', async () => {
+    const host = document.createElement('ul');
+    host.style.cssText = 'height:768px;overflow-y:auto';
+    Object.defineProperty(host, 'clientHeight', { value: 768 });
+    const rows = state(Array.from({ length: 100 }, (_, i) => i));
+    const app = mount(
+      () =>
+        fixedEach(24)(
+          rows,
+          () => document.createElement('li'),
+          (id) => id,
+        ),
+      host,
+    );
+    try {
+      await tick();
+      const spacers = host.querySelectorAll<HTMLElement>('li[data-purity-window-spacer]');
+      expect(spacers).toHaveLength(2);
+      expect(spacers[1].style.height).toBe('1440px');
+      rows([]);
+      await tick();
+      expect(spacers[1].style.height).toBe('0px');
+    } finally {
+      app.unmount();
+    }
+  });
+
+  async function render(initial: number[]) {
+    const rows = state(initial);
+    const host = document.createElement('ul');
+    host.style.cssText = 'height:96px;overflow-y:auto';
+    Object.defineProperty(host, 'clientHeight', { value: 96 });
+    document.body.append(host);
+    onTestFinished(() => host.remove());
+    let created = 0;
+    let disposed = 0;
+    const app = mount(
+      () =>
+        fixedEach(32)(
+          rows,
+          (item, index, position) => {
+            created++;
+            const li = document.createElement('li');
+            li.dataset.id = String(item());
+            watch(() => {
+              li.textContent = `${index}:${position()}`;
+            });
+            onDispose(() => disposed++);
+            return li;
+          },
+          (id) => id,
+        ),
+      host,
+    );
+    await tick();
+    const top = host.querySelector<HTMLElement>('[data-purity-window-spacer]')!;
+    top.getBoundingClientRect = () => new DOMRect(0, -host.scrollTop, 200, 0);
+    const row = (id: number) => host.querySelector(`[data-id="${id}"]`);
+    const scroll = (index: number) => {
+      host.scrollTop = index * 32;
+      host.dispatchEvent(new Event('scroll'));
+    };
+    return {
+      host,
+      rows,
+      row,
+      scroll,
+      unmount: () => {
+        app.unmount();
+        expect(disposed).toBe(created);
+      },
+    };
+  }
+
+  it('reads only the current slice on first mount, jumps, and immediate refill', async () => {
+    let reads = 0;
+    const input = new Proxy(
+      Array.from({ length: 10_000 }, (_, id) => id),
+      {
+        get(target, key, receiver) {
+          if (typeof key === 'string' && /^\d+$/.test(key)) {
+            if (+key >= 100 && +key < 9900) throw Error(`Unexpected offscreen read of row ${key}`);
+            reads++;
+          }
+          return Reflect.get(target, key, receiver);
+        },
+      },
+    );
+    const { host, rows, row, scroll, unmount } = await render(input);
+    expect(row(0)?.textContent).toBe('0:0');
+    expect(reads).toBeLessThan(200);
+    for (const first of [9997, 0, 9997]) {
+      reads = 0;
+      scroll(first);
+      await vi.waitFor(() => expect(row(first)?.textContent).toBe(`${first}:${first}`));
+      expect(reads).toBeLessThan(200);
+    }
+    rows([]);
+    await tick();
+    expect(host.querySelector('[data-id]')).toBeNull();
+    host.scrollTop = 0;
+    reads = 0;
+    rows(input);
+    await tick();
+    expect(row(0)?.textContent).toBe('0:0');
+    expect(reads).toBeLessThan(200);
+    scroll(9997);
+    unmount();
+    rows([]);
+    rows(input);
+    await tick();
+    expect(host.childNodes).toHaveLength(0);
+  });
+
+  it('keeps the creation index and updates source positions across scroll, reorder and shrink', async () => {
+    const { rows, row, scroll, unmount } = await render([]);
+    const input = Array.from({ length: 100 }, (_, id) => id);
+    rows(input);
+    await tick();
+    expect(row(0)?.textContent).toBe('0:0');
+    scroll(50);
+    await vi.waitFor(() => expect(row(50)?.textContent).toBe('50:50'));
+    const retained = row(50)!;
+    scroll(52);
+    await vi.waitFor(() => expect(row(42)).toBeNull());
+    expect(row(50)).toBe(retained);
+    expect(retained.textContent).toBe('50:50');
+    rows(input.toReversed());
+    await tick();
+    expect(row(50)).toBe(retained);
+    expect(retained.textContent).toBe('50:49');
+    rows([51, 50]);
+    await tick();
+    expect(row(50)).toBe(retained);
+    expect(retained.textContent).toBe('50:1');
+    unmount();
   });
 });

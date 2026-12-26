@@ -62,7 +62,9 @@ virtualEach(items, render, key);
 
 Use `each` for ordinary keyed lists and `virtualEach` for scrollable lists that
 need windowing. The virtual entry shares keyed reconciliation and ownership
-with core, but ordinary lists do not import its windowing implementation.
+with core. Ordinary lists omit the window renderer. For strict client AOT,
+the [fixed-height option](../packages/vite-plugin/README.md#skip-the-initial-key-scan-for-fixed-rows)
+lets the compiler select a smaller renderer for dense arrays with unique keys.
 
 ```ts
 import { mount, state } from '@purityjs/core/csr';

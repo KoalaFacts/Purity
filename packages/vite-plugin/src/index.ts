@@ -30,7 +30,7 @@ import {
 } from '@purityjs/compiler';
 import { devtoolsClientSource } from './devtools-client.ts';
 import { KernelLinker, planBindings } from './execution.ts';
-import { keyedSelections, type KeyedList, type KeyedRow } from './keyed-class.ts';
+import { keyedSelections, type KeyedList, type KeyedRow, type WindowHost } from './keyed-class.ts';
 import { bindingTarget, foldStaticBindings } from './static-bindings.ts';
 
 import {
@@ -1320,6 +1320,7 @@ interface CompileContext {
   compiled: number;
   indexed?: boolean;
   windowed?: boolean;
+  fixedWindow?: boolean;
   // A CSR template needs watch only when its generated factory references it.
   needsWatch: boolean;
   helpers: Set<ClientHelper>;
@@ -1400,7 +1401,7 @@ function collectHtmlTemplates(root: unknown): HtmlTemplateNode[] {
 type RenderNode =
   | HtmlTemplateNode
   | { start: number; end: number; list: KeyedList }
-  | { start: number; end: number; windowed: true };
+  | { start: number; end: number; windowed: true; height?: number };
 
 // Index of the first node whose start is >= pos.
 function lowerBound(nodes: RenderNode[], pos: number): number {
@@ -1463,7 +1464,7 @@ function ownsText(node: ASTNode, index: number): boolean {
 // Match the actual child slot, never a marker in a string, comment or sibling.
 // Only allow pairs for which the runtime also makes valid spacer elements.
 function windowHosts(nodes: HtmlTemplateNode[]) {
-  const hosts = new Map<number, string>();
+  const hosts = new Map<number, WindowHost>();
   function visit(node: ASTNode, expressions: Expression[]) {
     if (node.type !== 'element' || node.ns || node.raw || node.tag === 'template') return;
     const [child] = node.children;
@@ -1473,14 +1474,26 @@ function windowHosts(nodes: HtmlTemplateNode[]) {
       if (expr.type !== 'CallExpression' || (tag !== 'div' && tag !== 'ul' && tag !== 'tbody'))
         return;
       let marked = false;
+      let height: number | undefined;
       for (const attr of node.attributes) {
         const name = attr.name.toLowerCase();
         if (name === 'is') return;
+        if (name === 'data-purity-row-height') {
+          // Unproven hints retain the existing measured window.
+          height =
+            height === undefined && attr.kind === 'static' && /^[1-9]\d{0,4}$/.test(attr.value)
+              ? Number(attr.value)
+              : 0;
+        }
         if (name !== 'data-purity-window') continue;
         if (marked || attr.kind !== 'static' || attr.value !== '') return;
         marked = true;
       }
-      if (marked) hosts.set(expr.start, tag === 'ul' ? 'li' : tag === 'tbody' ? 'tr' : 'div');
+      if (marked)
+        hosts.set(expr.start, {
+          tag: tag === 'ul' ? 'li' : tag === 'tbody' ? 'tr' : 'div',
+          height,
+        });
       return;
     }
     for (const nested of node.children) visit(nested, expressions);
@@ -1531,7 +1544,12 @@ function indexLists(
       if (viewport && root.tag === viewport.tag) {
         // Replacing only the identifier preserves generics, nested templates,
         // and the indexed selection callback appended to the same call.
-        extra.push({ start: viewport.callee.start, end: viewport.callee.end, windowed: true });
+        extra.push({
+          start: viewport.callee.start,
+          end: viewport.callee.end,
+          windowed: true,
+          height: viewport.height,
+        });
       }
       if (!candidate) continue;
       const update = selectionUpdate(root.attributes, candidate);
@@ -1632,6 +1650,10 @@ function renderNode(
   ctx: CompileContext,
 ): string {
   if ('windowed' in node) {
+    if (node.height) {
+      ctx.fixedWindow = true;
+      return `${ctx.prefix}_fixed__(${node.height})`;
+    }
     ctx.windowed = true;
     return `${ctx.prefix}_window__`;
   }
@@ -1976,8 +1998,11 @@ ${prefix}_hscratch__[0]=w;${prefix}_hscratch__[1]=x;${prefix}_hscratch__[2]=f;${
   const watchImport = ctx.needsWatch
     ? `import { watchEffectInternal as ${prefix}_watch__ } from '@purityjs/core/csr-runtime';\n`
     : '';
-  const windowImport = ctx.windowed
-    ? `import { virtualEach as ${prefix}_window__ } from '@purityjs/core/virtual';\n`
+  const windows = [];
+  if (ctx.windowed) windows.push(`virtualEach as ${prefix}_window__`);
+  if (ctx.fixedWindow) windows.push(`fixedEach as ${prefix}_fixed__`);
+  const windowImport = windows.length
+    ? `import { ${windows.join(', ')} } from '@purityjs/core/virtual';\n`
     : '';
   const runtimeImport = ssr
     ? `${ssrRuntimeImport}import '@purityjs/ssr';\n`

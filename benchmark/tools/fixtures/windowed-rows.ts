@@ -1,7 +1,7 @@
 import { each, mount, state } from '@purityjs/core';
 import { html } from '@purityjs/core/jit';
 
-// Build this exact app twice. Only the plugin option changes between runs.
+// The benchmark varies the plugin option and the static row-height hint.
 function windowedRows(root: HTMLElement, size: number) {
   const selected = state(0);
   let reads = 0;
@@ -22,7 +22,7 @@ function windowedRows(root: HTMLElement, size: number) {
     mount: () =>
       mount(
         () =>
-          html`<div data-purity-window style="height:320px;overflow:auto">${each(
+          html`<div data-purity-window data-purity-row-height="32" style="height:320px;overflow:auto">${each(
             rows,
             (item) =>
               html`<div style="height:32px" data-row=${() => String(item().id)} class=${() => (selected() === item().id ? 'active' : '')}>${() => item().label()}</div>`,

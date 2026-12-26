@@ -4,21 +4,35 @@ import assert from 'node:assert/strict';
 import { resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import { purity } from '@purityjs/vite-plugin';
-import { build } from 'vite';
+import { build, normalizePath } from 'vite';
 import { chromium } from './playwright-engines.ts';
 import type {} from './fixtures/windowed-rows.ts';
 
-async function bundle(windowedEach: boolean) {
+const modes = ['eager', 'measured', 'fixed'] as const;
+type Mode = (typeof modes)[number];
+
+async function bundle(mode: Mode) {
+  const input = normalizePath(resolve(import.meta.dirname, 'fixtures/windowed-rows.ts'));
   const result = await build({
     configFile: false,
     envDir: false,
     publicDir: false,
     mode: 'production',
     logLevel: 'warn',
-    plugins: [purity({ windowedEach })],
+    plugins: [
+      {
+        name: 'window-height-fixture',
+        enforce: 'pre',
+        transform(source, id) {
+          if (mode !== 'fixed' && normalizePath(id) === input)
+            return source.replace(' data-purity-row-height="32"', '');
+        },
+      },
+      purity({ windowedEach: mode !== 'eager' }),
+    ],
     build: {
       write: false,
-      rolldownOptions: { input: resolve(import.meta.dirname, 'fixtures/windowed-rows.ts') },
+      rolldownOptions: { input },
     },
   });
   assert(!Array.isArray(result) && 'output' in result);
@@ -27,7 +41,8 @@ async function bundle(windowedEach: boolean) {
   return chunk.code;
 }
 
-async function trial(windowed: boolean) {
+async function trial(mode: Mode) {
+  const windowed = mode !== 'eager';
   const size = 10_000;
   const root = document.createElement('main');
   document.body.append(root);
@@ -47,6 +62,8 @@ async function trial(windowed: boolean) {
   }
   const mount = await time(list.mount);
   const viewport = root.firstElementChild as HTMLElement;
+  if (viewport.hasAttribute('data-purity-row-height') !== (mode === 'fixed'))
+    throw Error('Unexpected row-height hint');
   const count = () => viewport.querySelectorAll('[data-row]').length;
   function check(first: number, selected: number) {
     const mounted = count();
@@ -74,6 +91,14 @@ async function trial(windowed: boolean) {
     if (list.reads()) throw Error(`Selection reread ${list.reads()} row keys`);
     if (list.labels() !== labels) throw Error('Selection rerendered labels');
   }
+  // Includes the key getter reads for data-row and the initial class.
+  // Selection resets the counter between structural operations.
+  function keyReads(phase: string) {
+    const reads = list.reads();
+    if (mode === 'fixed' && (reads < 1 || reads >= 200))
+      throw Error(`Fixed window read ${reads} keys during ${phase}`);
+    return reads;
+  }
   const initial = count();
   const rendered = list.labels();
   if (windowed ? rendered >= 100 : rendered !== size)
@@ -81,6 +106,7 @@ async function trial(windowed: boolean) {
   check(0, 0);
   await frame();
   await frame();
+  const mountKeys = keyReads('mount');
   await select(1);
   const second = check(0, 1);
   await select(size - 1);
@@ -91,6 +117,7 @@ async function trial(windowed: boolean) {
   await frame();
   await frame();
   const last = check(size - 10, size - 1);
+  const scrollKeys = keyReads('scroll');
   const scrolled = count();
   if (last.textContent !== 'Edited' || second.isConnected === windowed)
     throw Error('Incorrect offscreen update or row lifetime');
@@ -113,6 +140,10 @@ async function trial(windowed: boolean) {
   await Promise.resolve();
   const current = check(0, 1);
   if (current.textContent !== 'Updated') throw Error('Stale row after refill');
+  await frame();
+  await frame();
+  const refillKeys = keyReads('refill');
+  if (current !== check(0, 1)) throw Error('Unstable row after refill');
   mount.result.unmount();
   const disposed = current.outerHTML;
   const beforeUpdate = list.labels();
@@ -134,6 +165,9 @@ async function trial(windowed: boolean) {
     rendered,
     initial,
     scrolled,
+    mountKeys,
+    scrollKeys,
+    refillKeys,
     mountFlushMs: mount.flush,
     mountLayoutMs: mount.layout,
     clearFlushMs: clear.flush,
@@ -142,11 +176,20 @@ async function trial(windowed: boolean) {
 }
 
 const variants = await Promise.all(
-  [false, true].map(async (windowedEach) => ({
-    windowedEach,
-    code: await bundle(windowedEach),
-    runs: [] as Awaited<ReturnType<typeof trial>>[],
-  })),
+  modes.map(async (mode) => {
+    const code = await bundle(mode);
+    return {
+      mode,
+      code,
+      gzip: gzipSync(code, { level: 9 }).length,
+      runs: [] as Awaited<ReturnType<typeof trial>>[],
+    };
+  }),
+);
+const [eager, measured, fixed] = variants;
+assert(
+  fixed.gzip - eager.gzip < 0.75 * (measured.gzip - eager.gzip),
+  `Expected a smaller fixed window overhead, got ${fixed.gzip - eager.gzip} vs ${measured.gzip - eager.gzip} B gzip`,
 );
 const browser = await chromium.launch();
 try {
@@ -166,15 +209,16 @@ try {
   );
   const samples = process.argv.includes('--measure') ? 9 : 0;
   for (let i = 0; i <= samples; i++) {
-    for (const variant of i % 2 ? variants.toReversed() : variants) {
+    for (let j = 0; j < variants.length; j++) {
+      const variant = variants[(i + j) % variants.length];
       code = variant.code;
       await page.goto('https://purity.test/');
-      const run = await page.evaluate(trial, variant.windowedEach);
+      const run = await page.evaluate(trial, variant.mode);
       assert.deepEqual(errors, []);
       if (i || !samples) variant.runs.push(run);
     }
   }
-  for (const { windowedEach, code, runs } of variants) {
+  for (const { mode, gzip, runs } of variants) {
     const medians: Record<string, number> = {};
     for (const key of Object.keys(runs[0]) as (keyof (typeof runs)[number])[]) {
       if (!samples && key.endsWith('Ms')) continue;
@@ -183,9 +227,10 @@ try {
     }
     console.log({
       chromium: browser.version(),
-      windowedEach,
+      mode,
       samples,
-      gzip: gzipSync(code, { level: 9 }).length,
+      gzip,
+      extraGzip: gzip - eager.gzip,
       ...medians,
     });
   }

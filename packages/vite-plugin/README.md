@@ -190,8 +190,8 @@ const app = mount(
 // Call app.unmount() when the view is removed.
 ```
 
-The strict client compiler links `virtualEach` from `@purityjs/core/virtual`
-only for eligible calls. Use a named `each` import, a direct inline arrow
+The strict client compiler imports the window renderer from
+`@purityjs/core/virtual` only for eligible calls. Use a named `each` import, a direct inline arrow
 returning one `html` element and a stable, unique key such as `row => row.id`
 or `row => row`. The call must be the sole child of the marked container.
 Supported pairs are `div/div`, `ul/li` and `tbody/tr`. For a table, put the
@@ -204,7 +204,24 @@ The runtime adds two spacers and disposes rows outside the buffered viewport.
 Keep durable state in your data. A row can mount again with a new DOM node.
 Use full rendering when browser search, printing, assistive technology,
 keyboard focus or native forms need every row to stay present. Indexing keys
-still visits the entire source array when it changes.
+still visits the entire source array when it changes in measured mode.
+
+#### Skip the initial key scan for fixed rows
+
+When every row in the example above always occupies 32 CSS pixels, add
+`data-purity-row-height="32"` beside `data-purity-window`. This declares the
+distance between consecutive row tops. Set the actual height with CSS.
+Keep margins, gaps and table border spacing at zero. Use dense arrays,
+publish replacements on structural changes and supply pure, stable keys
+that are unique across the entire array.
+
+The compiler can then omit the height index and per-row measurements.
+Only the visible and buffered slice needs keys when scrolling. Offscreen
+duplicates cannot be detected without a full scan. Omit the height when
+content can wrap or expand, or when global duplicate handling matters.
+Missing, dynamic, repeated or invalid heights use measured windowing.
+The accepted form is a static integer from 1 to 99999 without units or
+leading zeros. A height alone never enables windowing.
 
 ### Choose an arithmetic backend
 

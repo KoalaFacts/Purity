@@ -262,16 +262,21 @@ interface Binding {
   state?: CallExpression;
 }
 
+export interface WindowHost {
+  tag: string;
+  height?: number;
+}
+
 // Resolve after traversal so even a later declaration shadows a candidate.
 // The template compiler separately verifies ownership of each candidate slot.
 export function keyedSelections(
   program: Program,
   keyedSelection = true,
-  windowHosts?: ReadonlyMap<number, string>,
+  windowHosts?: ReadonlyMap<number, WindowHost>,
 ) {
   const rows = new Map<number, KeyedRow>();
   const lists: KeyedList[] = [];
-  const windows = new Map<number, { callee: Expression; tag: string }>();
+  const windows = new Map<number, WindowHost & { callee: Expression }>();
   const plans = { rows, lists, windows };
   const imports = importsOf(program);
   const helpers = new Set(imports.values());
@@ -425,9 +430,9 @@ export function keyedSelections(
     }
     const renderer = rowRenderer(call);
     if (!renderer || visible('html', renderer.template.start).length) continue;
-    const tag = windowHosts?.get(call.start);
-    if (tag && call.arguments.length === 3 && imports.get(call.callee.name) === 'each') {
-      windows.set(renderer.template.start, { callee: call.callee, tag });
+    const host = windowHosts?.get(call.start);
+    if (host && call.arguments.length === 3 && imports.get(call.callee.name) === 'each') {
+      windows.set(renderer.template.start, { callee: call.callee, ...host });
     }
     if (!select) continue;
     const row = matchRow(call, renderer);

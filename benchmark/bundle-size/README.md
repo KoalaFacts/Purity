@@ -9,9 +9,9 @@ npm run check:bundle -- --verify
 
 The first command rebuilds core, SSR, and the Vite plugin, measures each
 published package entry against its [budget](./budgets.json), and builds five
-fixture apps with and without AOT. Sizes are reported for all profiles; the
-ordinary controls and hydration AOT profiles also have size budgets. The second
-verifies all ten production builds in Chromium, Firefox, and WebKit. Every
+fixture apps with and without AOT. Both CSR AOT counters, controls AOT and
+hydration AOT have size budgets. The second command verifies all 17
+production profiles in Chromium, Firefox and WebKit. Every
 AOT page uses a Content Security Policy without `unsafe-eval`.
 Install engines with `npx playwright install chromium firefox webkit` if needed.
 
@@ -52,8 +52,8 @@ hash and keep the toolchain and settings fixed.
   its scope differs from the historical pre-split `core-all` fixture. The Vite
   plugin and CLI are build-time Node tools and are not budgeted.
 - **Fixture apps (reported):** production ES2022, minified ESM JavaScript from
-  built package exports. Controls/hydration AOT enforce size budgets and
-  reject retained virtual-list spacer code.
+  built package exports. Controls and hydration AOT also reject retained
+  virtual-list spacer code.
 - Every emitted JavaScript chunk, including fixture application code.
 - Raw UTF-8 bytes, gzip at level 9, and Brotli at quality 11. Each file is
   compressed separately before adding its size, matching separate responses.

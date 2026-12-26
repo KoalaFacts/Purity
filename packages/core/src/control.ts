@@ -1,4 +1,5 @@
 import {
+  addDisposer,
   disposeScope,
   getCurrentComponent,
   getCurrentContext,
@@ -6,13 +7,19 @@ import {
   pushContext,
   type Scope,
   type ComponentContext,
-  itemSignalInternal,
   type ItemSignal,
   watchEffectInternal,
 } from '@purityjs/signals';
 import { rowPosition } from './control/position.ts';
 import { detachNodes, extractNodes, replaceRoots } from './control/nodes.ts';
-import { warnDuplicateKey } from './control/keys.ts';
+import {
+  createEachState,
+  createRow,
+  itemKey,
+  listSource,
+  resetRows,
+  warnDuplicateKey,
+} from './control/keys.ts';
 import {
   captureHydratingEach,
   captureHydratingMatch,
@@ -78,37 +85,39 @@ export interface DeferredMatch<T extends string | number | boolean = string | nu
   fallback?: MatchView;
 }
 
-const nodeOwners = new WeakMap<Node, NodeOwner | Set<NodeOwner>>();
+// Most dynamic roots have just one owner. Nested controls share short
+// immutable arrays so a reconciliation can retain the previous owners
+// across renderer and disposer callbacks without copying them.
+const nodeOwners = new WeakMap<Node, NodeOwner[]>();
 
 function trackOwnedNodes(state: NodeOwner, nodes: Node[]): void {
+  let single: NodeOwner[] | undefined;
   for (const node of nodes) {
     const owners = nodeOwners.get(node);
-    if (!owners) nodeOwners.set(node, state);
-    else if (owners instanceof Set) owners.add(state);
-    else if (owners !== state) nodeOwners.set(node, new Set([owners, state]));
+    if (!owners) nodeOwners.set(node, (single ??= [state]));
+    else if (!owners.includes(state)) nodeOwners.set(node, [...owners, state]);
   }
 }
 
 function untrackOwnedNodes(state: NodeOwner, nodes: Node[]): void {
   for (const node of nodes) {
     const owners = nodeOwners.get(node);
-    if (owners === state) nodeOwners.delete(node);
-    else if (owners instanceof Set) {
-      owners.delete(state);
-      if (owners.size === 1) nodeOwners.set(node, owners.values().next().value!);
-      else if (owners.size === 0) nodeOwners.delete(node);
-    }
+    if (!owners?.includes(state)) continue;
+    if (owners.length === 1) nodeOwners.delete(node);
+    else
+      nodeOwners.set(
+        node,
+        owners.filter((owner) => owner !== state),
+      );
   }
 }
 
 /** @internal */
 export function replaceOwnedNodes(oldNodes: Node[], newNodes: Node[]): void {
-  if (!oldNodes.length) return;
   const affected = new Set<NodeOwner>();
   for (const node of oldNodes) {
     const owners = nodeOwners.get(node);
-    if (owners instanceof Set) for (const owner of owners) affected.add(owner);
-    else if (owners) affected.add(owners);
+    if (owners) for (const owner of owners) affected.add(owner);
   }
   if (affected.size) replaceOwnerRange(affected, oldNodes, newNodes);
 }
@@ -122,11 +131,9 @@ function replaceOwnerRange(
   marker?: Node,
 ): void {
   const old = new Set(oldNodes);
+  const current = marker && nodeOwners.get(marker);
   for (const owner of owners) {
-    if (marker) {
-      const current = nodeOwners.get(marker);
-      if (current !== owner && !(current instanceof Set && current.has(owner))) continue;
-    }
+    if (marker && !current?.includes(owner)) continue;
     const updated = replaceRoots(owner.nodes, old, newNodes, marker);
     if (!updated) continue;
     untrackOwnedNodes(owner, oldNodes);
@@ -167,13 +174,7 @@ function trackView(state: NodeOwner): void {
 // tracked. Publish its live anchors the same way as a branch replacement.
 function setMatchNodes(matchState: MatchState, nodes: Node[], endMarker: Node): void {
   const owners = nodeOwners.get(endMarker);
-  if (owners)
-    replaceOwnerRange(
-      owners instanceof Set ? owners : [owners],
-      matchState.nodes,
-      nodes,
-      endMarker,
-    );
+  if (owners) replaceOwnerRange(owners, matchState.nodes, nodes, endMarker);
   matchState.nodes = nodes;
   if (nodes.length) trackView(matchState);
 }
@@ -224,7 +225,7 @@ const matchHydrationAdapter: MatchHydrationAdapter = {
   insertMatchView,
   setMatchNodes,
   finish(ownerCtx, matchState, endMarker, sourceFn, cases, fallback, adopt) {
-    const dispose = watchEffectInternal(() => {
+    watchEffectInternal(() => {
       if (adopt) {
         if (!adopt(String(sourceFn()) as `${any}`)) return;
         adopt = undefined;
@@ -244,8 +245,7 @@ const matchHydrationAdapter: MatchHydrationAdapter = {
     });
     if (!ownerCtx) return;
     const component = getCurrentComponent();
-    (ownerCtx.disposers ??= []).push(() => {
-      dispose();
+    addDisposer(() => {
       if (removeOwnedNodesOnDispose(component, endMarker)) {
         detachNodes(matchState.nodes);
         (endMarker as ChildNode).remove();
@@ -415,13 +415,12 @@ export interface RowOps<T, E extends KeyedEntry> {
 export function eachRowOps<T>(mapFn: EachMapFn<T>): RowOps<T, EachEntry<T>> {
   return {
     create(item, index) {
-      const data = itemSignalInternal(item);
-      const entry: EachEntry<T> = { nodes: [], data, disposers: null, i: index, _o: 0 };
+      const entry = createRow(item, index);
       pushContext(entry);
       let content: Node | DocumentFragment | string;
       try {
         try {
-          content = mapFn(data, index, rowPosition(entry));
+          content = mapFn(entry.data, index, rowPosition(entry));
         } finally {
           popContext();
         }
@@ -446,33 +445,36 @@ export function eachRowOps<T>(mapFn: EachMapFn<T>): RowOps<T, EachEntry<T>> {
   };
 }
 
+// A foreign node can replace a middle row without changing the length.
+// Check the complete sibling chain without allocating a NodeList.
+function clearRows(entries: KeyedEntry[], marker: Node): boolean {
+  const parent = entries[0].nodes[0]?.parentNode;
+  if (!parent || marker.nextSibling) return false;
+  let next = parent.firstChild;
+  for (let i = 0; i < entries.length; i++) {
+    const nodes = entries[i].nodes;
+    for (let j = 0; j < nodes.length; j++) {
+      if (nodes[j] !== next) return false;
+      next = next.nextSibling;
+    }
+  }
+  if (next === marker) parent.replaceChildren(marker);
+  else if (!next && !marker.parentNode) parent.replaceChildren();
+  else return false;
+  return true;
+}
+
 function releaseRows<E extends KeyedEntry>(
   entries: E[],
   release: (entry: E) => void,
   detach: boolean,
+  marker: Node,
 ): void {
-  for (const entry of entries) {
-    if (detach) detachNodes(entry.nodes);
-    release(entry);
+  if (detach && entries.length > 32 && clearRows(entries, marker)) detach = false;
+  for (let i = 0; i < entries.length; i++) {
+    if (detach) detachNodes(entries[i].nodes);
+    release(entries[i]);
   }
-}
-
-function bulkClear<E extends KeyedEntry>(
-  parent: Node,
-  entries: E[],
-  endMarker: Node,
-  release: (entry: E) => void,
-): void {
-  const first = entries[0]?.nodes[0];
-  const replace =
-    entries.length > 32 &&
-    first?.parentNode === parent &&
-    first === parent.firstChild &&
-    endMarker.parentNode === parent &&
-    endMarker.nextSibling === null &&
-    'replaceChildren' in parent;
-  if (replace) (parent as ParentNode).replaceChildren(endMarker);
-  releaseRows(entries, release, !replace);
 }
 
 /** @internal */
@@ -481,15 +483,12 @@ export interface EachState<T, E extends KeyedEntry = EachEntry<T>> {
   /** DOM order is independent of the insertion order of the key index. */
   entries: E[];
   keys: unknown[];
+  initialOwner?: ComponentContext | null;
 }
 
 /** @internal */
-function ownedEntryNodes<T, E extends KeyedEntry>(state: EachState<T, E>): Node[] {
-  const nodes: Node[] = [];
-  for (const entry of state.entries) {
-    for (const node of entry.nodes) nodes.push(node);
-  }
-  return nodes;
+function ownedEntryNodes(entries: KeyedEntry[]): Node[] {
+  return entries.flatMap((entry) => entry.nodes);
 }
 
 /** @internal */
@@ -520,12 +519,20 @@ export function reconcileEach<T, E extends KeyedEntry>(
     for (let i = 0; i < len; i++) ops.update(eachState.entries[i], items[i], i);
     return;
   }
-  const owners = nodeOwners.get(endMarker);
-  if (!owners) return reconcileKeys(eachState, items, keys, parent, endMarker, ops);
-  const containers = owners instanceof Set ? [...owners] : [owners];
-  const oldNodes = ownedEntryNodes(eachState);
+  const containers = nodeOwners.get(endMarker);
+  const oldNodes = containers && ownedEntryNodes(eachState.entries);
+  // A component snapshots fragment roots during mount. Once the list changes,
+  // its marker and disposer own the rows. Keep static siblings and never
+  // mutate the original array used for rollback during insertion.
+  for (let ctx = eachState.initialOwner; ctx; ctx = ctx.parent) {
+    if (!ctx.nodes?.includes(endMarker)) continue;
+    const roots = new Set(oldNodes ?? ownedEntryNodes(eachState.entries));
+    ctx.nodes = ctx.nodes.filter((node) => !roots.has(node));
+  }
+  eachState.initialOwner = null;
   reconcileKeys(eachState, items, keys, parent, endMarker, ops);
-  replaceOwnerRange(containers, oldNodes, ownedEntryNodes(eachState), endMarker);
+  if (containers && oldNodes)
+    replaceOwnerRange(containers, oldNodes, ownedEntryNodes(eachState.entries), endMarker);
 }
 
 function appendRow(fragment: DocumentFragment, { nodes }: KeyedEntry): void {
@@ -597,7 +604,7 @@ function reconcileKeys<T, E extends KeyedEntry>(
     if (prevLen) {
       if (!newLen) keyToEntry.clear();
       else for (const key of prevKeys) keyToEntry.delete(key);
-      bulkClear(parent, previous, endMarker, ops.release);
+      releaseRows(previous, ops.release, true, endMarker);
     }
     if (!newLen) return;
     const frag = initial ?? document.createDocumentFragment();
@@ -692,26 +699,26 @@ function removeOwnedNodesOnDispose(component: ComponentContext | null, marker: N
 }
 
 export function registerEachAutoDispose<T, E extends KeyedEntry>(
-  ownerCtx: Scope | null,
-  dispose: () => void,
   eachState: EachState<T, E>,
   endMarker: Node,
   release: (entry: E) => void,
   removeExtras?: () => void,
 ): void {
-  if (!ownerCtx) return;
+  const owner = getCurrentContext();
+  if (!owner) return;
   const component = getCurrentComponent();
-  (ownerCtx.disposers ??= []).push(() => {
-    dispose();
+  // A manually stopped watch can leave its DOM in place before unmount.
+  // Only delegate the snapshot to lists that live as long as the component.
+  if (owner === component && eachState.entries.length) eachState.initialOwner = component;
+  // The effects register their own stop handles before this row cleanup.
+  addDisposer(() => {
     const remove = removeOwnedNodesOnDispose(component, endMarker);
-    releaseRows(eachState.entries, release, remove);
+    releaseRows(eachState.entries, release, remove, endMarker);
     if (remove) {
       removeExtras?.();
       (endMarker as ChildNode).remove();
     }
-    eachState.keyToEntry.clear();
-    eachState.entries.length = 0;
-    eachState.keys = [];
+    resetRows(eachState);
   });
 }
 
@@ -728,7 +735,6 @@ export interface EachHydrationAdapter<T = any> {
   track(entry: EachEntry<T>): void;
   release(entry: EachEntry<T>): void;
   finish(
-    ownerCtx: Scope | null,
     eachState: EachState<T>,
     getList: () => T[],
     mapFn: EachMapFn<T>,
@@ -742,7 +748,6 @@ export interface EachHydrationAdapter<T = any> {
 type BindRows = (lookup: (key: unknown) => Node | undefined) => void;
 
 function watchRows<T, E extends KeyedEntry>(
-  owner: Scope | null,
   state: EachState<T, E>,
   getList: () => T[],
   getKey: (item: T, index: number) => unknown,
@@ -750,29 +755,21 @@ function watchRows<T, E extends KeyedEntry>(
   ops: RowOps<T, E>,
   bind?: BindRows,
 ): void {
-  const dispose = watchEffectInternal(() => {
+  watchEffectInternal(() => {
     const items = getList() || [];
     const parent = endMarker.parentNode;
     if (parent) reconcileEach(state, items, parent, endMarker, getKey, ops);
   });
-  registerEachAutoDispose(owner, dispose, state, endMarker, ops.release);
+  registerEachAutoDispose(state, endMarker, ops.release);
   bind?.((key) => state.keyToEntry.get(key)?.nodes[0]);
-}
-
-function itemKey<T>(item: T): T {
-  return item;
-}
-
-function listSource<T>(items: (() => readonly T[]) | readonly T[]): () => T[] {
-  return (typeof items === 'function' ? items : () => items) as () => T[];
 }
 
 export const defaultEachHydrationAdapter: EachHydrationAdapter = {
   warnDuplicateKey,
   track: trackEntry,
   release: disposeEntry,
-  finish(ownerCtx, eachState, getList, mapFn, getKey, _parent, endMarker) {
-    watchRows(ownerCtx, eachState, getList, getKey, endMarker, eachRowOps(mapFn), this.bind);
+  finish(eachState, getList, mapFn, getKey, _parent, endMarker) {
+    watchRows(eachState, getList, getKey, endMarker, eachRowOps(mapFn), this.bind);
   },
 };
 
@@ -792,7 +789,18 @@ export function each<T>(
   keyFn?: (item: T, index: number) => unknown,
   bind?: BindRows,
 ): DocumentFragment | DeferredEach<T> | SSRHtml {
-  const adapter = bind ? { ...defaultEachHydrationAdapter, bind } : defaultEachHydrationAdapter;
+  return renderEach(listAccessor, mapFn, keyFn, defaultEachHydrationAdapter, bind);
+}
+
+/** @internal Regular and windowed lists share the same render and adoption entry. */
+export function renderEach<T>(
+  listAccessor: (() => readonly T[]) | readonly T[],
+  mapFn: EachMapFn<T, Node | DocumentFragment | string | SSRHtml>,
+  keyFn: ((item: T, index: number) => unknown) | undefined,
+  adapter: EachHydrationAdapter,
+  bind?: BindRows,
+): DocumentFragment | DeferredEach<T> | SSRHtml {
+  if (bind) adapter = { ...adapter, bind };
   if (isHydratingPassive() && captureHydratingEach) {
     return captureHydratingEach(
       listAccessor as (() => T[]) | T[],
@@ -810,8 +818,7 @@ export function each<T>(
   const fragment = controlFragment(endMarker);
 
   adapter.finish(
-    getCurrentContext(),
-    { keyToEntry: new Map(), keys: [], entries: [] },
+    createEachState(),
     listSource(listAccessor),
     mapFn as EachMapFn<T>,
     keyFn ?? itemKey,
@@ -938,8 +945,7 @@ export function list<T>(
   };
 
   watchRows<T, ListEntry>(
-    getCurrentContext(),
-    { keyToEntry: new Map(), keys: [], entries: [] },
+    createEachState(),
     listSource(listAccessor),
     getKey ?? itemKey,
     endMarker,

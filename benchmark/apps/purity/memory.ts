@@ -10,6 +10,8 @@ interface Row {
 }
 
 interface MemoryProbe {
+  clearMounted(count: number): Promise<void>;
+  refillAndUnmount(): Promise<void>;
   runBatch(scenario: Scenario, cycles: number, retain?: boolean): Promise<void>;
   retained(): { hosts: number; rows: number; states: number };
   reset(): void;
@@ -71,7 +73,42 @@ async function runCycle(scenario: Scenario, retain: boolean): Promise<void> {
   if (retain) positiveControl.push({ host, row: firstRow, items });
 }
 
+// Keep both the mount handle and the data source live across forced GC.
+// An unmount-only test cannot see an obsolete initial root snapshot.
+let finishClear: (() => Promise<void>) | undefined;
 window.__purityMemoryProbe = {
+  async clearMounted(count) {
+    const host = document.createElement('div');
+    document.body.append(host);
+    const rows = state(buildRows(count));
+    const app = mount(
+      () =>
+        each(
+          rows,
+          (item) => html`<div class="row">${() => item().label}</div>`,
+          (row) => row.id,
+        ),
+      host,
+    );
+    if (host.children.length !== count) throw new Error('Incomplete initial list');
+    for (const row of host.children) rowRefs.push(new WeakRef(row));
+    rows([]);
+    await Promise.resolve();
+    if (host.childElementCount) throw new Error('Rows survived clear');
+    finishClear = async () => {
+      rows(buildRows(2));
+      await Promise.resolve();
+      if (host.textContent !== 'Row 0Row 1') throw new Error('List did not refill');
+      app.unmount();
+      if (host.firstChild) throw new Error('List survived unmount');
+      host.remove();
+    };
+  },
+  async refillAndUnmount() {
+    if (!finishClear) throw new Error('Missing live mount');
+    await finishClear();
+    finishClear = undefined;
+  },
   async runBatch(scenario, cycles, retain = false) {
     for (let i = 0; i < cycles; i++) await runCycle(scenario, retain);
   },

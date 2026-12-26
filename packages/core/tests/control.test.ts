@@ -1546,9 +1546,10 @@ describe('each — entry disposer registration (leak regression)', () => {
     expect(disposed.sort()).toEqual([2, 3]);
   });
 
-  it('disposes all entries on bulk clear (full -> empty)', async () => {
-    let disposeCount = 0;
-    const items = state(Array.from({ length: 25 }, (_, i) => ({ id: i })));
+  it.each([25, 33])('clears and releases %i rows in order and reuses the anchor', async (size) => {
+    const disposed: number[] = [];
+    const initial = Array.from({ length: size }, (_, id) => ({ id }));
+    const items = state(initial);
     const c = document.createElement('ul');
     c.appendChild(
       each(
@@ -1556,19 +1557,52 @@ describe('each — entry disposer registration (leak regression)', () => {
         (item: () => { id: number }) => {
           const li = document.createElement('li');
           li.textContent = String(item().id);
-          onDispose(() => disposeCount++);
+          onDispose(() => disposed.push(item().id));
           return li;
         },
         (item: { id: number }) => item.id,
       ),
     );
     await tick();
-    expect(disposeCount).toBe(0);
+    const anchor = c.lastChild;
+    const replace = vi.spyOn(c, 'replaceChildren');
+    expect(disposed).toEqual([]);
 
     items([]);
     await tick();
-    expect(disposeCount).toBe(25);
+    expect(replace).toHaveBeenCalledTimes(size > 32 ? 1 : 0);
+    expect(disposed).toEqual(initial.map((row) => row.id));
+    expect(Array.from(c.childNodes)).toEqual([anchor]);
+    items([{ id: 222 }]);
+    await tick();
+    expect(c.textContent).toBe('222');
+    expect(c.lastChild).toBe(anchor);
+    items([]);
+    await tick();
+    expect(disposed).toEqual([...initial.map((row) => row.id), 222]);
   });
+
+  it.each(['insert', 'replace'])(
+    'preserves foreign nodes inside a large list after %s',
+    async (mode) => {
+      const host = document.createElement('div');
+      const rows = state(Array.from({ length: 40 }, (_, id) => id));
+      const foreign = document.createElement('input');
+      host.append(each(rows, () => document.createElement('span')));
+      const anchor = host.lastChild;
+      if (mode === 'insert') host.insertBefore(foreign, host.childNodes[10]);
+      else host.replaceChild(foreign, host.childNodes[10]);
+      rows([]);
+      await tick();
+      expect(host.firstChild).toBe(foreign);
+      expect(host.lastChild).toBe(anchor);
+      expect(host.childNodes.length).toBe(2);
+      rows([98]);
+      await tick();
+      expect(host.firstChild).toBe(foreign);
+      expect(host.children[1].tagName).toBe('SPAN');
+    },
+  );
 
   it('reactive watch handles inside the entry are unwatched on removal', async () => {
     // Indirect proof: count how many times a reactive binding's body runs

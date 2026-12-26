@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { describe, expect, it } from 'vite-plus/test';
-import { state } from '@purityjs/signals';
+import { describe, expect, it, vi } from 'vite-plus/test';
+import { state, watch } from '@purityjs/signals';
 import { mount } from '../src/component.ts';
 import { each, list, match } from '../src/control.ts';
 import { html } from '../src/compiler/compile.ts';
@@ -9,6 +9,88 @@ import { component } from '../src/elements.ts';
 const tick = () => new Promise<void>((resolve) => queueMicrotask(resolve));
 
 describe('dynamic root ownership', () => {
+  for (const kind of ['each', 'list'] as const) {
+    it(`leaves retired ${kind} roots alone after clear, refill and unmount`, async () => {
+      const rows = state(Array.from({ length: 40 }, (_, i) => i));
+      const host = document.createElement('main');
+      const other = document.createElement('aside');
+      const app = mount(
+        () =>
+          kind === 'each'
+            ? each(rows, () => document.createElement('span'))
+            : list('span', rows, String),
+        host,
+      );
+      const original = host.firstChild!;
+      rows([]);
+      await tick();
+      expect(original.parentNode).toBeNull();
+      other.append(original);
+      rows([101, 102]);
+      await tick();
+      expect(host.children.length).toBe(2);
+      app.unmount();
+      expect(host.childNodes.length).toBe(0);
+      expect(other.firstChild).toBe(original);
+    });
+  }
+
+  it('retains root ownership when a watcher stops after reordering its list', async () => {
+    const host = document.createElement('main');
+    const rows = state([1, 2]);
+    let stop!: () => void;
+    const app = mount(() => {
+      let result!: DocumentFragment;
+      stop = watch(() => {
+        result = each(rows, (item) => String(item()));
+      });
+      return result;
+    }, host);
+    rows([2, 1]);
+    await tick();
+    stop();
+    expect(host.textContent).toBe('21');
+    app.unmount();
+    expect(host.childNodes).toHaveLength(0);
+  });
+
+  it('uses one bulk removal on unmount after a large refill', async () => {
+    const rows = state<number[]>([]);
+    const host = document.createElement('main');
+    const app = mount(() => each(rows, () => document.createElement('span')), host);
+    rows(Array.from({ length: 40 }, (_, i) => i));
+    await tick();
+    expect(host.children).toHaveLength(40);
+    const replace = vi.spyOn(host, 'replaceChildren');
+    app.unmount();
+    expect(replace).toHaveBeenCalledExactlyOnceWith();
+    expect(host.childNodes).toHaveLength(0);
+  });
+
+  it('keeps static roots when snapshots contain empty and multi-root rows', async () => {
+    const host = document.createElement('main');
+    const sibling = document.createElement('button');
+    const other = document.createElement('aside');
+    const rows = state([0, 1, 2]);
+    const app = mount(() => {
+      const output = each(rows, (item) => {
+        const pair = document.createDocumentFragment();
+        if (item()) pair.append(document.createElement('i'), document.createElement('b'));
+        return pair;
+      });
+      output.insertBefore(sibling, output.childNodes[2]);
+      return output;
+    }, host);
+    const retired = [...host.querySelectorAll('i,b')];
+    rows([]);
+    await tick();
+    expect([...host.children]).toEqual([sibling]);
+    other.append(...retired);
+    app.unmount();
+    expect([...other.children]).toEqual(retired);
+    expect(host.childNodes).toHaveLength(0);
+  });
+
   it('reorders NaN and signed-zero keys without replacing their rows', async () => {
     const values = state([Number.NaN, -0]);
     const host = document.createElement('div');

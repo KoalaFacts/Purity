@@ -98,6 +98,31 @@ describe('swapSlot text fast path (CQ-04)', () => {
     expect(records).toEqual([]);
   });
 
+  it('normalizes mixed leaves once in order and keeps an empty anchor after a fragment', () => {
+    const { parent, text } = slotHost();
+    const log: string[] = [];
+    const label = { toString: () => (log.push('label'), 'A') };
+    const middle = document.createElement('em');
+    middle.textContent = 'B';
+    const mixed = swapSlot(
+      text,
+      [label, [null, false, { __purity_deferred__: true }], 3],
+      (_, target) => {
+        log.push('inflate');
+        target.appendChild(middle);
+      },
+    );
+    expect(log).toEqual(['label', 'inflate']);
+    expect(parent.textContent).toBe('AB3');
+    expect(parent.childNodes[1]).toBe(middle);
+    const empty = swapSlot(mixed, document.createDocumentFragment());
+    expect(parent.childNodes).toHaveLength(1);
+    expect(empty).toBe(parent.firstChild);
+    expect(empty).toBeInstanceOf(Text);
+    expect(swapSlot(empty, true)).toBe(empty);
+    expect(parent.textContent).toBe('true');
+  });
+
   it('a reactive text binding re-run with an equal value causes no DOM mutation', async () => {
     const label = state('one');
     const other = state(0);

@@ -23,6 +23,7 @@ export {
   generateHydrateLinked,
   generateLinked,
   generateSSR,
+  hydrationSlotHelper,
 } from './codegen.ts';
 export {
   childNamespace,

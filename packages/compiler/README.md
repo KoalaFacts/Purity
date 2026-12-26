@@ -30,7 +30,11 @@ strings represent expressions. The generators return JavaScript source by defaul
 The two client generators also report whether the factory needs `watch`.
 Use `countHydrationSlots(ast)` to count the expression ranges a hydration
 walker visits before choosing whether to share a slot helper across templates.
-The Vite plugin uses these results at build time.
+The Vite plugin uses these results at build time. The compiler supplies the
+same marker traversal for inline and shared hydration. A client-only factory
+can request `tx` (`writeText` from `@purityjs/core/csr-runtime`) when a getter
+is known to produce only primitive text. Other slots can still require `sw`
+(`swapSlot`) in the same factory.
 
 Both linked client generators accept `bindingGroups` with `metadata: true`.
 Pass the same array of numeric IDs, indexed by interpolation, to creation and

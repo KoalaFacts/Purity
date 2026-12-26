@@ -6,7 +6,7 @@
 //
 // This parser is designed for speed:
 // - Single pass, no regex for main parsing loop
-// - CharCode comparisons instead of string methods
+// - Character codes for tokens, indexOf for literal runs
 // - Minimal allocations — reuses state variables
 // ---------------------------------------------------------------------------
 
@@ -18,7 +18,6 @@ import { VOID_TAGS } from './ast.ts';
 export { VOID_TAGS } from './ast.ts';
 
 // Char codes for fast comparison
-const LT = 60; // <
 const GT = 62; // >
 const SLASH = 47; // /
 const DASH = 45; // -
@@ -89,19 +88,11 @@ class Parser {
   #strings: readonly string[];
   #strIdx = 0; // current string index
   #pos = 0; // position within current string
-  // Namespace the current children are parsed in. Outside HTML, style/script/
-  // title/textarea are foreign elements whose content is markup.
-  #ns: Namespace = 'html';
-  #parent: [string, Namespace] | undefined;
   // Set once an end tag does not match the element it closes. The browser may
   // then keep an element (e.g. <svg>) open that this parser closed, so later
   // namespace decisions cannot be trusted: no element is treated as raw text
   // (its content stays escaped).
   #mismatched = false;
-  // Inside an element the browser reads as raw text (xmp, iframe, noembed,
-  // noframes, noscript, plaintext) while this parser reads markup: nested
-  // elements are not raw text, so their content stays escaped.
-  #opaque = 0;
 
   constructor(strings: readonly string[]) {
     this.#strings = strings;
@@ -113,8 +104,10 @@ class Parser {
     return this.#pos < s.length ? s.charCodeAt(this.#pos) : -1;
   }
 
-  #advance(): void {
+  #consume(code: number): boolean {
+    if (this.#peek() !== code) return false;
     this.#pos++;
+    return true;
   }
 
   #current(): string {
@@ -139,22 +132,20 @@ class Parser {
     return this.#strIdx++;
   }
 
-  #atEnd(): boolean {
-    return this.#strIdx >= this.#strings.length - 1 && this.#pos >= this.#current().length;
-  }
-
-  #skipWhitespace(): void {
-    while (isWhitespace(this.#peek())) this.#advance();
-  }
-
-  // Read until a char code, returning the collected string
-  #readUntil(stop: number): string {
-    const s = this.#current();
-    const start = this.#pos;
-    while (this.#pos < s.length && s.charCodeAt(this.#pos) !== stop) {
+  #skipWhitespace(): number {
+    let c = this.#peek();
+    while (isWhitespace(c)) {
       this.#pos++;
+      c = this.#peek();
     }
-    return s.slice(start, this.#pos);
+    return c;
+  }
+
+  // Search within the current segment, stopping before any expression.
+  #until(stop: string): number {
+    const s = this.#current();
+    const end = s.indexOf(stop, this.#pos);
+    return end < 0 ? s.length : end;
   }
 
   // Read a name (tag name, attribute name)
@@ -172,65 +163,50 @@ class Parser {
     return { type: 'fragment', children };
   }
 
-  #parseChildren(): ASTNode[] {
+  // Raw/RCDATA elements split at expressions just like ordinary children,
+  // but only their own closing tag ends a text run.
+  // Pass the namespace and parent down the stack so siblings never need
+  // parser state restored or a parent tuple allocated for each element.
+  #parseChildren(
+    ns: Namespace = 'html',
+    parent?: string,
+    parentNS?: Namespace,
+    opaque = false,
+    rawTag?: string,
+  ): ASTNode[] {
     const children: ASTNode[] = [];
 
-    while (!this.#atEnd()) {
-      if (this.#atExprBoundary()) {
-        // Expression in content position
+    for (;;) {
+      const s = this.#current();
+      if (this.#pos >= s.length) {
+        if (this.#strIdx === this.#strings.length - 1) break;
         children.push({ type: 'expression', index: this.#consumeExpr() });
         continue;
       }
 
-      const c = this.#peek();
-
-      if (c === LT) {
-        // Could be: opening tag, closing tag, or comment
-        const s = this.#current();
-
-        // Closing tag — stop and let parent handle it
-        if (s.startsWith('</', this.#pos)) {
-          break;
-        }
-
-        // Comment
-        if (s.startsWith('<!--', this.#pos)) {
-          children.push(this.#parseComment());
-          continue;
-        }
-
-        // SGML-style declaration: `<!doctype ...>`, `<![CDATA[...]]>`, etc.
-        // Captured verbatim so SSR codegen can emit the original bytes
-        // (DOCTYPE is the common case — letting a template literal start
-        // with `<!doctype html>` is the obvious way to ship a full HTML
-        // document from a single `html\`\`` template). Without this we
-        // fall through to `parseElement`, where `readName()` can't
-        // consume `!` and `parseAttribute()` spins forever (no advance).
-        if (s.startsWith('<!', this.#pos)) {
-          children.push(this.#parseDeclaration());
-          continue;
-        }
-
-        // Opening tag
-        children.push(this.#parseElement());
-        continue;
+      // Keep offsets in the original segment. Lowercasing can change its length.
+      const until = rawTag ? rawEnd(s, this.#pos, rawTag) : this.#until('<');
+      if (until > this.#pos) {
+        children.push({ type: 'text', value: s.slice(this.#pos, until) });
+        this.#pos = until;
       }
-
-      // Text content
-      children.push(this.#parseText());
+      if (until === s.length) continue;
+      // The parent consumes the closing tag.
+      if (rawTag || s.startsWith('</', until)) break;
+      if (s.startsWith('<!--', until)) children.push(this.#parseComment());
+      else if (s.startsWith('<!', until)) children.push(this.#parseDeclaration());
+      else children.push(this.#parseElement(ns, parent, parentNS, opaque));
     }
 
     return children;
   }
 
-  #parseText(): ASTNode {
-    return { type: 'text', value: this.#readUntil(LT) };
-  }
-
   #parseDeclaration(): ASTNode {
     this.#pos += 2;
-    const body = this.#readUntil(GT);
-    if (this.#peek() === GT) this.#advance();
+    const start = this.#pos;
+    this.#pos = this.#until('>');
+    const body = this.#current().slice(start, this.#pos);
+    this.#consume(GT);
     return { type: 'text', value: `<!${body}>`, raw: true };
   }
 
@@ -240,40 +216,37 @@ class Parser {
     let value = '';
     for (;;) {
       const s = this.#current();
-      const endIdx = s.indexOf('-->', this.#pos);
-      if (endIdx !== -1) {
-        value += s.slice(this.#pos, endIdx);
+      const endIdx = this.#until('-->');
+      value += s.slice(this.#pos, endIdx);
+      if (endIdx < s.length) {
         this.#pos = endIdx + 3;
-        return { type: 'comment', value };
+        break;
       }
-      value += s.slice(this.#pos);
       this.#pos = s.length;
-      if (!this.#atExprBoundary()) return { type: 'comment', value };
+      if (!this.#atExprBoundary()) break;
       // Expressions inside comments are dropped, but their indices must be
       // consumed so later live template slots stay aligned.
       this.#consumeExpr();
     }
+    return { type: 'comment', value };
   }
 
-  #parseElement(): ElementNode {
+  #parseElement(
+    ns: Namespace,
+    parent: string | undefined,
+    parentNS: Namespace | undefined,
+    opaque: boolean,
+  ): ElementNode {
     // Skip <
-    this.#advance();
+    this.#pos++;
 
     // Tag name
     const tag = this.#readName();
     const attributes = this.#parseAttributes();
 
     // Self-closing or void? (whitespace already skipped above)
-    let selfClosing = false;
-    if (this.#peek() === SLASH) {
-      selfClosing = true;
-      this.#advance();
-    }
-
-    // Skip >
-    if (this.#peek() === GT) {
-      this.#advance();
-    }
+    const selfClosing = this.#consume(SLASH);
+    this.#consume(GT);
 
     // HTML built-in tag names are ASCII case-insensitive, so `<BR>` is the
     // same void element as `<br>`. `VOID_TAGS` is lowercase, so normalise
@@ -283,12 +256,12 @@ class Parser {
     // lowercase doesn't affect them.
     const lower = tag.toLowerCase();
     const isVoid = VOID_TAGS.has(lower) || selfClosing;
-    const namespace = elementNamespace(this.#ns, lower, this.#parent?.[0], this.#parent?.[1]);
+    const namespace = elementNamespace(ns, lower, parent, parentNS);
     // Only HTML-namespace elements are raw text. When unsure, treat content as
     // markup: SSR then escapes it, which is safe; misreading foreign content as
     // raw would emit it unescaped where the browser parses tags.
     const raw: ElementNode['raw'] =
-      namespace !== 'html' || this.#mismatched || this.#opaque > 0
+      namespace !== 'html' || this.#mismatched || opaque
         ? undefined
         : lower === 'style' || lower === 'script'
           ? 'text'
@@ -296,25 +269,29 @@ class Parser {
             ? 'rcdata'
             : undefined;
 
-    let children: ASTNode[] = [];
-    if (!isVoid) {
-      const outer = this.#ns;
-      const parent = this.#parent;
-      // HTML parsing keeps the first duplicate attribute; an earlier dynamic
-      // encoding must not gain HTML raw-text privileges from a later literal.
-      const encoding = attributes.find((a) => a.name.toLowerCase() === 'encoding');
-      this.#ns = childNamespace(
-        namespace,
+    let children: ASTNode[];
+    if (isVoid) children = [];
+    else {
+      let childNS = namespace;
+      if (namespace !== 'html') {
+        // Only MathML annotation-xml uses encoding. The first attribute wins
+        // even if it is dynamic and a later literal would allow HTML raw text.
+        const encoding =
+          lower === 'annotation-xml' && attributes.find((a) => a.name.toLowerCase() === 'encoding');
+        childNS = childNamespace(
+          namespace,
+          lower,
+          encoding && encoding.kind === 'static' ? encoding.value : undefined,
+        );
+      }
+      // A browser treats opaque elements as text. Keep nested markup escaped.
+      children = this.#parseChildren(
+        childNS,
         lower,
-        encoding?.kind === 'static' ? encoding.value : undefined,
+        namespace,
+        opaque || /^(?:xmp|iframe|noembed|noframes|noscript|plaintext)$/.test(lower),
+        raw ? lower : undefined,
       );
-      this.#parent = [lower, namespace];
-      const opaque = /^(?:xmp|iframe|noembed|noframes|noscript|plaintext)$/.test(lower);
-      if (opaque) this.#opaque++;
-      children = raw ? this.#parseRawChildren(lower) : this.#parseChildren();
-      if (opaque) this.#opaque--;
-      this.#ns = outer;
-      this.#parent = parent;
       // Consume closing tag </tag>
       this.#consumeClosingTag(lower);
     }
@@ -322,32 +299,10 @@ class Parser {
     const element: ElementNode = { type: 'element', tag, attributes, children, isVoid };
     if (namespace !== 'html') element.ns = namespace;
     if (raw) element.raw = raw;
-    if (this.#ns === 'html' && /^(?:textarea|pre|listing)$/.test(lower)) {
+    if (ns === 'html' && /^(?:textarea|pre|listing)$/.test(lower)) {
       element.preserveLeadingNewline = true;
     }
     return element;
-  }
-
-  // Raw-text / RCDATA content (style, script, textarea, title): the HTML parser
-  // reads it as text up to the element's own end tag — `</` + the tag name
-  // (ASCII case-insensitive) + whitespace, `/`, `>` or the end. Markup and
-  // comments inside are plain text; expressions still split it.
-  #parseRawChildren(tag: string): ASTNode[] {
-    const children: ASTNode[] = [];
-    while (!this.#atEnd()) {
-      if (this.#atExprBoundary()) {
-        children.push({ type: 'expression', index: this.#consumeExpr() });
-        continue;
-      }
-      const s = this.#current();
-      // Compare candidates in place: lower-casing the whole segment could change
-      // its length (e.g. U+0130) and shift every offset after it.
-      const until = rawEnd(s, this.#pos, tag);
-      if (until > this.#pos) children.push({ type: 'text', value: s.slice(this.#pos, until) });
-      this.#pos = until;
-      if (until < s.length) break;
-    }
-    return children;
   }
 
   #consumeClosingTag(tag: string): void {
@@ -359,9 +314,7 @@ class Parser {
       // Skip whitespace
       this.#skipWhitespace();
       // Skip >
-      if (this.#peek() === GT) {
-        this.#advance();
-      }
+      this.#consume(GT);
     }
   }
 
@@ -369,9 +322,7 @@ class Parser {
     const attrs: AttributeNode[] = [];
 
     while (true) {
-      this.#skipWhitespace();
-
-      const c = this.#peek();
+      const c = this.#skipWhitespace();
       if (c === GT || c === SLASH) break;
       if (c === -1) {
         if (!this.#atExprBoundary()) break;
@@ -404,29 +355,22 @@ class Parser {
     // mistakenly routed to parseElement before the declaration
     // handler shipped) would spin forever.
     if (!name && !kind) {
-      this.#advance();
+      this.#pos++;
       return { kind: 'static', name: '', value: '' };
     }
 
     // Check for = (value assignment)
     this.#skipWhitespace();
 
-    if (this.#peek() !== EQ) {
+    if (!this.#consume(EQ)) {
       // Boolean attribute with no value: <input disabled>
       return { kind: 'static', name, value: '' };
     }
 
-    // Skip =
-    this.#advance();
-
     // Skip optional quote
-    this.#skipWhitespace();
-    let quoteChar = 0;
-    const qc = this.#peek();
-    if (qc === QUOTE || qc === APOS) {
-      quoteChar = qc;
-      this.#advance();
-    }
+    const qc = this.#skipWhitespace();
+    const quoteChar = qc === QUOTE || qc === APOS ? qc : 0;
+    if (quoteChar) this.#pos++;
 
     // Check if value is an expression
     if (this.#atExprBoundary()) {
@@ -440,38 +384,27 @@ class Parser {
         ? next === quoteChar
         : next === -1 || isWhitespace(next) || next === GT || this.#atSelfClosingSlash();
       if (this.#atExprBoundary() || !closes) throw interpolatedAttrError(name);
-      if (quoteChar) this.#advance();
+      if (quoteChar) this.#pos++;
 
       return { kind: kind ?? 'dynamic', name, index: exprIdx };
     }
 
     // Static value
-    let value: string;
+    const start = this.#pos;
     if (quoteChar) {
-      value = this.#readUntil(quoteChar);
-      // Literal text followed by an expression, e.g. `class="x-${y}-z"`.
-      // There is no concatenated-attribute AST node, so this is rejected
-      // rather than emitting a truncated static attribute.
-      if (this.#atExprBoundary()) throw interpolatedAttrError(name);
-      if (this.#peek() === quoteChar) {
-        this.#advance();
-      }
+      this.#pos = this.#until(s[start - 1]);
     } else {
       // Unquoted — read until whitespace or >
-      const start = this.#pos;
-      while (
-        this.#pos < s.length &&
-        !isWhitespace(s.charCodeAt(this.#pos)) &&
-        s.charCodeAt(this.#pos) !== GT &&
-        s.charCodeAt(this.#pos) !== SLASH
-      ) {
+      while (this.#pos < s.length) {
+        const c = s.charCodeAt(this.#pos);
+        if (isWhitespace(c) || c === GT || c === SLASH) break;
         this.#pos++;
       }
-      value = s.slice(start, this.#pos);
-      // e.g. `class=a-${b}`: the value runs into an expression.
-      if (this.#atExprBoundary()) throw interpolatedAttrError(name);
     }
-
+    // A quoted or unquoted literal cannot run into an expression.
+    if (this.#atExprBoundary()) throw interpolatedAttrError(name);
+    const value = s.slice(start, this.#pos);
+    if (quoteChar) this.#consume(quoteChar);
     return { kind: 'static', name, value };
   }
 }

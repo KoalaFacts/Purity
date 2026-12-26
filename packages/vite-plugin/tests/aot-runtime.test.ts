@@ -12,7 +12,13 @@ import {
   renderCompiledTemplateAot,
 } from '@purityjs/core/runtime';
 import * as ssrRuntime from '@purityjs/ssr/runtime';
-import { safeUrl, template, untracked, watchEffectInternal } from '@purityjs/core/csr-runtime';
+import {
+  safeUrl,
+  template,
+  untracked,
+  watchEffectInternal,
+  writeText,
+} from '@purityjs/core/csr-runtime';
 import { purity } from '../src/index.ts';
 
 describe('AOT output runs correctly under jsdom', () => {
@@ -70,6 +76,7 @@ describe('AOT output runs correctly under jsdom', () => {
       '__purity_url__',
       '__purity_tmpl__',
       '__purity_watch__',
+      '__purity_tx__',
       '__purity_untracked__',
       '__purity_window__',
       'each',
@@ -88,6 +95,7 @@ describe('AOT output runs correctly under jsdom', () => {
         safeUrl,
         template,
         watchEffectInternal,
+        writeText,
         untracked,
         virtualEach,
         each,
@@ -1061,7 +1069,7 @@ describe('injected identifiers do not collide with user bindings', () => {
         flattenValue,
         swapSlot,
       },
-      '@purityjs/core/csr-runtime': { flattenValue, swapSlot, safeUrl, template },
+      '@purityjs/core/csr-runtime': { flattenValue, swapSlot, safeUrl, template, writeText },
     };
     Object.assign(modules, { '@purityjs/ssr/runtime': ssrRuntime });
     return new Function('__modules', `${body}\nreturn { make, v, user };`)(modules);

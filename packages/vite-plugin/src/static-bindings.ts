@@ -67,6 +67,39 @@ function literal(expr: Expression): Constant | undefined {
     return constant(expr.body);
 }
 
+// Classify the result, never the operands. A call can return a Node even
+// when TypeScript or the spelling of its callee suggests a primitive.
+function primitiveResult(expr: Expression, depth = 0): boolean {
+  if (depth > 12) return false;
+  switch (expr.type) {
+    case 'Literal':
+      return !('regex' in expr);
+    case 'TemplateLiteral':
+    case 'UnaryExpression':
+    case 'BinaryExpression':
+      return true;
+    case 'ConditionalExpression':
+      return (
+        primitiveResult(expr.consequent, depth + 1) && primitiveResult(expr.alternate, depth + 1)
+      );
+    case 'TSAsExpression':
+    case 'TSSatisfiesExpression':
+    case 'TSTypeAssertion':
+    case 'TSNonNullExpression':
+      return primitiveResult(expr.expression, depth + 1);
+    default:
+      return false;
+  }
+}
+
+export function getterKind(expr: Expression): true | 'text' | undefined {
+  if (expr.type === 'FunctionExpression') return true;
+  if (expr.type !== 'ArrowFunctionExpression') return;
+  return !expr.async && expr.body.type !== 'BlockStatement' && primitiveResult(expr.body)
+    ? 'text'
+    : true;
+}
+
 // Only fold ordinary display attributes. URL checks, form state, events,
 // properties and two-way bindings keep their original compiler paths.
 const DISPLAY = /^(?:class|title|role|aria-[a-z-]+|data-[a-z0-9_-]+)$/;

@@ -82,6 +82,20 @@ export function flattenValue(v: unknown, out: unknown[], seen: WeakSet<object> |
 
 type Inflate = (deferred: never, target: Node, skipFirstNode: boolean, create: boolean) => unknown;
 
+function slotText(value: unknown): string {
+  return value == null || value === false ? '' : String(value);
+}
+
+/** @internal AOT text slots never replace their Text node or materialize children. */
+export function writeText(node: Text, value: unknown): Text {
+  return updateText(node, slotText(value));
+}
+
+function updateText(node: Text, text: string): Text {
+  if (node.data !== text) node.data = text;
+  return node;
+}
+
 /**
  * Render a slot value (`__purity_sw__`) and return what the slot now holds.
  * `cur` is a Text node or the Node list a previous call returned.
@@ -95,49 +109,38 @@ export function swapSlot(
   // normalize in source order, coercing each non-node exactly once.
   let text = '';
   let nodes: unknown[] | undefined;
-  if (v != null && v !== false) {
-    if (typeof v !== 'object') text = String(v);
-    else {
-      const leaves = Array.isArray(v) ? flattenValue(v, [], null) : [v];
-      for (let i = 0; i < leaves.length; i++) {
-        let y = leaves[i] as { __purity_deferred__?: boolean } | null;
-        if (inflate && y != null && y.__purity_deferred__ === true) {
-          const f = document.createDocumentFragment();
-          inflate(y as never, f, false, true);
-          leaves[i] = y = f as never;
-        }
-        if (y instanceof Node) nodes = leaves;
-        else text += leaves[i] = String(y);
+  if (v != null && typeof v === 'object') {
+    const leaves = Array.isArray(v) ? flattenValue(v, [], null) : [v];
+    for (let i = 0; i < leaves.length; i++) {
+      let y = leaves[i] as { __purity_deferred__?: boolean };
+      if (inflate && y.__purity_deferred__ === true) {
+        const f = document.createDocumentFragment();
+        inflate(y as never, f, false, true);
+        leaves[i] = y = f as never;
       }
+      if (y instanceof Node) nodes = leaves;
+      else text += leaves[i] = String(y);
     }
-  }
-  // CQ-04: reuse the Text node, skip equal writes, and allocate the node
-  // list only when nodes change. A node list has no nodeType.
-  if (!nodes && (cur as Text).nodeType === 3) {
-    if ((cur as Text).data !== text) (cur as Text).data = text;
-    return cur;
-  }
+  } else text = slotText(v);
+  if (!nodes && (cur as Text).nodeType === 3) return updateText(cur as Text, text);
   const next: ChildNode[] = [];
-  if (!nodes) {
-    next.push(document.createTextNode(text));
-  } else {
-    for (let i = 0; i < nodes.length; i++) {
-      const y = nodes[i];
+  if (nodes) {
+    for (const y of nodes) {
       if (!(y instanceof Node)) next.push(document.createTextNode(y as string));
       else if (y.nodeType === 11) for (let c = y.firstChild; c; c = c.nextSibling) next.push(c);
       else next.push(y as ChildNode);
     }
-    if (next.length === 0) next.push(document.createTextNode(''));
   }
+  if (!next.length) next.push(document.createTextNode(nodes ? '' : text));
   const old = Array.isArray(cur) ? cur : [cur];
   const last = old[old.length - 1];
   const parent = last.parentNode;
   if (parent) {
     const anchor = last.nextSibling;
     const keep = new Set(next);
-    for (let i = 0; i < old.length; i++) if (!keep.has(old[i])) old[i].remove();
+    for (const node of old) if (!keep.has(node)) node.remove();
     const f = document.createDocumentFragment();
-    for (let i = 0; i < next.length; i++) f.appendChild(next[i]);
+    for (const node of next) f.appendChild(node);
     parent.insertBefore(f, anchor);
 
     const component = getCurrentComponent();

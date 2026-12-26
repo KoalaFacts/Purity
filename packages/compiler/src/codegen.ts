@@ -17,7 +17,7 @@ import { escAttr as escapeAttr, escHtml as escapeHtml } from './escape.ts';
 
 /** Linkage information requested by build tools. JIT callers only need source. */
 interface ClientDependencies {
-  helpers: Set<'fl' | 'sw' | 'url' | 'tmpl' | 'hslot'>;
+  helpers: Set<'fl' | 'sw' | 'url' | 'tmpl' | 'hslot' | 'tx'>;
   watch: boolean;
 }
 
@@ -28,9 +28,9 @@ type WithMetadata = { metadata: true };
 type ClientOptions = WithMetadata & {
   /** AOT may fold all bindings of a single element. Preserve its return type. */
   cloneElement?: boolean;
-  /** Client-only AOT marks getters (true) and initial string/number writes
-   * (false). Unknown slots and hydration retain runtime dispatch. */
-  getters?: readonly (boolean | undefined)[];
+  /** Client AOT marks getters (true), primitive-only getters ('text') and
+   * initial string/number writes (false). Unknowns keep runtime dispatch. */
+  getters?: readonly (boolean | 'text' | undefined)[];
   /** Optional build-time group ID per interpolation. Adjacent reactive
    * bindings with equal IDs share a watcher, in original evaluation order. */
   bindingGroups?: readonly number[];
@@ -52,7 +52,7 @@ function jsString(value: string): string {
 // "code injection" finding on the function-string returns below.
 //
 // The codegen emits JS source that is later run via `new Function()` in
-// compile.ts. Every value spliced into that source is constrained at
+// core's compiler/compile.ts. Every value spliced into that source is constrained at
 // emission time:
 //
 //   * Tag names and attribute names come from the parsed AST and pass
@@ -205,7 +205,7 @@ const EXPR_PLACEHOLDER = '​';
 const hasExpressionChild = (node: ElementNode): boolean =>
   node.children.some((c) => c.type === 'expression');
 // Source for one raw-content part: the parser gives raw-text / RCDATA elements
-// only text and expression children (see parseRawChildren).
+// only text and expression children.
 const rawPart = (node: ASTNode, value: (index: number) => string): string =>
   node.type === 'expression' ? value(node.index) : jsString(node.type === 'text' ? node.value : '');
 
@@ -234,9 +234,8 @@ export function condenseWhitespace(node: ASTNode): ASTNode {
 // ---------------------------------------------------------------------------
 
 /**
- * Client factory source that references `__purity_fl__` / `__purity_sw__` as
- * free names. Host code must bind them: compile.ts for JIT, an import for AOT
- * modules. Static templates reference neither.
+ * Client factory source references its helpers as free names. The JIT binds
+ * them in core's compiler/compile.ts. AOT imports only those listed in metadata.
  */
 export function generateLinked(ast: FragmentNode, options: ClientOptions): ClientFactory;
 export function generateLinked(ast: FragmentNode): string;
@@ -262,7 +261,7 @@ function linkClient(
     deps,
     setup: [],
     runs: [],
-    groups: [],
+    groupBinding: false,
   };
   const code = emit(condenseWhitespace(ast) as FragmentNode, ctx);
   return deps ? { code, ...deps } : code;
@@ -358,8 +357,8 @@ interface Bindings extends Partial<ClientOptions> {
   sharedSlots?: boolean;
   deps?: ClientDependencies;
   setup: string[];
-  runs: Array<{ id?: number; flags: string[]; body: string }>;
-  groups: Array<{ position: number; code: string }>;
+  runs: Array<{ id?: number; flags: string[]; bodies: string[] }>;
+  groupBinding: boolean;
 }
 
 function addBinding(ctx: Bindings, index: number, { setup, reactive, flag }: BindingParts): void {
@@ -371,29 +370,29 @@ function addBinding(ctx: Bindings, index: number, { setup, reactive, flag }: Bin
   const id = ctx.bindingGroups?.[index];
   let run = ctx.runs.at(-1);
   if (!run || run.id !== id) {
-    run = { id, flags: [], body: '' };
+    run = { id, flags: [], bodies: [] };
     ctx.runs.push(run);
   }
-  run.body += flag ? `if(${flag}){${reactive}}` : reactive;
   run.flags.push(flag);
+  run.bodies.push(reactive);
 }
 
 function addAttribute(ctx: Bindings, el: string, attr: AttributeNode, tag: string): void {
   if (attr.kind === 'static') return;
-  if (attr.kind === 'bind' && attr.name === 'group') {
-    ctx.groups.push({ position: ctx.setup.length, code: `_gb(${el},_v,${attr.index},_w);` });
-  }
   addBinding(ctx, attr.index, genAttrBinding(el, attr, tag, ctx));
 }
 
-function finishBindings({ setup, runs, groups }: Bindings): string {
-  if (groups.length > 1) for (const group of groups) setup[group.position] = group.code;
+function finishBindings({ setup, runs }: Bindings): string {
   // An eager watcher cleans up its own failed initial read. Stop earlier
   // watchers too, even without an owner. Use locals to avoid an array per row.
   let rollback = '';
   if (runs.length > 1) setup.push('try{');
   for (let i = 0; i < runs.length; i++) {
-    const { flags, body } = runs[i];
+    const { flags, bodies } = runs[i];
+    // A lone accessor is already guarded by the watch condition.
+    const body = bodies
+      .map((s, j) => (flags.length > 1 && flags[j] ? `if(${flags[j]}){${s}}` : s))
+      .join('');
     const guard = flags.includes('') ? '' : `if(${flags.join('||')})`;
     const watch = `_w(function(){${body}});`;
     if (i + 1 < runs.length) {
@@ -459,7 +458,7 @@ function emitHydrateFactory(ast: FragmentNode, bindings: Bindings): string {
   // the genAttrBinding / inline emitters used here. `_i` is the runtime
   // inflateDeferred helper, `_c` the optional cursor-check fn, `_e` the
   // inflateDeferredEach helper, and `_m` the inflateDeferredMatch helper —
-  // all threaded through by compile.ts. See "Codegen safety contract"
+  // all threaded through by the hydration runtime. See "Codegen safety contract"
   // near SAFE_NAME for the full audit.
   // Parsed indices are numeric; names are validated above and literal text
   // is emitted with JSON.stringify.
@@ -468,7 +467,7 @@ function emitHydrateFactory(ast: FragmentNode, bindings: Bindings): string {
 }
 
 function withGroupHelper(ctx: Bindings, factory: string, init = ''): string {
-  if (ctx.groups.length > 1) init += GROUP_BINDING_HELPER;
+  if (ctx.groupBinding) init += GROUP_BINDING_HELPER;
   return init ? `(function(){${init}return ${factory};})()` : factory;
 }
 
@@ -534,15 +533,12 @@ function rawContentBinding(
     deps.watch = true;
     deps.helpers.add('fl');
   }
-  const id = bindVarCounter++;
-  const parts = `_rp${id}`;
-  const write = `_rw${id}`;
-  const observer = `_ro${id}`;
-  const leaf = `_rl${id}`;
+  // A lexical scope keeps the observer and its captured values local to
+  // this element, even when several raw bindings share a factory.
   let setup =
-    `var ${parts}=[],${observer}=new MutationObserver(function(){${write}();});` +
-    `var ${write}=function(){var t='';for(var i=0;i<${parts}.length;i++){var p=${parts}[i];t+=p instanceof Node?p.textContent:p;}${el}.textContent=t;};` +
-    `var ${leaf}=function(y){` +
+    `{let parts=[];const observer=new MutationObserver(()=>write());` +
+    `const write=()=>{let t='';for(const p of parts)t+=p instanceof Node?p.textContent:p;${el}.textContent=t;};` +
+    `const leaf=y=>{` +
     `if(typeof y==='object'&&!(y instanceof Node)){var f=document.createDocumentFragment();` +
     // Branded SSR HTML (e.g. a retained eachSSR() result): parse it for its text.
     `if(typeof y.__purity_ssr_html__==='string'){var t=document.createElement('template');t.innerHTML=y.__purity_ssr_html__;y=t.content;}` +
@@ -555,21 +551,21 @@ function rawContentBinding(
     // One holder per Node, so a Node used in two slots counts twice instead of
     // being moved out of the first holder.
     `if(y instanceof Node){var h=y.__purity_raw__;if(!h){h=y.__purity_raw__=document.createElement('div');h.appendChild(y);}` +
-    `${observer}.observe(h,{subtree:true,childList:true,characterData:true});return h;}` +
+    `observer.observe(h,{subtree:true,childList:true,characterData:true});return h;}` +
     `return String(y);};`;
   const list: string[] = [];
   for (const ch of children) {
     if (ch.type !== 'expression') list.push(rawPart(ch, value));
     else {
-      const x = `_rx${id}_${ch.index}`;
-      setup += `var ${x}=${value(ch.index)};`;
+      const x = `_rx${list.length}`;
+      setup += `const ${x}=${value(ch.index)};`;
       // Flatten (calling functions, dropping null/false), then coerce each leaf.
-      list.push(`__purity_fl__(${x},[],null).map(${leaf})`);
+      list.push(`__purity_fl__(${x},[],null).map(leaf)`);
     }
   }
   // Its own watch, so the cleanup disconnects the observer on every re-run and
   // when the owner is disposed.
-  return `${setup}_w(function(){${parts}=[].concat(${list.join(',')});${write}();return function(){${observer}.disconnect();};});`;
+  return `${setup}_w(()=>{parts=[].concat(${list.join(',')});write();return ()=>observer.disconnect();});}`;
 }
 
 function standalone({ code, helpers }: ClientFactory): string {
@@ -591,6 +587,33 @@ export function generate(ast: FragmentNode): string {
 export function generateHydrate(ast: FragmentNode): string {
   return standalone(generateHydrateLinked(ast, { metadata: true }));
 }
+
+// One marker walker for standalone, JIT and module-shared AOT. Its locals
+// are private to each hydration call, including reentrant nested adoption.
+// _end is the matching close marker, _x the value and _t the adopted nodes.
+const HYDRATE_SLOT =
+  "_c&&_c(_open,'open');var _a=[],_depth=1,_end=_open.nextSibling;" +
+  "while(_end){if(_end.nodeType===8){if(_end.data==='[')_depth++;else if(_end.data===']'&&--_depth===0)break;}_a.push(_end);_end=_end.nextSibling;}" +
+  "var _x=_v[_j],_f=typeof _x==='function',_t=void 0;" +
+  // Keep connected ranges in place for focus. Old inflaters and empty
+  // ranges need a separate fragment. Each and match adopt their own rows.
+  "if(_x!=null&&typeof _x==='object'){" +
+  'if(_x.__purity_deferred__===true){if(_p&&_a.length)_i(_x,_end.parentNode,false,false,_a[0],_end);' +
+  'else{var _df=document.createDocumentFragment();_df.append.apply(_df,_a);_i(_x,_df);_end.before(_df);}}' +
+  'else if(_x.__purity_deferred_each__===true)_e(_x,_a,_end);' +
+  'else if(_x.__purity_deferred_match__===true)_m(_x,_a,_end);' +
+  // Branded SSR output and primitives already have the correct DOM.
+  "else if(typeof _x.__purity_ssr_html__!=='string')_t=_a;}" +
+  // Reactive accessors and static Node/array values need the same holder.
+  "if(_f||_t){_t=_a.length>1?_a:_a[0]||_end.parentNode.insertBefore(document.createTextNode(''),_end);" +
+  'if(!_f){__purity_sw__(_t,_x,_i);_t=void 0;}}';
+
+/** @internal Source shared by linked AOT walkers in a single module. */
+export const hydrationSlotHelper: string =
+  'var __purity_hscratch__=[];function __purity_hslot__(_open,_v,_j,_i,_c,_e,_m,_p){' +
+  HYDRATE_SLOT +
+  // Write the result only after nested calls finish, then clear at the call site.
+  'var r=__purity_hscratch__;r[0]=_end;r[1]=_x;r[2]=_f;r[3]=_t;return r;}';
 
 function emitHydrateChildren(children: ASTNode[], ctx: HydrateCtx, cursor: string): void {
   for (const ch of children) {
@@ -618,83 +641,26 @@ function emitHydrate(node: ASTNode, ctx: HydrateCtx, cursor: string): void {
 
     case 'expression': {
       const id = ctx.id++;
-      const open = `_open${id}`;
-      const close = `_close${id}`;
-      const cont = `_cn${id}`;
       const xv = `_xv${id}`;
       const fl = `_xf${id}`;
       const tn = `_tn${id}`;
-      const w = `_w${id}`;
-      const depth = `_depth${id}`;
-      const val = `_v[${node.index}]`;
-      const binding = { setup: '', reactive: slotUpdate(xv, tn, true), flag: fl };
-
       ctx.deps?.helpers.add('sw');
       if (ctx.sharedSlots) {
         ctx.deps?.helpers.add('hslot');
-        const result = `_hs${id}`;
         ctx.setup.push(
-          `var ${result}=__purity_hslot__(${cursor},_v,${node.index},_i,_c,_e,_m,_p);`,
-          `var ${close}=${result}[0],${xv}=${result}[1],${fl}=${result}[2],${tn}=${result}[3];`,
-          `${result}.length=0;`,
-          `${cursor}=${close}.nextSibling;`,
+          `var _hs=__purity_hslot__(${cursor},_v,${node.index},_i,_c,_e,_m,_p);`,
+          `var _end=_hs[0],${xv}=_hs[1],${fl}=_hs[2],${tn}=_hs[3];_hs.length=0;`,
         );
-        addBinding(ctx, node.index, binding);
-        return;
+      } else {
+        // Scratch locals can be reused after saving the closure's own values.
+        ctx.setup.push(
+          `var _open=${cursor},_j=${node.index};`,
+          HYDRATE_SLOT,
+          `var ${xv}=_x,${fl}=_f,${tn}=_t;`,
+        );
       }
-
-      // Cursor is on the open marker `<!--[-->`. Walk siblings until we hit
-      // the matching `<!--]-->`, collecting content nodes (may be empty).
-      ctx.setup.push(
-        `_c&&_c(${cursor},'open');`,
-        `var ${open}=${cursor};`,
-        `var ${cont}=[];`,
-        `var ${depth}=1;`,
-        `var ${w}=${open}.nextSibling;`,
-        `while(${w}){if(${w}.nodeType===8){if(${w}.data==='[')${depth}++;else if(${w}.data===']'&&--${depth}===0)break;}${cont}.push(${w});${w}=${w}.nextSibling;}`,
-        `var ${close}=${w};`,
-      );
-
-      // What swapSlot starts from: the slot's SSR nodes, or an empty Text node
-      // holding the position of an empty slot.
-      const hold = `${cont}.length>1?${cont}:${cont}[0]||${close}.parentNode.insertBefore(document.createTextNode(''),${close})`;
-      // Bind based on the user's value. Mirrors generate()'s genExprBinding
-      // type-dispatch plus a deferred-template branch for nested `html\`\``
-      // and an SSR-branded escape hatch for users who left an `eachSSR(...)`
-      // in client code.
-      ctx.setup.push(
-        `var ${xv}=${val};`,
-        `var ${fl}=typeof ${xv}==='function';`,
-        // Reactive accessor: the watch's first run adopts a single SSR text
-        // node and re-renders anything else.
-        `var ${tn};if(${fl})${tn}=${hold};`,
-        // Static value branches.
-        `else if(${xv}!=null&&typeof ${xv}==='object'){`,
-        `if(${xv}.__purity_deferred__===true){`,
-        // A range-aware host passes _p. Keep existing nodes connected so
-        // active inputs retain focus. Older two-argument inflaters need an
-        // isolated fragment, as does fresh rendering into an empty range.
-        `if(_p&&${cont}.length)_i(${xv},${close}.parentNode,false,false,${cont}[0],${close});`,
-        `else{var _df${id}=document.createDocumentFragment();_df${id}.append.apply(_df${id},${cont});_i(${xv},_df${id});${close}.before(_df${id});}`,
-        `}`,
-        // Deferred each() — adopt SSR rows in place rather than rebuild.
-        `else if(${xv}.__purity_deferred_each__===true){_e(${xv},${cont},${close});}`,
-        // Deferred match()/when() — adopt the SSR-rendered case in place.
-        `else if(${xv}.__purity_deferred_match__===true){_m(${xv},${cont},${close});}`,
-        // Branded SSR HTML wrapper (e.g. eachSSR result) — SSR DOM is already
-        // correct; nothing to bind on the client.
-        `else if(typeof ${xv}.__purity_ssr_html__==='string'){}`,
-        // A Node or an array replaces the SSR content; templates in an array
-        // were captured as deferred and are built by swapSlot.
-        `else __purity_sw__(${hold},${xv},_i);`,
-        `}`,
-        // Primitive — SSR text already correct (or correctly empty); no-op.
-      );
-
-      addBinding(ctx, node.index, binding);
-
-      // Advance cursor past the close marker.
-      ctx.setup.push(`${cursor}=${close}.nextSibling;`);
+      ctx.setup.push(`${cursor}=_end.nextSibling;`);
+      addBinding(ctx, node.index, { setup: '', reactive: slotUpdate(xv, tn, true), flag: fl });
       return;
     }
 
@@ -757,7 +723,7 @@ function genSimpleTemplate(tpl: ElementNode, ctx: Bindings, dynamic: boolean): s
     if (ch.type === 'text') {
       setupParts.push(`_e.appendChild(document.createTextNode(${jsString(ch.value)}));`);
     } else if (ch.type === 'expression') {
-      addExpression(ctx, "_e.appendChild(document.createTextNode(''))", ch.index);
+      addExpression(ctx, "_e.appendChild(document.createTextNode(''))", ch.index, true);
     }
   }
   const body = finishBindings(ctx) + 'return _e;';
@@ -967,15 +933,15 @@ interface BindingParts {
   flag?: string; // omitted for setup only, empty for unconditional reads
 }
 
-function groupBinding(el: string, value: string, watch: string): string {
-  return (
-    `if(typeof ${value}==='function'){` +
-    `if(${el}.type==='radio'){${watch}(function(){${el}.checked=${value}()===${el}.value;});${el}.addEventListener('change',function(){if(${el}.checked)${value}(${el}.value);});}` +
-    `else{${watch}(function(){${el}.checked=${value}().includes(${el}.value);});${el}.addEventListener('change',function(){var a=[...${value}()],j=a.indexOf(${el}.value);if(${el}.checked){if(j===-1)a.push(${el}.value);}else if(j!==-1)a.splice(j,1);${value}(a);});}}`
-  );
-}
-
-const GROUP_BINDING_HELPER = `function _gb(e,v,i,w){${groupBinding('e', 'v[i]', 'w')}}`;
+// Share the handler logic once per factory. Read v[i] at each use, as
+// callers may replace the accessor after mounting.
+const GROUP_BINDING_HELPER =
+  "function _gb(e,v,i,w){if(typeof v[i]!=='function')return;" +
+  "if(e.type==='radio'){w(()=>{e.checked=v[i]()===e.value});" +
+  "e.addEventListener('change',()=>{if(e.checked)v[i](e.value)});}" +
+  'else{w(()=>{e.checked=v[i]().includes(e.value)});' +
+  "e.addEventListener('change',()=>{var a=[...v[i]()],j=a.indexOf(e.value);" +
+  'if(e.checked){if(j===-1)a.push(e.value)}else if(j!==-1)a.splice(j,1);v[i](a)});}}';
 
 function genPositionalBindings(slots: Slot[], ctx: Bindings): string {
   const { deps } = ctx;
@@ -1028,8 +994,7 @@ function genPositionalBindings(slots: Slot[], ctx: Bindings): string {
 // old comment-placeholder behavior.
 // ---------------------------------------------------------------------------
 
-function addExpression(ctx: Bindings, slotVar: string, index: number): void {
-  ctx.deps?.helpers.add('sw');
+function addExpression(ctx: Bindings, slotVar: string, index: number, createdText = false): void {
   // The slot is always a Text node by the time the per-row factory runs:
   // - textPlaceholder=true: ZWSP text node stamped directly in the HTML.
   // - textPlaceholder=false: was a comment in the HTML, but converted to a
@@ -1040,15 +1005,21 @@ function addExpression(ctx: Bindings, slotVar: string, index: number): void {
   const id = bindVarCounter++;
   const xv = `_xv${id}`;
   const tn = `_tn${id}`;
-  const fl = ctx.getters?.[index] ? '' : `_f${id}`;
+  const getter = ctx.getters?.[index];
+  const fl = getter ? '' : `_f${id}`;
   const val = `_v[${index}]`;
 
   // Only JIT and hydratable factories accept an optional deferred inflater.
   const read = ctx.getters ? val : `_d?_d(${val}):${val}`;
+  // Directly created text has no parser or adoption ambiguity. Only the
+  // primitive result is coerced here, never a Node, array or user object.
+  const text = createdText && getter === 'text';
+  ctx.deps?.helpers.add(text ? 'tx' : 'sw');
   const setup =
     `var ${xv}=${read},${tn}=${slotVar};` +
     (fl ? `var ${fl}=typeof ${xv}==='function';if(!${fl})__purity_sw__(${tn},${xv});` : '');
-  addBinding(ctx, index, { setup, reactive: slotUpdate(xv, tn), flag: fl });
+  const reactive = text ? `__purity_tx__(${tn},${xv}());` : slotUpdate(xv, tn);
+  addBinding(ctx, index, { setup, reactive, flag: fl });
 }
 
 // ---------------------------------------------------------------------------
@@ -1060,8 +1031,9 @@ function genAttrBinding(
   el: string,
   attr: Exclude<AttributeNode, { kind: 'static' }>,
   tag: string,
-  { deps, getters }: Bindings,
+  ctx: Bindings,
 ): BindingParts {
+  const { deps, getters } = ctx;
   assertSafeBinding(attr.name, attr.kind);
 
   const id = bindVarCounter++;
@@ -1131,8 +1103,9 @@ function genAttrBinding(
       const evt = attr.name === 'checked' ? 'change' : 'input';
       const qevt = jsString(evt);
       if (attr.name === 'group') {
+        ctx.groupBinding = true;
         return {
-          setup: groupBinding(el, val, '_w'),
+          setup: `_gb(${el},_v,${attr.index},_w);`,
           reactive: '',
         };
       }

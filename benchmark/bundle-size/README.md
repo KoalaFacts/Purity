@@ -25,6 +25,22 @@ entry exports with their dependencies and caps gzip at 3,072 B and Brotli at
 2,688 B. The entry is also included in the package inventory, where other
 Purity packages are external.
 
+## Focused AOT comparison
+
+After building the packages, run `node benchmark/bundle-size/measure-aot-pruning.ts`
+to print the SV2-015 measurements. The two `doubled-counter` fixtures mount the
+same clickable button and display 0, 2, 4 as the count increases. The named
+getter passes `read` into the template. The inline getter exposes
+`() => count() * 2` so the compiler can emit a direct text update.
+
+`importsSwapSlot` records whether the transformed entry imports the general
+slot helper before minification. Compare raw, gzip and Brotli totals for the
+complete production chunks. Add `--verify` to load both measured counter
+chunks under strict CSP in Chromium, Firefox and WebKit and click each
+button three times. Use `--out <file>` to save the JSON report. For a
+before-and-after comparison across revisions, match each fixture by source
+hash and keep the toolchain and settings fixed.
+
 ## What is measured
 
 - **Package entries (budgeted):** the published runtime entries of core,

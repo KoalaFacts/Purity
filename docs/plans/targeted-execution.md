@@ -320,6 +320,44 @@ so the installation now downloads 67.76% less package data on that comparison.
 These totals exclude registry metadata and external tools. The fixed-window
 browser fixture still adds 1,587 bytes gzip because it already consumed ESM.
 
+## 15. Share template logic and specialize primitive text
+
+SV2-012 and SV2-015. Both JIT entries use the same helper binder. Parsing
+ordinary and raw text now uses one child loop. Inline and shared hydration
+walkers use the same marker and adoption logic. One group handler per factory
+serves radio and checkbox bindings, and a single accessor needs only one
+guard per watch.
+
+For client-only AOT, a synchronous inline getter such as `() => count() * 2`
+can write directly to a text node created by a simple element factory.
+The compiler checks the expression's result without executing it. Unknown
+calls, mixed branches, parser-created placeholders and hydrated slots keep
+their existing handling. The runtime skips identical text writes in both paths.
+
+Complete production JavaScript compared with `d9d11cb` using Node 24.22.1,
+ES2022, gzip level 9 and Brotli quality 11. Each row uses the same application
+source before and after. The two doubled counters differ only in whether the
+getter is passed by name or written inline.
+
+| Application                 | gzip before | gzip after | Brotli before | Brotli after |
+| --------------------------- | ----------: | ---------: | ------------: | -----------: |
+| Doubled counter, inline CSR |       2,835 |      2,336 |         2,590 |        2,095 |
+| Doubled counter, named CSR  |       2,858 |      2,848 |         2,611 |        2,591 |
+| Counter, CSR AOT            |       2,850 |      2,840 |         2,595 |        2,580 |
+| Counter, hydratable AOT     |       3,240 |      3,253 |         2,974 |        2,989 |
+| Form, hydratable AOT        |       6,732 |      6,743 |         6,069 |        6,086 |
+| Counter, JIT                |       8,937 |      8,792 |         8,244 |        8,067 |
+| Hydration, JIT              |      14,914 |     14,769 |        13,687 |       13,564 |
+| Hydration, AOT              |       9,232 |      9,222 |         8,421 |        8,373 |
+
+The inline counter dropped 499 bytes gzip (17.6%) by omitting the general
+slot helper. Applications that still need that helper save less. Two
+hydratable counter variants grew by 13 bytes gzip each and the hydratable
+form grew by 11 bytes. All 17 standard profiles and both doubled counters
+passed browser checks in Chromium, Firefox and WebKit. All existing budgets
+passed. The [measurement guide](../../benchmark/bundle-size/README.md)
+includes both commands and the scope of the measurements.
+
 ## Limits
 
 The scheduler and longest increasing subsequence strategy are unchanged. List reconciliation reuses the input offsets for the subsequence calculation and shares node replacement across slots, branches and lists. Further streaming optimizations depend on profiling. Event replay and a public selection API remain open design questions.

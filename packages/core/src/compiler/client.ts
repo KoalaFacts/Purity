@@ -3,7 +3,7 @@
 import { watchEffectInternal, type watch } from '@purityjs/signals';
 import { generateLinked, parse } from '@purityjs/compiler';
 import { type CompiledCreateFactory, isHydrating } from '../runtime/hydrate-runtime.ts';
-import { flattenValue, safeUrl, swapSlot, template } from '../runtime/csr-runtime.ts';
+import { bindHelpers } from './compile.ts';
 
 const compiledCache = new WeakMap<TemplateStringsArray, CompiledCreateFactory>();
 
@@ -18,16 +18,7 @@ export function html(strings: TemplateStringsArray, ...values: unknown[]): Node 
   }
   let factory = compiledCache.get(strings);
   if (!factory) {
-    const code = generateLinked(parse(strings));
-    // Only source produced by the validated Purity generator is evaluated.
-    // codeql[js/code-injection] — codegen.ts validates all names and literals.
-    factory = new Function(
-      '__purity_fl__',
-      '__purity_sw__',
-      '__purity_tmpl__',
-      '__purity_url__',
-      `return ${code}`,
-    )(flattenValue, swapSlot, template, safeUrl) as CompiledCreateFactory;
+    factory = bindHelpers(generateLinked(parse(strings))) as CompiledCreateFactory;
     compiledCache.set(strings, factory);
   }
   // Generated JIT bindings only call the single-effect overload.

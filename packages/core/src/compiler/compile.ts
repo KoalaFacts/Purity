@@ -18,7 +18,9 @@ import {
 import { flattenValue, safeUrl, swapSlot, template } from '../runtime/csr-runtime.ts';
 
 // Generated code references the value helpers as free names; bind them here.
-const bindHelpers = (code: string) =>
+export const bindHelpers = (code: string) =>
+  // Only source produced by the validated Purity generator is evaluated.
+  // codeql[js/code-injection] — codegen.ts validates all names and literals.
   new Function(
     '__purity_fl__',
     '__purity_sw__',
@@ -28,9 +30,9 @@ const bindHelpers = (code: string) =>
   )(flattenValue, swapSlot, template, safeUrl);
 
 interface CacheEntry {
-  ast: ReturnType<typeof parse> | null;
-  client: CompiledCreateFactory | null;
-  hydrate: HydrateFactory | null;
+  ast: ReturnType<typeof parse>;
+  client?: CompiledCreateFactory;
+  hydrate?: HydrateFactory;
 }
 
 const compiledCache = new WeakMap<TemplateStringsArray, CacheEntry>();
@@ -38,7 +40,7 @@ const compiledCache = new WeakMap<TemplateStringsArray, CacheEntry>();
 function getOrInitEntry(strings: TemplateStringsArray): CacheEntry {
   let entry = compiledCache.get(strings);
   if (!entry) {
-    entry = { ast: null, client: null, hydrate: null };
+    entry = { ast: parse(strings) };
     compiledCache.set(strings, entry);
   }
   return entry;
@@ -46,12 +48,12 @@ function getOrInitEntry(strings: TemplateStringsArray): CacheEntry {
 
 function ensureClient(strings: TemplateStringsArray): CompiledCreateFactory {
   const entry = getOrInitEntry(strings);
-  return (entry.client ??= bindHelpers(generateLinked((entry.ast ??= parse(strings)))));
+  return (entry.client ??= bindHelpers(generateLinked(entry.ast)));
 }
 
 function ensureHydrate(strings: TemplateStringsArray): HydrateFactory {
   const entry = getOrInitEntry(strings);
-  return (entry.hydrate ??= bindHelpers(generateHydrateLinked((entry.ast ??= parse(strings)))));
+  return (entry.hydrate ??= bindHelpers(generateHydrateLinked(entry.ast)));
 }
 
 const jitCompiler: JitCompiler = { create: ensureClient, hydrate: ensureHydrate };

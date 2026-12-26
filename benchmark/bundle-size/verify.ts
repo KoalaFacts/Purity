@@ -206,9 +206,12 @@ export async function verifyProfiles(
               release();
             }
             if (profile.startsWith('counter-')) {
+              const step = profile.startsWith('counter-doubled-') ? 2 : 1;
               for (let i = 0; i < 3; i++) {
-                await page.getByRole('button', { name: `Count: ${i}`, exact: true }).click();
-                await page.getByRole('button', { name: `Count: ${i + 1}`, exact: true }).waitFor();
+                await page.getByRole('button', { name: `Count: ${i * step}`, exact: true }).click();
+                await page
+                  .getByRole('button', { name: `Count: ${(i + 1) * step}`, exact: true })
+                  .waitFor();
               }
             } else if (profile.startsWith('resource-')) {
               await page.getByText('Load 1', { exact: true }).waitFor();

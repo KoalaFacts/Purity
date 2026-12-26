@@ -26,12 +26,13 @@ import {
   generateHydrateLinked,
   generateLinked,
   generateSSR,
+  hydrationSlotHelper,
   parse,
 } from '@purityjs/compiler';
 import { devtoolsClientSource } from './devtools-client.ts';
 import { KernelLinker, planBindings } from './execution.ts';
 import { keyedSelections, type KeyedList, type KeyedRow, type WindowHost } from './keyed-class.ts';
-import { bindingTarget, foldStaticBindings } from './static-bindings.ts';
+import { bindingTarget, foldStaticBindings, getterKind } from './static-bindings.ts';
 
 import {
   attachLoaderInfo,
@@ -1281,6 +1282,7 @@ interface CompileResult {
 const CLIENT_HELPERS = [
   ['fl', 'flattenValue'],
   ['sw', 'swapSlot'],
+  ['tx', 'writeText'],
   ['url', 'safeUrl'],
   ['tmpl', 'template'],
   ['untracked', 'untracked'],
@@ -1746,8 +1748,7 @@ function renderTemplate(
             const i = folded ? folded.slots[index] : index;
             if (node.selection?.bindings.some((binding) => binding.slot === i)) return false;
             if (node.selection?.keyText?.includes(i)) return;
-            if (expr.type === 'ArrowFunctionExpression' || expr.type === 'FunctionExpression')
-              return true;
+            return getterKind(expr);
           });
       const groups = plan ? { bindingGroups: plan.bindingGroups } : undefined;
       const create = generateLinked(tree, {
@@ -1959,24 +1960,10 @@ function compileTemplates(
   }
 
   if (ctx.helpers.has('hslot')) {
-    // Nested hydration can reenter this helper. Write the result only after
-    // callbacks return; generated callers copy and clear it immediately.
-    ctx.hoists.unshift(`var ${prefix}_hscratch__=[];
-function ${prefix}_hhold__(a,w){return a.length>1?a:a[0]||w.parentNode.insertBefore(document.createTextNode(''),w);}
-function ${prefix}_hslot__(o,v,j,i,c,e,m,p){
-c&&c(o,'open');var a=[],d=1,w=o.nextSibling;
-while(w){if(w.nodeType===8){if(w.data==='[')d++;else if(w.data===']'&&--d===0)break;}a.push(w);w=w.nextSibling;}
-var x=v[j],f=typeof x==='function',t;
-if(f)t=${prefix}_hhold__(a,w);
-else if(x!=null&&typeof x==='object'){
-if(x.__purity_deferred__===true){if(p&&a.length)i(x,w.parentNode,false,false,a[0],w);else{var df=document.createDocumentFragment();df.append.apply(df,a);i(x,df);w.before(df);}}
-else if(x.__purity_deferred_each__===true)e(x,a,w);
-else if(x.__purity_deferred_match__===true)m(x,a,w);
-else if(typeof x.__purity_ssr_html__==='string'){}
-else ${prefix}_sw__(${prefix}_hhold__(a,w),x,i);
-}
-${prefix}_hscratch__[0]=w;${prefix}_hscratch__[1]=x;${prefix}_hscratch__[2]=f;${prefix}_hscratch__[3]=t;return ${prefix}_hscratch__;
-}`);
+    // Rewrite only the linked identifiers. Runtime brand names are fixed.
+    ctx.hoists.unshift(
+      hydrationSlotHelper.replace(/__purity_(hslot|hscratch|sw)__/g, `${prefix}_$1__`),
+    );
   }
 
   // Preserve the order of user imports, including imports after statements.

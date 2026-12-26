@@ -67,6 +67,7 @@ No runtime parsing. No `new Function()`. Direct DOM calls.
 purity({
   strictAot: true, // fail compilation and reject retained client JIT code (default: true)
   hydratable: false, // opt in only for SSR clients or hydrated component libraries
+  windowedEach: false, // opt in to viewport mounting for marked each() lists
   devtools: true, // opt-in reactive graph panel during vite dev only (default: false)
   include: [".ts", ".js", ".tsx", ".jsx"], // file extensions to transform (default)
 });
@@ -168,6 +169,42 @@ keep ordinary tracking.
 Other reads of the selection still run normally. Updating the array still
 reconciles the list. Use `purity({ keyedSelection: false })` to compare builds
 or retain the previous behavior.
+
+### Mount rows on demand
+
+For long, scrollable lists, enable `purity({ windowedEach: true })` in Vite
+and mark the container with `data-purity-window`. Both are required. The
+same template renders every row with the default plugin settings.
+
+```ts
+import { each, mount, state } from '@purityjs/core';
+import { html } from '@purityjs/core/jit';
+
+const rows = state(Array.from({ length: 10_000 }, (_, id) => ({ id })));
+const app = mount(
+  () => html`<div data-purity-window style="height:320px;overflow:auto">
+    ${each(rows, (item) => html`<div style="height:32px">${() => String(item().id)}</div>`, (row) => row.id)}
+  </div>`,
+  document.getElementById('app')!,
+);
+// Call app.unmount() when the view is removed.
+```
+
+The strict client compiler links `virtualEach` from `@purityjs/core/virtual`
+only for eligible calls. Use a named `each` import, a direct inline arrow
+returning one `html` element and a stable, unique key such as `row => row.id`
+or `row => row`. The call must be the sole child of the marked container.
+Supported pairs are `div/div`, `ul/li` and `tbody/tr`. For a table, put the
+scrollport around the table and the marker on `tbody`. Keyed selection works
+independently. Unmarked or unsupported calls, SSR, hydration and builds with
+`strictAot: false` keep ordinary `each`.
+
+Use a bounded vertical scrollport and measurable rows inside a mounted view.
+The runtime adds two spacers and disposes rows outside the buffered viewport.
+Keep durable state in your data. A row can mount again with a new DOM node.
+Use full rendering when browser search, printing, assistive technology,
+keyboard focus or native forms need every row to stay present. Indexing keys
+still visits the entire source array when it changes.
 
 ### Choose an arithmetic backend
 

@@ -42,10 +42,8 @@ function importsOf(program: Program) {
       )
         continue;
       const name = spec.imported.name;
-      // Both row renderers expose the same lookup over their mounted keys.
-      if (name === 'virtualEach' && from === '@purityjs/core/virtual')
-        imports.set(spec.local.name, 'each');
-      else if (
+      if (
+        (name === 'virtualEach' && from === '@purityjs/core/virtual') ||
         (name === 'each' && (core || from === '@purityjs/core/list-runtime')) ||
         (name === 'list' && core) ||
         (name === 'state' && (core || from === '@purityjs/signals')) ||
@@ -155,7 +153,7 @@ function choice(body: Expression | null | undefined, isKey: ReturnType<typeof ke
     : { selected, selectedRead, active: no, inactive: yes };
 }
 
-function matchRow(call: CallExpression): KeyedRow | undefined {
+function rowRenderer(call: CallExpression) {
   if (call.arguments.length < 2 || call.arguments.length > 3) return;
   const row = callback(call.arguments[1], 3);
   const field = keyField(call.arguments[2]);
@@ -168,7 +166,14 @@ function matchRow(call: CallExpression): KeyedRow | undefined {
   )
     return;
 
-  const isKey = keyTest(row.name, field, true);
+  return { template, name: row.name, field };
+}
+
+function matchRow(
+  call: CallExpression,
+  { template, name, field }: NonNullable<ReturnType<typeof rowRenderer>>,
+): KeyedRow | undefined {
+  const isKey = keyTest(name, field, true);
   const bindings: KeyedRow['bindings'] = [];
   let selected: string | undefined;
   let keyText: number[] | undefined;
@@ -205,7 +210,7 @@ function matchRow(call: CallExpression): KeyedRow | undefined {
     bindings.push({ slot, active: binding.active, inactive: binding.inactive });
   }
   if (!selected) return;
-  const keyRead = row.name + '()' + (field ? '.' + field : '');
+  const keyRead = name + '()' + (field ? '.' + field : '');
   return { call, template, keyRead, keyText, selected, bindings };
 }
 
@@ -259,13 +264,24 @@ interface Binding {
 
 // Resolve after traversal so even a later declaration shadows a candidate.
 // The template compiler separately verifies ownership of each candidate slot.
-export function keyedSelections(program: Program) {
+export function keyedSelections(
+  program: Program,
+  keyedSelection = true,
+  windowHosts?: ReadonlyMap<number, string>,
+) {
   const rows = new Map<number, KeyedRow>();
   const lists: KeyedList[] = [];
+  const windows = new Map<number, { callee: Expression; tag: string }>();
+  const plans = { rows, lists, windows };
   const imports = importsOf(program);
   const helpers = new Set(imports.values());
-  const canMatchRows = helpers.has('each') && helpers.has('html');
-  if (!helpers.has('state') || (!canMatchRows && !helpers.has('list'))) return { rows, lists };
+  const canMatchRows = (helpers.has('each') || helpers.has('virtualEach')) && helpers.has('html');
+  const select = keyedSelection && helpers.has('state');
+  if (
+    !(select && (canMatchRows || helpers.has('list'))) &&
+    !(windowHosts?.size && canMatchRows && helpers.has('each'))
+  )
+    return plans;
 
   const scopes: Scope[] = [program];
   const enter = (scope: Scope) => scopes.push(scope);
@@ -373,11 +389,15 @@ export function keyedSelections(program: Program) {
     CallExpression(call) {
       if (call.callee.type !== 'Identifier' || call.optional) return;
       const helper = imports.get(call.callee.name);
-      if (helper === 'list' || (canMatchRows && helper === 'each')) candidates.push(call);
+      if (
+        (select && helper === 'list') ||
+        (canMatchRows && (helper === 'each' || helper === 'virtualEach'))
+      )
+        candidates.push(call);
     },
   }).visit(program);
 
-  if (unsupported) return { rows, lists };
+  if (unsupported) return plans;
   function visible(name: string, at: number) {
     return names.get(name)?.filter(({ scope }) => scope.start <= at && at < scope.end) ?? [];
   }
@@ -403,8 +423,15 @@ export function keyedSelections(program: Program) {
       if (list && fromState(list.selected, list.selectedRead.start, call)) lists.push(list);
       continue;
     }
-    const row = matchRow(call);
-    if (!row || visible('html', row.template.start).length) continue;
+    const renderer = rowRenderer(call);
+    if (!renderer || visible('html', renderer.template.start).length) continue;
+    const tag = windowHosts?.get(call.start);
+    if (tag && call.arguments.length === 3 && imports.get(call.callee.name) === 'each') {
+      windows.set(renderer.template.start, { callee: call.callee, tag });
+    }
+    if (!select) continue;
+    const row = matchRow(call, renderer);
+    if (!row) continue;
     const expressions = row.template.quasi.expressions;
     if (!row.bindings.every(({ slot }) => fromState(row.selected, expressions[slot].start, call)))
       continue;
@@ -416,5 +443,5 @@ export function keyedSelections(program: Program) {
       delete row.keyText;
     rows.set(row.template.start, row);
   }
-  return { rows, lists };
+  return plans;
 }

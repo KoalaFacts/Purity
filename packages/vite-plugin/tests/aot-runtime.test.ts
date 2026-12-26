@@ -71,6 +71,7 @@ describe('AOT output runs correctly under jsdom', () => {
       '__purity_tmpl__',
       '__purity_watch__',
       '__purity_untracked__',
+      '__purity_window__',
       'each',
       'virtualEach',
       'list',
@@ -88,6 +89,7 @@ describe('AOT output runs correctly under jsdom', () => {
         template,
         watchEffectInternal,
         untracked,
+        virtualEach,
         each,
         virtualEach,
         list,
@@ -222,6 +224,54 @@ describe('AOT output runs correctly under jsdom', () => {
       expect(old.className).toBe('no');
     } finally {
       app.unmount();
+    }
+  });
+
+  it.each([
+    ['ul', 'li', '<li class=' + selectedClass + '>row</li>'],
+    ['tbody', 'tr', '<tr class=' + selectedClass + '><td>row</td></tr>'],
+  ])('mounts only marked %s rows with the window option', async (parent, tag, row) => {
+    const source = listSource(row)
+      .replace(
+        '<ul>',
+        parent === 'ul' ? '<ul data-purity-window>' : '<table><tbody data-purity-window>',
+      )
+      .replace('</ul>', parent === 'ul' ? '</ul>' : '</tbody></table>');
+    const data = Array.from({ length: 200 }, (_, id) => ({ id }));
+    for (const windowedEach of [false, true]) {
+      const { make } = evalAot(source, purity({ windowedEach, execution: 'wasm' }));
+      const host = document.createElement('div');
+      const rows = state(data);
+      let select!: (id: number) => void;
+      const app = mount(
+        () =>
+          make(rows, (set: typeof select) => {
+            select = set;
+          }),
+        host,
+      );
+      const body = host.querySelector(parent)!;
+      const live = () => body.querySelectorAll(tag + ':not([data-purity-window-spacer])');
+      try {
+        expect(live()).toHaveLength(windowedEach ? 40 : data.length);
+        await Promise.resolve();
+        expect(body.querySelectorAll(tag + '[data-purity-window-spacer]')).toHaveLength(
+          windowedEach ? 2 : 0,
+        );
+        select(199);
+        await Promise.resolve();
+        expect(body.querySelectorAll('.yes')).toHaveLength(windowedEach ? 0 : 1);
+        rows([]);
+        await Promise.resolve();
+        expect(live()).toHaveLength(0);
+        rows([data[199]]);
+        await Promise.resolve();
+        expect(live()).toHaveLength(1);
+        expect(live()[0].className).toBe('yes');
+      } finally {
+        app.unmount();
+      }
+      expect(host.childNodes).toHaveLength(0);
     }
   });
 

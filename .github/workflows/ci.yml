@@ -210,6 +210,7 @@ jobs:
           node benchmark/tools/keyed-selection.ts
           node benchmark/tools/static-bindings.ts
           node benchmark/tools/dynamic-rows.ts
+          node benchmark/tools/windowed-rows.ts
 
       - name: 🧪 Check DevTools panel and production exclusion
         run: npm run test:browser:devtools -w @purityjs/vite-plugin

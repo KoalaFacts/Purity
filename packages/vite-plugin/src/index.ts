@@ -261,6 +261,9 @@ export interface RoutesOptions {
 export interface PurityPluginOptions {
   /** Reuse the row index for statically proven selection changes. Default true. */
   keyedSelection?: boolean | undefined;
+  /** Window eligible keyed each() rows under data-purity-window in strict
+   * client-only builds. Off by default. Offscreen row scopes are disposed. */
+  windowedEach?: boolean | undefined;
   /** Opt into dependency-grouped client effects. 'wasm' also lowers eligible
    * arithmetic getters to lazy f64 kernels with a JavaScript fallback. */
   execution?: 'js' | 'wasm' | undefined;
@@ -332,6 +335,7 @@ export function purity(options?: PurityPluginOptions) {
   const stripServerModules = options?.stripServerModules !== false;
   const settings: TransformSettings = {
     keyedSelection: options?.keyedSelection !== false,
+    windowedEach: options?.windowedEach === true,
     execution: options?.execution,
     strictAot,
     hydratable: options?.hydratable === true,
@@ -500,6 +504,7 @@ export function purity(options?: PurityPluginOptions) {
 /** Options shared by every `transform` call of one plugin instance. */
 interface TransformSettings {
   keyedSelection: boolean;
+  windowedEach: boolean;
   execution: PurityPluginOptions['execution'];
   strictAot: boolean;
   hydratable: boolean;
@@ -701,6 +706,11 @@ function transformModule(
     hydratable,
     settings.execution,
     keyedSelection,
+    settings.windowedEach &&
+      strictAot &&
+      !hydratable &&
+      !ssr &&
+      workingCode.includes('data-purity-window'),
   );
 
   // Surface compile failures: prefer the Rollup/Vite plugin context
@@ -1309,6 +1319,7 @@ interface CompileContext {
   // Templates that compiled. A file with none is left untouched.
   compiled: number;
   indexed?: boolean;
+  windowed?: boolean;
   // A CSR template needs watch only when its generated factory references it.
   needsWatch: boolean;
   helpers: Set<ClientHelper>;
@@ -1386,7 +1397,10 @@ function collectHtmlTemplates(root: unknown): HtmlTemplateNode[] {
   return found;
 }
 
-type RenderNode = HtmlTemplateNode | { start: number; end: number; list: KeyedList };
+type RenderNode =
+  | HtmlTemplateNode
+  | { start: number; end: number; list: KeyedList }
+  | { start: number; end: number; windowed: true };
 
 // Index of the first node whose start is >= pos.
 function lowerBound(nodes: RenderNode[], pos: number): number {
@@ -1446,11 +1460,61 @@ function ownsText(node: ASTNode, index: number): boolean {
   );
 }
 
-function indexSelections(program: Program, nodes: HtmlTemplateNode[]): RenderNode[] {
-  const { rows, lists } = keyedSelections(program);
+// Match the actual child slot, never a marker in a string, comment or sibling.
+// Only allow pairs for which the runtime also makes valid spacer elements.
+function windowHosts(nodes: HtmlTemplateNode[]) {
+  const hosts = new Map<number, string>();
+  function visit(node: ASTNode, expressions: Expression[]) {
+    if (node.type !== 'element' || node.ns || node.raw || node.tag === 'template') return;
+    const [child] = node.children;
+    if (node.children.length === 1 && child.type === 'expression') {
+      const expr = expressions[child.index];
+      const { tag } = node;
+      if (expr.type !== 'CallExpression' || (tag !== 'div' && tag !== 'ul' && tag !== 'tbody'))
+        return;
+      let marked = false;
+      for (const attr of node.attributes) {
+        const name = attr.name.toLowerCase();
+        if (name === 'is') return;
+        if (name !== 'data-purity-window') continue;
+        if (marked || attr.kind !== 'static' || attr.value !== '') return;
+        marked = true;
+      }
+      if (marked) hosts.set(expr.start, tag === 'ul' ? 'li' : tag === 'tbody' ? 'tr' : 'div');
+      return;
+    }
+    for (const nested of node.children) visit(nested, expressions);
+  }
+  for (const node of nodes) {
+    if (!node.quasi.quasis.some((q) => q.value.raw.includes('data-purity-window'))) continue;
+    try {
+      const ast = parseTemplate(node);
+      node.prepared = { ast };
+      const tree = condenseWhitespace(ast) as FragmentNode;
+      for (const child of tree.children) visit(child, node.quasi.expressions);
+    } catch (error) {
+      node.prepared = { error };
+    }
+  }
+  return hosts;
+}
+
+function indexLists(
+  program: Program,
+  nodes: HtmlTemplateNode[],
+  keyedSelection: boolean,
+  windowedEach: boolean,
+): RenderNode[] {
+  const { rows, lists, windows } = keyedSelections(
+    program,
+    keyedSelection,
+    windowedEach ? windowHosts(nodes) : undefined,
+  );
+  const extra: RenderNode[] = [];
   for (const node of nodes) {
     const candidate = rows.get(node.start);
-    if (!candidate || (node.prepared && 'error' in node.prepared)) continue;
+    const viewport = windows.get(node.start);
+    if ((!candidate && !viewport) || (node.prepared && 'error' in node.prepared)) continue;
     try {
       node.prepared ??= { ast: parseTemplate(node) };
       const ast = condenseWhitespace(node.prepared.ast) as FragmentNode;
@@ -1464,6 +1528,12 @@ function indexSelections(program: Program, nodes: HtmlTemplateNode[]): RenderNod
         root.attributes.some((attr) => attr.name.toLowerCase() === 'is')
       )
         continue;
+      if (viewport && root.tag === viewport.tag) {
+        // Replacing only the identifier preserves generics, nested templates,
+        // and the indexed selection callback appended to the same call.
+        extra.push({ start: viewport.callee.start, end: viewport.callee.end, windowed: true });
+      }
+      if (!candidate) continue;
       const update = selectionUpdate(root.attributes, candidate);
       if (!update) continue;
       // A proven direct return and a property-only key contain no other templates
@@ -1475,10 +1545,10 @@ function indexSelections(program: Program, nodes: HtmlTemplateNode[]): RenderNod
       node.prepared = { error };
     }
   }
-  if (!lists.length) return nodes;
+  if (!lists.length && !extra.length) return nodes;
   // Start at the exact state read. The argument prefix stays intact, and
   // later callbacks may themselves contain lists or tagged templates.
-  const combined: RenderNode[] = [...nodes];
+  const combined: RenderNode[] = [...nodes, ...extra];
   for (const list of lists)
     combined.push({ start: list.selectedRead.start, end: list.call.end, list });
   return combined.sort((a, b) => a.start - b.start);
@@ -1561,6 +1631,10 @@ function renderNode(
   nodes: RenderNode[],
   ctx: CompileContext,
 ): string {
+  if ('windowed' in node) {
+    ctx.windowed = true;
+    return `${ctx.prefix}_window__`;
+  }
   if (!('list' in node)) return renderTemplate(node, source, nodes, ctx);
   const { list } = node;
   const tail = renderSpan(source, list.selectedRead.end, list.call.end - 1, nodes, ctx);
@@ -1783,6 +1857,7 @@ function compileTemplates(
   hydratable: boolean,
   execution?: PurityPluginOptions['execution'],
   keyedSelection = false,
+  windowedEach = false,
 ): CompileResult {
   const warnings: string[] = [];
   const lineStarts = buildLineStarts(source);
@@ -1840,7 +1915,10 @@ function compileTemplates(
     ssrHelpers: new Set(),
     ssrHelperFallback: false,
   };
-  const renderNodes = keyedSelection ? indexSelections(program, nodes) : nodes;
+  const renderNodes =
+    keyedSelection || windowedEach
+      ? indexLists(program, nodes, keyedSelection, windowedEach)
+      : nodes;
   const edits: Edit[] = [];
   let lastEnd = -1;
   for (const node of renderNodes) {
@@ -1898,11 +1976,14 @@ ${prefix}_hscratch__[0]=w;${prefix}_hscratch__[1]=x;${prefix}_hscratch__[2]=f;${
   const watchImport = ctx.needsWatch
     ? `import { watchEffectInternal as ${prefix}_watch__ } from '@purityjs/core/csr-runtime';\n`
     : '';
+  const windowImport = ctx.windowed
+    ? `import { virtualEach as ${prefix}_window__ } from '@purityjs/core/virtual';\n`
+    : '';
   const runtimeImport = ssr
     ? `${ssrRuntimeImport}import '@purityjs/ssr';\n`
     : hydratable && ctx.compiled
       ? `import { renderCompiledTemplateAot as ${prefix}_renderCompiled__ } from '@purityjs/core/runtime';\n${watchImport}${helperImport}`
-      : watchImport + helperImport;
+      : watchImport + helperImport + windowImport;
   /* v8 ignore next -- edits.length > 0 implies at least one hoist was pushed */
   const hoistsBlock = ctx.hoists.length > 0 ? `${ctx.hoists.join('\n')}\n` : '';
   const hoistPos = findHoistInsertionOffset(source, program);

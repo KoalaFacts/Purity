@@ -234,8 +234,8 @@ Vite development resolves the development condition automatically.
 
 ## Inspector memory regression check
 
-Run `npm run test:inspector:memory` to build the core and exercise its ESM and
-CJS packages in separate Node processes. Each creates 600,000 transient signals
+Run `npm run test:inspector:memory` to build core and exercise its ESM entry
+with cleanup enabled and disabled in separate Node processes. Each process creates 600,000 transient signals
 over 12 cycles and measures retained heap after forced GC and event-loop turns.
 The inspector is never read: calling `nodes()` would prune dead entries and
 could conceal a broken automatic finalizer.

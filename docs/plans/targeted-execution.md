@@ -293,6 +293,33 @@ Both windows settled at 18 rows. Fixed rows read the current slice's keys again 
 
 Against `e653f81`, the full virtual entry changed from 5,054 to 5,028 B gzip. The original measured fixture added 2,435 B gzip. Ordinary table output stayed at 6,936 B. The [browser build](../../packages/core/share-browser-maps.ts) also reuses 37 identical source maps after resolving relative source paths. Executable modules stay separate. The [pack check](../../benchmark/bundle-size/verify-published-source-maps.mjs) follows browser map references and verifies the original sources. Local `npm pack --dry-run --json` gave 335,401 → 307,243 B for core, or 452,836 → 424,678 B including signals and compiler. The build-time Vite plugin changed from 167,500 to 168,706 B.
 
+## 14. Ship a single module format
+
+SV2-014 and SV2-015. The seven libraries ship only ESM. The CLI already did.
+Existing ESM conditions for development, production, browser and SSR still select
+the same targets. Source files, declarations and source maps remain available.
+
+Local `npm pack` compressed bytes with the same toolchain, before at `16a61d3`
+and after removing CommonJS builds and export conditions.
+
+| Package            | Dual build | ESM only |
+| ------------------ | ---------: | -------: |
+| core               |    307,243 |  210,916 |
+| signals            |     47,206 |   37,787 |
+| compiler           |     70,229 |   56,776 |
+| router             |     82,779 |   67,353 |
+| platform           |    172,200 |  130,494 |
+| ssr                |    114,682 |   91,428 |
+| vite-plugin        |    168,706 |  122,009 |
+| cli                |     31,039 |   31,039 |
+| All eight archives |    994,084 |  747,802 |
+
+Core plus its two runtime dependencies fell from 424,678 to 305,479 bytes
+(28.07% smaller). The original published 0.4.0 core archive was 947,461 bytes,
+so the installation now downloads 67.76% less package data on that comparison.
+These totals exclude registry metadata and external tools. The fixed-window
+browser fixture still adds 1,587 bytes gzip because it already consumed ESM.
+
 ## Limits
 
 The scheduler and longest increasing subsequence strategy are unchanged. List reconciliation reuses the input offsets for the subsequence calculation and shares node replacement across slots, branches and lists. Further streaming optimizations depend on profiling. Event replay and a public selection API remain open design questions.

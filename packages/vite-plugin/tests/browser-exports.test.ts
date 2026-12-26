@@ -10,7 +10,7 @@ describe('core browser entry points', () => {
   it('selects a browser build for both the default and CSR entries', () => {
     for (const entry of ['.', './csr', './virtual']) {
       expect(manifest.exports[entry].browser.import).toMatch(/^\.\/dist\/browser\//);
-      expect(manifest.exports[entry].browser.require).toMatch(/^\.\/dist\/browser\//);
+      expect(manifest.exports[entry].browser).not.toHaveProperty('require');
     }
   });
 

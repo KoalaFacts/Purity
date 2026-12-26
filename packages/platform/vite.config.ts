@@ -52,8 +52,8 @@ export default defineConfig({
         islands: 'src/islands.ts',
         streaming: 'src/streaming.ts',
       },
-      formats: ['es', 'cjs'],
-      fileName: (format, entryName) => `${entryName}.${format === 'es' ? 'js' : 'cjs'}`,
+      formats: ['es'],
+      fileName: (_format, entryName) => `${entryName}.js`,
     },
     rolldownOptions: {
       external: [/^@purityjs\//],

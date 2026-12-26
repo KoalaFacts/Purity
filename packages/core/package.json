@@ -28,16 +28,12 @@
   "sideEffects": [
     "./src/index.ts",
     "./dist/index.js",
-    "./dist/index.cjs",
     "./dist/browser/index.js",
-    "./dist/browser/index.cjs",
     "./src/forms.ts",
     "./dist/forms/index.js",
-    "./dist/forms/index.cjs",
-    "./dist/browser/forms/index.js",
-    "./dist/browser/forms/index.cjs"
+    "./dist/browser/forms/index.js"
   ],
-  "main": "./dist/index.cjs",
+  "main": "./dist/index.js",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
@@ -46,570 +42,475 @@
         "development": {
           "node": {
             "types": "./dist/compiler/jit.d.ts",
-            "import": "./dist/jit/index.js",
-            "require": "./dist/jit/index.cjs"
+            "import": "./dist/jit/index.js"
           },
           "default": "./src/compiler/jit.ts"
         },
         "types": "./dist/compiler/jit.d.ts",
-        "import": "./dist/jit/index.js",
-        "require": "./dist/jit/index.cjs"
+        "import": "./dist/jit/index.js"
       },
       "development": {
         "node": {
           "types": "./dist/compiler/jit.d.ts",
-          "import": "./dist/jit/index.js",
-          "require": "./dist/jit/index.cjs"
+          "import": "./dist/jit/index.js"
         },
         "default": "./src/compiler/jit.ts"
       },
       "types": "./dist/compiler/jit.d.ts",
       "browser": {
-        "import": "./dist/browser/jit/index.js",
-        "require": "./dist/browser/jit/index.cjs"
+        "import": "./dist/browser/jit/index.js"
       },
-      "import": "./dist/jit/index.js",
-      "require": "./dist/jit/index.cjs"
+      "import": "./dist/jit/index.js"
     },
     "./jit-client": {
       "purity-server": {
         "development": {
           "node": {
             "types": "./dist/compiler/client.d.ts",
-            "import": "./dist/jit-client/index.js",
-            "require": "./dist/jit-client/index.cjs"
+            "import": "./dist/jit-client/index.js"
           },
           "default": "./src/compiler/client.ts"
         },
         "types": "./dist/compiler/client.d.ts",
-        "import": "./dist/jit-client/index.js",
-        "require": "./dist/jit-client/index.cjs"
+        "import": "./dist/jit-client/index.js"
       },
       "development": {
         "node": {
           "types": "./dist/compiler/client.d.ts",
-          "import": "./dist/jit-client/index.js",
-          "require": "./dist/jit-client/index.cjs"
+          "import": "./dist/jit-client/index.js"
         },
         "default": "./src/compiler/client.ts"
       },
       "types": "./dist/compiler/client.d.ts",
       "browser": {
-        "import": "./dist/browser/jit-client/index.js",
-        "require": "./dist/browser/jit-client/index.cjs"
+        "import": "./dist/browser/jit-client/index.js"
       },
-      "import": "./dist/jit-client/index.js",
-      "require": "./dist/jit-client/index.cjs"
+      "import": "./dist/jit-client/index.js"
     },
     "./runtime": {
       "purity-server": {
         "development": {
           "node": {
             "types": "./dist/compiler/runtime.d.ts",
-            "import": "./dist/runtime/index.js",
-            "require": "./dist/runtime/index.cjs"
+            "import": "./dist/runtime/index.js"
           },
           "default": "./src/compiler/runtime.ts"
         },
         "types": "./dist/compiler/runtime.d.ts",
-        "import": "./dist/runtime/index.js",
-        "require": "./dist/runtime/index.cjs"
+        "import": "./dist/runtime/index.js"
       },
       "development": {
         "node": {
           "types": "./dist/compiler/runtime.d.ts",
-          "import": "./dist/runtime/index.js",
-          "require": "./dist/runtime/index.cjs"
+          "import": "./dist/runtime/index.js"
         },
         "default": "./src/compiler/runtime.ts"
       },
       "types": "./dist/compiler/runtime.d.ts",
       "browser": {
-        "import": "./dist/browser/runtime/index.js",
-        "require": "./dist/browser/runtime/index.cjs"
+        "import": "./dist/browser/runtime/index.js"
       },
-      "import": "./dist/runtime/index.js",
-      "require": "./dist/runtime/index.cjs"
+      "import": "./dist/runtime/index.js"
     },
     ".": {
       "purity-server": {
         "development": {
           "node": {
             "types": "./dist/index.d.ts",
-            "import": "./dist/index.js",
-            "require": "./dist/index.cjs"
+            "import": "./dist/index.js"
           },
           "default": "./src/index.ts"
         },
         "types": "./dist/index.d.ts",
-        "import": "./dist/index.js",
-        "require": "./dist/index.cjs"
+        "import": "./dist/index.js"
       },
       "development": {
         "node": {
           "types": "./dist/index.d.ts",
-          "import": "./dist/index.js",
-          "require": "./dist/index.cjs"
+          "import": "./dist/index.js"
         },
         "default": "./src/index.ts"
       },
       "types": "./dist/index.d.ts",
       "browser": {
-        "import": "./dist/browser/index.js",
-        "require": "./dist/browser/index.cjs"
+        "import": "./dist/browser/index.js"
       },
-      "import": "./dist/index.js",
-      "require": "./dist/index.cjs"
+      "import": "./dist/index.js"
     },
     "./list-runtime": {
       "purity-server": {
         "development": {
           "node": {
             "types": "./dist/control/list-runtime.d.ts",
-            "import": "./dist/list-runtime/index.js",
-            "require": "./dist/list-runtime/index.cjs"
+            "import": "./dist/list-runtime/index.js"
           },
           "default": "./src/control/list-runtime.ts"
         },
         "types": "./dist/control/list-runtime.d.ts",
-        "import": "./dist/list-runtime/index.js",
-        "require": "./dist/list-runtime/index.cjs"
+        "import": "./dist/list-runtime/index.js"
       },
       "development": {
         "node": {
           "types": "./dist/control/list-runtime.d.ts",
-          "import": "./dist/list-runtime/index.js",
-          "require": "./dist/list-runtime/index.cjs"
+          "import": "./dist/list-runtime/index.js"
         },
         "default": "./src/control/list-runtime.ts"
       },
       "types": "./dist/control/list-runtime.d.ts",
       "browser": {
-        "import": "./dist/browser/list-runtime/index.js",
-        "require": "./dist/browser/list-runtime/index.cjs"
+        "import": "./dist/browser/list-runtime/index.js"
       },
-      "import": "./dist/list-runtime/index.js",
-      "require": "./dist/list-runtime/index.cjs"
+      "import": "./dist/list-runtime/index.js"
     },
     "./forms": {
       "purity-server": {
         "development": {
           "node": {
             "types": "./dist/forms.d.ts",
-            "import": "./dist/forms/index.js",
-            "require": "./dist/forms/index.cjs"
+            "import": "./dist/forms/index.js"
           },
           "default": "./src/forms.ts"
         },
         "types": "./dist/forms.d.ts",
-        "import": "./dist/forms/index.js",
-        "require": "./dist/forms/index.cjs"
+        "import": "./dist/forms/index.js"
       },
       "development": {
         "node": {
           "types": "./dist/forms.d.ts",
-          "import": "./dist/forms/index.js",
-          "require": "./dist/forms/index.cjs"
+          "import": "./dist/forms/index.js"
         },
         "default": "./src/forms.ts"
       },
       "types": "./dist/forms.d.ts",
       "browser": {
-        "import": "./dist/browser/forms/index.js",
-        "require": "./dist/browser/forms/index.cjs"
+        "import": "./dist/browser/forms/index.js"
       },
-      "import": "./dist/forms/index.js",
-      "require": "./dist/forms/index.cjs"
+      "import": "./dist/forms/index.js"
     },
     "./forms/lifecycle": {
       "purity-server": {
         "development": {
           "node": {
             "types": "./dist/forms/lifecycle.d.ts",
-            "import": "./dist/forms/lifecycle/index.js",
-            "require": "./dist/forms/lifecycle/index.cjs"
+            "import": "./dist/forms/lifecycle/index.js"
           },
           "default": "./src/forms/lifecycle.ts"
         },
         "types": "./dist/forms/lifecycle.d.ts",
-        "import": "./dist/forms/lifecycle/index.js",
-        "require": "./dist/forms/lifecycle/index.cjs"
+        "import": "./dist/forms/lifecycle/index.js"
       },
       "development": {
         "node": {
           "types": "./dist/forms/lifecycle.d.ts",
-          "import": "./dist/forms/lifecycle/index.js",
-          "require": "./dist/forms/lifecycle/index.cjs"
+          "import": "./dist/forms/lifecycle/index.js"
         },
         "default": "./src/forms/lifecycle.ts"
       },
       "types": "./dist/forms/lifecycle.d.ts",
       "browser": {
-        "import": "./dist/browser/forms/lifecycle/index.js",
-        "require": "./dist/browser/forms/lifecycle/index.cjs"
+        "import": "./dist/browser/forms/lifecycle/index.js"
       },
-      "import": "./dist/forms/lifecycle/index.js",
-      "require": "./dist/forms/lifecycle/index.cjs"
+      "import": "./dist/forms/lifecycle/index.js"
     },
     "./csr-runtime": {
       "purity-server": {
         "development": {
           "node": {
             "types": "./dist/runtime/csr-runtime.d.ts",
-            "import": "./dist/csr-runtime/index.js",
-            "require": "./dist/csr-runtime/index.cjs"
+            "import": "./dist/csr-runtime/index.js"
           },
           "default": "./src/runtime/csr-runtime.ts"
         },
         "types": "./dist/runtime/csr-runtime.d.ts",
-        "import": "./dist/csr-runtime/index.js",
-        "require": "./dist/csr-runtime/index.cjs"
+        "import": "./dist/csr-runtime/index.js"
       },
       "development": {
         "node": {
           "types": "./dist/runtime/csr-runtime.d.ts",
-          "import": "./dist/csr-runtime/index.js",
-          "require": "./dist/csr-runtime/index.cjs"
+          "import": "./dist/csr-runtime/index.js"
         },
         "default": "./src/runtime/csr-runtime.ts"
       },
       "types": "./dist/runtime/csr-runtime.d.ts",
       "browser": {
-        "import": "./dist/browser/csr-runtime/index.js",
-        "require": "./dist/browser/csr-runtime/index.cjs"
+        "import": "./dist/browser/csr-runtime/index.js"
       },
-      "import": "./dist/csr-runtime/index.js",
-      "require": "./dist/csr-runtime/index.cjs"
+      "import": "./dist/csr-runtime/index.js"
     },
     "./ssr-bridge": {
       "purity-server": {
         "development": {
           "node": {
             "types": "./dist/ssr-bridge.d.ts",
-            "import": "./dist/ssr-bridge/index.js",
-            "require": "./dist/ssr-bridge/index.cjs"
+            "import": "./dist/ssr-bridge/index.js"
           },
           "default": "./src/ssr-bridge.ts"
         },
         "types": "./dist/ssr-bridge.d.ts",
-        "import": "./dist/ssr-bridge/index.js",
-        "require": "./dist/ssr-bridge/index.cjs"
+        "import": "./dist/ssr-bridge/index.js"
       },
       "development": {
         "node": {
           "types": "./dist/ssr-bridge.d.ts",
-          "import": "./dist/ssr-bridge/index.js",
-          "require": "./dist/ssr-bridge/index.cjs"
+          "import": "./dist/ssr-bridge/index.js"
         },
         "default": "./src/ssr-bridge.ts"
       },
       "types": "./dist/ssr-bridge.d.ts",
       "browser": {
-        "import": "./dist/browser/ssr-bridge/index.js",
-        "require": "./dist/browser/ssr-bridge/index.cjs"
+        "import": "./dist/browser/ssr-bridge/index.js"
       },
-      "import": "./dist/ssr-bridge/index.js",
-      "require": "./dist/ssr-bridge/index.cjs"
+      "import": "./dist/ssr-bridge/index.js"
     },
     "./csr": {
       "purity-server": {
         "development": {
           "node": {
             "types": "./dist/csr.d.ts",
-            "import": "./dist/csr/index.js",
-            "require": "./dist/csr/index.cjs"
+            "import": "./dist/csr/index.js"
           },
           "default": "./src/csr.ts"
         },
         "types": "./dist/csr.d.ts",
-        "import": "./dist/csr/index.js",
-        "require": "./dist/csr/index.cjs"
+        "import": "./dist/csr/index.js"
       },
       "development": {
         "node": {
           "types": "./dist/csr.d.ts",
-          "import": "./dist/csr/index.js",
-          "require": "./dist/csr/index.cjs"
+          "import": "./dist/csr/index.js"
         },
         "default": "./src/csr.ts"
       },
       "types": "./dist/csr.d.ts",
       "browser": {
-        "import": "./dist/browser/csr/index.js",
-        "require": "./dist/browser/csr/index.cjs"
+        "import": "./dist/browser/csr/index.js"
       },
-      "import": "./dist/csr/index.js",
-      "require": "./dist/csr/index.cjs"
+      "import": "./dist/csr/index.js"
     },
     "./store": {
       "purity-server": {
         "development": {
           "node": {
             "types": "./dist/store.d.ts",
-            "import": "./dist/store/index.js",
-            "require": "./dist/store/index.cjs"
+            "import": "./dist/store/index.js"
           },
           "default": "./src/store.ts"
         },
         "types": "./dist/store.d.ts",
-        "import": "./dist/store/index.js",
-        "require": "./dist/store/index.cjs"
+        "import": "./dist/store/index.js"
       },
       "development": {
         "node": {
           "types": "./dist/store.d.ts",
-          "import": "./dist/store/index.js",
-          "require": "./dist/store/index.cjs"
+          "import": "./dist/store/index.js"
         },
         "default": "./src/store.ts"
       },
       "types": "./dist/store.d.ts",
       "browser": {
-        "import": "./dist/browser/store/index.js",
-        "require": "./dist/browser/store/index.cjs"
+        "import": "./dist/browser/store/index.js"
       },
-      "import": "./dist/store/index.js",
-      "require": "./dist/store/index.cjs"
+      "import": "./dist/store/index.js"
     },
     "./boundary": {
       "purity-server": {
         "development": {
           "node": {
             "types": "./dist/boundary.d.ts",
-            "import": "./dist/boundary/index.js",
-            "require": "./dist/boundary/index.cjs"
+            "import": "./dist/boundary/index.js"
           },
           "default": "./src/boundary.ts"
         },
         "types": "./dist/boundary.d.ts",
-        "import": "./dist/boundary/index.js",
-        "require": "./dist/boundary/index.cjs"
+        "import": "./dist/boundary/index.js"
       },
       "development": {
         "node": {
           "types": "./dist/boundary.d.ts",
-          "import": "./dist/boundary/index.js",
-          "require": "./dist/boundary/index.cjs"
+          "import": "./dist/boundary/index.js"
         },
         "default": "./src/boundary.ts"
       },
       "types": "./dist/boundary.d.ts",
       "browser": {
-        "import": "./dist/browser/boundary/index.js",
-        "require": "./dist/browser/boundary/index.cjs"
+        "import": "./dist/browser/boundary/index.js"
       },
-      "import": "./dist/boundary/index.js",
-      "require": "./dist/boundary/index.cjs"
+      "import": "./dist/boundary/index.js"
     },
     "./loading": {
       "purity-server": {
         "development": {
           "node": {
             "types": "./dist/loading.d.ts",
-            "import": "./dist/loading/index.js",
-            "require": "./dist/loading/index.cjs"
+            "import": "./dist/loading/index.js"
           },
           "default": "./src/loading.ts"
         },
         "types": "./dist/loading.d.ts",
-        "import": "./dist/loading/index.js",
-        "require": "./dist/loading/index.cjs"
+        "import": "./dist/loading/index.js"
       },
       "development": {
         "node": {
           "types": "./dist/loading.d.ts",
-          "import": "./dist/loading/index.js",
-          "require": "./dist/loading/index.cjs"
+          "import": "./dist/loading/index.js"
         },
         "default": "./src/loading.ts"
       },
       "types": "./dist/loading.d.ts",
       "browser": {
-        "import": "./dist/browser/loading/index.js",
-        "require": "./dist/browser/loading/index.cjs"
+        "import": "./dist/browser/loading/index.js"
       },
-      "import": "./dist/loading/index.js",
-      "require": "./dist/loading/index.cjs"
+      "import": "./dist/loading/index.js"
     },
     "./transaction": {
       "purity-server": {
         "development": {
           "node": {
             "types": "./dist/transaction.d.ts",
-            "import": "./dist/transaction/index.js",
-            "require": "./dist/transaction/index.cjs"
+            "import": "./dist/transaction/index.js"
           },
           "default": "./src/transaction.ts"
         },
         "types": "./dist/transaction.d.ts",
-        "import": "./dist/transaction/index.js",
-        "require": "./dist/transaction/index.cjs"
+        "import": "./dist/transaction/index.js"
       },
       "development": {
         "node": {
           "types": "./dist/transaction.d.ts",
-          "import": "./dist/transaction/index.js",
-          "require": "./dist/transaction/index.cjs"
+          "import": "./dist/transaction/index.js"
         },
         "default": "./src/transaction.ts"
       },
       "types": "./dist/transaction.d.ts",
       "browser": {
-        "import": "./dist/browser/transaction/index.js",
-        "require": "./dist/browser/transaction/index.cjs"
+        "import": "./dist/browser/transaction/index.js"
       },
-      "import": "./dist/transaction/index.js",
-      "require": "./dist/transaction/index.cjs"
+      "import": "./dist/transaction/index.js"
     },
     "./owner": {
       "purity-server": {
         "development": {
           "node": {
             "types": "./dist/owner.d.ts",
-            "import": "./dist/owner/index.js",
-            "require": "./dist/owner/index.cjs"
+            "import": "./dist/owner/index.js"
           },
           "default": "./src/owner.ts"
         },
         "types": "./dist/owner.d.ts",
-        "import": "./dist/owner/index.js",
-        "require": "./dist/owner/index.cjs"
+        "import": "./dist/owner/index.js"
       },
       "development": {
         "node": {
           "types": "./dist/owner.d.ts",
-          "import": "./dist/owner/index.js",
-          "require": "./dist/owner/index.cjs"
+          "import": "./dist/owner/index.js"
         },
         "default": "./src/owner.ts"
       },
       "types": "./dist/owner.d.ts",
       "browser": {
-        "import": "./dist/browser/owner/index.js",
-        "require": "./dist/browser/owner/index.cjs"
+        "import": "./dist/browser/owner/index.js"
       },
-      "import": "./dist/owner/index.js",
-      "require": "./dist/owner/index.cjs"
+      "import": "./dist/owner/index.js"
     },
     "./from": {
       "purity-server": {
         "development": {
           "node": {
             "types": "./dist/from.d.ts",
-            "import": "./dist/from/index.js",
-            "require": "./dist/from/index.cjs"
+            "import": "./dist/from/index.js"
           },
           "default": "./src/from.ts"
         },
         "types": "./dist/from.d.ts",
-        "import": "./dist/from/index.js",
-        "require": "./dist/from/index.cjs"
+        "import": "./dist/from/index.js"
       },
       "development": {
         "node": {
           "types": "./dist/from.d.ts",
-          "import": "./dist/from/index.js",
-          "require": "./dist/from/index.cjs"
+          "import": "./dist/from/index.js"
         },
         "default": "./src/from.ts"
       },
       "types": "./dist/from.d.ts",
       "browser": {
-        "import": "./dist/browser/from/index.js",
-        "require": "./dist/browser/from/index.cjs"
+        "import": "./dist/browser/from/index.js"
       },
-      "import": "./dist/from/index.js",
-      "require": "./dist/from/index.cjs"
+      "import": "./dist/from/index.js"
     },
     "./virtual": {
       "purity-server": {
         "development": {
           "node": {
             "types": "./dist/virtual.d.ts",
-            "import": "./dist/virtual/index.js",
-            "require": "./dist/virtual/index.cjs"
+            "import": "./dist/virtual/index.js"
           },
           "default": "./src/virtual.ts"
         },
         "types": "./dist/virtual.d.ts",
-        "import": "./dist/virtual/index.js",
-        "require": "./dist/virtual/index.cjs"
+        "import": "./dist/virtual/index.js"
       },
       "development": {
         "node": {
           "types": "./dist/virtual.d.ts",
-          "import": "./dist/virtual/index.js",
-          "require": "./dist/virtual/index.cjs"
+          "import": "./dist/virtual/index.js"
         },
         "default": "./src/virtual.ts"
       },
       "types": "./dist/virtual.d.ts",
       "browser": {
-        "import": "./dist/browser/virtual/index.js",
-        "require": "./dist/browser/virtual/index.cjs"
+        "import": "./dist/browser/virtual/index.js"
       },
-      "import": "./dist/virtual/index.js",
-      "require": "./dist/virtual/index.cjs"
+      "import": "./dist/virtual/index.js"
     },
     "./async": {
       "purity-server": {
         "development": {
           "node": {
             "types": "./dist/async.d.ts",
-            "import": "./dist/async/index.js",
-            "require": "./dist/async/index.cjs"
+            "import": "./dist/async/index.js"
           },
           "default": "./src/async.ts"
         },
         "types": "./dist/async.d.ts",
-        "import": "./dist/async/index.js",
-        "require": "./dist/async/index.cjs"
+        "import": "./dist/async/index.js"
       },
       "development": {
         "node": {
           "types": "./dist/async.d.ts",
-          "import": "./dist/async/index.js",
-          "require": "./dist/async/index.cjs"
+          "import": "./dist/async/index.js"
         },
         "default": "./src/async.ts"
       },
       "types": "./dist/async.d.ts",
       "browser": {
-        "import": "./dist/browser/async/index.js",
-        "require": "./dist/browser/async/index.cjs"
+        "import": "./dist/browser/async/index.js"
       },
-      "import": "./dist/async/index.js",
-      "require": "./dist/async/index.cjs"
+      "import": "./dist/async/index.js"
     },
     "./hydration-bridge": {
       "purity-server": {
         "development": {
           "node": {
             "types": "./dist/hydrate.d.ts",
-            "import": "./dist/hydration-bridge/index.js",
-            "require": "./dist/hydration-bridge/index.cjs"
+            "import": "./dist/hydration-bridge/index.js"
           },
           "default": "./src/hydrate.ts"
         },
         "types": "./dist/hydrate.d.ts",
-        "import": "./dist/hydration-bridge/index.js",
-        "require": "./dist/hydration-bridge/index.cjs"
+        "import": "./dist/hydration-bridge/index.js"
       },
       "development": {
         "node": {
           "types": "./dist/hydrate.d.ts",
-          "import": "./dist/hydration-bridge/index.js",
-          "require": "./dist/hydration-bridge/index.cjs"
+          "import": "./dist/hydration-bridge/index.js"
         },
         "default": "./src/hydrate.ts"
       },
       "types": "./dist/hydrate.d.ts",
       "browser": {
-        "import": "./dist/browser/hydration-bridge/index.js",
-        "require": "./dist/browser/hydration-bridge/index.cjs"
+        "import": "./dist/browser/hydration-bridge/index.js"
       },
-      "import": "./dist/hydration-bridge/index.js",
-      "require": "./dist/hydration-bridge/index.cjs"
+      "import": "./dist/hydration-bridge/index.js"
     }
   },
   "publishConfig": {

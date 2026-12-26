@@ -31,8 +31,8 @@ export default defineConfig({
         'hydration-bridge/index': 'src/hydrate.ts',
         index: 'src/index.ts',
       },
-      formats: ['es', 'cjs'],
-      fileName: (format, entryName) => (format === 'es' ? `${entryName}.js` : `${entryName}.cjs`),
+      formats: ['es'],
+      fileName: (_format, entryName) => `${entryName}.js`,
     },
     sourcemap: true,
     rollupOptions: {

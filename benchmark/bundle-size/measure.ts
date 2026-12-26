@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
-import { createRequire } from 'node:module';
 import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { brotliCompressSync, constants, gzipSync } from 'node:zlib';
@@ -45,15 +44,13 @@ assert(
   'Run without the development export condition; measure built packages',
 );
 
-// Exercise published entry boundaries in both module formats. A duplicated
-// reactive graph can look correct in size reports but lose subscriptions.
-const require = createRequire(import.meta.url);
-for (const load of [(id: string) => import(id), (id: string) => Promise.resolve(require(id))]) {
-  const core = await load('@purityjs/core');
-  const signals = await load('@purityjs/platform/signals');
-  const value = signals.localSignal('bundle-entry-proof', 0);
+// A duplicated reactive graph can look correct in size reports but lose subscriptions.
+async function verifySharedGraph(): Promise<void> {
+  const { watch } = await import('@purityjs/core');
+  const { localSignal } = await import('@purityjs/platform/signals');
+  const value = localSignal('bundle-entry-proof', 0);
   const seen: number[] = [];
-  const stop = core.watch(() => {
+  const stop = watch(() => {
     seen.push(value());
   });
   value(1);
@@ -63,6 +60,7 @@ for (const load of [(id: string) => import(id), (id: string) => Promise.resolve(
   await Promise.resolve();
   assert.deepEqual(seen, [0, 1], 'Feature entries must share reactivity and disposal');
 }
+await verifySharedGraph();
 
 function sizes(source: string): Sizes {
   const bytes = Buffer.from(source);

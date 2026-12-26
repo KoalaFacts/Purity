@@ -6,8 +6,8 @@ export default defineConfig({
       entry: {
         index: 'src/index.ts',
       },
-      formats: ['es', 'cjs'],
-      fileName: (format, entryName) => (format === 'es' ? `${entryName}.js` : `${entryName}.cjs`),
+      formats: ['es'],
+      fileName: (_format, entryName) => `${entryName}.js`,
     },
     sourcemap: true,
     rollupOptions: { output: { sourcemapExcludeSources: true } },

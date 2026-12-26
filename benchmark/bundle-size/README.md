@@ -46,7 +46,8 @@ The runner checks that AOT actually compiled the fixture and that the runtime
 fixture kept its template. It rejects missing entries, source-only package
 resolution, external imports, hidden dynamic chunks, and unexpected assets.
 The root and AOT runtime entries must contain no Function constructors.
-Both ESM and CommonJS exports must share working subscriptions across entries.
+The ESM check verifies that a core watcher observes updates from
+`@purityjs/platform/signals` and stops receiving them after disposal.
 Each package measurement also records a hash of its complete bundled payload.
 
 Report schema version 7 records the package entry sizes and the Git revision and dirty state, package

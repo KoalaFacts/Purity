@@ -1,5 +1,4 @@
 import assert from 'node:assert/strict';
-import { createRequire } from 'node:module';
 import { createServer, type Server } from 'node:http';
 import { component, resource, suspense } from '@purityjs/core';
 import { handleAction, serverAction } from '@purityjs/platform/actions';
@@ -76,63 +75,56 @@ const attackerOrigin = await listen(attacker);
 
 try {
   const doctypeControls: string[] = [];
-  const cjsSSR = createRequire(import.meta.url)('@purityjs/ssr') as typeof import('@purityjs/ssr');
-  for (const runtime of [
-    { html, renderStatic, renderToStream, renderToStreamResponse, renderToString },
-    cjsSSR,
-  ]) {
-    for (const mode of ['buffered', 'direct', 'prepared', 'static-body', 'static-shell'] as const) {
-      let viewCalls = 0;
-      const render = async (doctype: string, nonce?: string) => {
-        const view = () => {
-          viewCalls++;
-          return runtime.html`<main>DOCTYPE-SAFE</main>`;
-        };
-        if (mode === 'buffered') return runtime.renderToString(view, { doctype, nonce });
-        if (mode === 'static-body' || mode === 'static-shell') {
-          const result = await runtime.renderStatic({
-            routes: ['/'],
-            handler: () => view,
-            doctype,
-            renderOptions: { nonce },
-            shellTemplate:
-              mode === 'static-shell' ? '<html><body>{{body}}</body></html>' : undefined,
-          });
-          assert.equal(result.errors.size, 0);
-          return result.files.get('/')!;
-        }
-        const body =
-          mode === 'direct'
-            ? runtime.renderToStream(view, { doctype, nonce })
-            : (await runtime.renderToStreamResponse(view, { doctype, nonce })).body;
-        return new Response(body).text();
+  for (const mode of ['buffered', 'direct', 'prepared', 'static-body', 'static-shell'] as const) {
+    let viewCalls = 0;
+    const render = async (doctype: string, nonce?: string) => {
+      const view = () => {
+        viewCalls++;
+        return html`<main>DOCTYPE-SAFE</main>`;
       };
-      await assertDoctypeRejected(
-        render('<!doctype html><script>globalThis.__purityDoctypeAttack=1</script>'),
-      );
-      assert.equal(viewCalls, 0, 'Invalid options must not start user code');
-      for (const field of ['doctype', 'nonce'] as const) {
-        let coercions = 0;
-        const value = {
-          [Symbol.toPrimitive]() {
-            return ++coercions === 1
-              ? field === 'doctype'
-                ? '<!doctype html>'
-                : 'safe_nonce'
-              : '<script>globalThis.__purityDoctypeAttack=1</script>';
-          },
-        } as unknown as string;
-        await assert.rejects(
-          field === 'doctype' ? render(value) : render('<!doctype html>', value),
-          field === 'doctype' ? /invalid doctype/ : /invalid CSP nonce/,
-        );
-        assert.equal(coercions, 0, 'Reject objects before coercion');
-        assert.equal(viewCalls, 0, 'Invalid options must not start user code');
+      if (mode === 'buffered') return renderToString(view, { doctype, nonce });
+      if (mode === 'static-body' || mode === 'static-shell') {
+        const result = await renderStatic({
+          routes: ['/'],
+          handler: () => view,
+          doctype,
+          renderOptions: { nonce },
+          shellTemplate: mode === 'static-shell' ? '<html><body>{{body}}</body></html>' : undefined,
+        });
+        assert.equal(result.errors.size, 0);
+        return result.files.get('/')!;
       }
-      const output = await render('<!DoCtYpE html>');
-      assert.ok(output.startsWith('<!DoCtYpE html>'));
-      doctypeControls.push(output);
+      const body =
+        mode === 'direct'
+          ? renderToStream(view, { doctype, nonce })
+          : (await renderToStreamResponse(view, { doctype, nonce })).body;
+      return new Response(body).text();
+    };
+    await assertDoctypeRejected(
+      render('<!doctype html><script>globalThis.__purityDoctypeAttack=1</script>'),
+    );
+    assert.equal(viewCalls, 0, 'Invalid options must not start user code');
+    for (const field of ['doctype', 'nonce'] as const) {
+      let coercions = 0;
+      const value = {
+        [Symbol.toPrimitive]() {
+          return ++coercions === 1
+            ? field === 'doctype'
+              ? '<!doctype html>'
+              : 'safe_nonce'
+            : '<script>globalThis.__purityDoctypeAttack=1</script>';
+        },
+      } as unknown as string;
+      await assert.rejects(
+        field === 'doctype' ? render(value) : render('<!doctype html>', value),
+        field === 'doctype' ? /invalid doctype/ : /invalid CSP nonce/,
+      );
+      assert.equal(coercions, 0, 'Reject objects before coercion');
+      assert.equal(viewCalls, 0, 'Invalid options must not start user code');
     }
+    const output = await render('<!DoCtYpE html>');
+    assert.ok(output.startsWith('<!DoCtYpE html>'));
+    doctypeControls.push(output);
   }
 
   for (const compile of [generate, generateHydrate, generateSSR]) {
@@ -159,21 +151,10 @@ try {
   const stream = await new Response(renderToStream(() => html`<main>${forged}</main>`)).text();
   assert.ok(!stream.includes(payload));
 
-  // Both package formats must reject structural impersonation and retain their
-  // own explicitly trusted wrappers. Trust does not come from serialization.
-  const cjs = createRequire(import.meta.url)('@purityjs/ssr/runtime') as {
-    isSSRHtml: typeof isSSRHtml;
-    markSSRHtml: typeof markSSRHtml;
-    valueToHtml: typeof valueToHtml;
-  };
-  for (const runtime of [{ isSSRHtml, markSSRHtml, valueToHtml }, cjs]) {
-    assertUntrustedCopy(runtime.isSSRHtml(forged));
-    assert.equal(runtime.valueToHtml(forged), '[object Object]');
-    assert.equal(
-      runtime.valueToHtml(runtime.markSSRHtml('<strong>safe</strong>')),
-      '<strong>safe</strong>',
-    );
-  }
+  // Trust comes from this runtime's explicit wrapper, never from serialization.
+  assertUntrustedCopy(isSSRHtml(forged));
+  assert.equal(valueToHtml(forged), '[object Object]');
+  assert.equal(valueToHtml(markSSRHtml('<strong>safe</strong>')), '<strong>safe</strong>');
 
   const ast = parse(['<a href=', '>go</a>']);
   const client = generate(ast);

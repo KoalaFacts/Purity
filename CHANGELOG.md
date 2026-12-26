@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Breaking changes
+
+- The seven libraries now ship ES modules only. The CLI already used ESM.
+  CommonJS bundles and `require` export conditions have been removed.
+  Use `import { state } from '@purityjs/core'` in an ES module. In a CommonJS
+  application, use `const { state } = await import('@purityjs/core')` inside
+  an async function. Use `vite.config.mts` or `vite.config.mjs` for an ESM
+  Vite config in a CommonJS project. Public import paths are unchanged.
+
 ### Changed
 
 - Client AOT removes constant bindings, recognizes inline getters and indexes

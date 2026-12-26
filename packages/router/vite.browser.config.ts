@@ -21,8 +21,8 @@ export default defineConfig({
     outDir: 'dist/browser',
     lib: {
       entry: 'src/index.ts',
-      formats: ['es', 'cjs'],
-      fileName: (format) => (format === 'es' ? 'index.js' : 'index.cjs'),
+      formats: ['es'],
+      fileName: () => 'index.js',
     },
     rolldownOptions: {
       external: (id) => id.startsWith('@purityjs/') && id !== '@purityjs/core/ssr-bridge',

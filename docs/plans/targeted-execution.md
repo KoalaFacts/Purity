@@ -266,7 +266,7 @@ Windowing already existed and remains opt-in. It reduces the DOM available to br
 
 **SV2-008, SV2-015.** The [Vite plugin](../../packages/vite-plugin/README.md#mount-rows-on-demand) can now lower a direct keyed `each` to the existing `virtualEach` helper. Both `windowedEach: true` and a static empty `data-purity-window` attribute are required. The compiler checks the container's sole child, imported binding, key and single row root. It shares scope analysis with indexed selection and replaces only the callee. Ordinary lists need no virtual runtime import. This pass runs only for strict client creation.
 
-The [browser check](../../benchmark/tools/windowed-rows.ts) builds the [same source](../../benchmark/tools/fixtures/windowed-rows.ts) twice. It checks 10,000 rows of 32 px in a 320 px viewport, including the geometry of every visible row at both ends, offscreen edits, selection, clear from the bottom, immediate refill and unmount. Selection reread zero keys and labels. Updating a row after it left the window triggered zero label reads.
+The original [browser check](../../benchmark/tools/windowed-rows.ts) compared two builds of the [same app](../../benchmark/tools/fixtures/windowed-rows.ts). It checks 10,000 rows of 32 px in a 320 px viewport, including the geometry of every visible row at both ends, offscreen edits, selection, clear from the bottom, immediate refill and unmount. Selection reread zero keys and labels. Updating a row after it left the window triggered zero label reads.
 
 | Plugin setting       | Initial label reads | Rows after flush / at bottom | Mount with layout | Clear with layout | App gzip |
 | -------------------- | ------------------: | ---------------------------: | ----------------: | ----------------: | -------: |
@@ -274,6 +274,24 @@ The [browser check](../../benchmark/tools/windowed-rows.ts) builds the [same sou
 | `windowedEach: true` |                  40 |                      18 / 18 |            5.6 ms |            0.5 ms |  7,667 B |
 
 Chromium 159.0.8154.6 medians cover nine alternating pairs after one warmup pair. Timers start after data preparation and include the reactive flush and forced layout, excluding paint. The instrumented app adds 2,435 B gzip to load the virtual renderer. This fixture uses one label per `div`, so its timings are separate from the four-cell table above. The first window bounds DOM and subscription work. Building the source key index still takes linear time. CI checks the work and results without timing thresholds.
+
+## 13. Bound first-mount work for fixed rows
+
+**SV2-008, SV2-015.** With both windowing opt-ins, a static `data-purity-row-height="32"` promises a constant 32 px stride and globally unique, stable keys. [The compiler](../../packages/vite-plugin/src/index.ts) links a fixed-height renderer. It slices the dense source array before reading keys and calculates offsets arithmetically. The initial window covers at most 40 rows. Subsequent work scales with the visible rows and overscan. Preparing or filtering application data can still take linear time. Measured lists retain full duplicate handling and variable heights.
+
+Run `node benchmark/tools/windowed-rows.ts --measure` after building the packages. The same 10,000-row fixture now rotates three modes for nine trials after warmup. Chromium 159.0.8154.6 medians include reactive flush and layout, excluding data preparation and paint. ID reads include binding reads and two animation frames. A jump goes directly to the bottom. Refill follows clear without an intervening frame.
+
+| Mode     | Extra gzip | Initial ID reads | Jump | Refill |    Mount |   Clear |
+| -------- | ---------: | ---------------: | ---: | -----: | -------: | ------: |
+| Eager    |        0 B |           30,000 |    1 | 30,000 | 198.8 ms | 16.0 ms |
+| Measured |    2,340 B |           10,080 |   36 | 10,036 |   7.4 ms |  0.8 ms |
+| Fixed    |    1,587 B |              138 |   54 |     54 |   4.1 ms |  0.7 ms |
+
+Both windows settled at 18 rows. Fixed rows read the current slice's keys again on scroll. Measured rows reuse keys from their initial scan. The [regression tests](../../packages/core/tests/virtual-position.test.ts) reject reads in the intervening 9,800 rows and verify creation indices, live positions and disposal. The browser check caps fixed window ID reads and compares the extra gzip against measured mode.
+
+### Installed size
+
+Against `e653f81`, the full virtual entry changed from 5,054 to 5,028 B gzip. The original measured fixture added 2,435 B gzip. Ordinary table output stayed at 6,936 B. The [browser build](../../packages/core/share-browser-maps.ts) also reuses 37 identical source maps after resolving relative source paths. Executable modules stay separate. The [pack check](../../benchmark/bundle-size/verify-published-source-maps.mjs) follows browser map references and verifies the original sources. Local `npm pack --dry-run --json` gave 335,401 → 307,243 B for core, or 452,836 → 424,678 B including signals and compiler. The build-time Vite plugin changed from 167,500 to 168,706 B.
 
 ## Limits
 

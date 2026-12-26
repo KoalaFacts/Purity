@@ -7,6 +7,10 @@ const imports = `import { each } from '@purityjs/core';
 const call = 'each(rows, item => html`<div>${item}</div>`, x => x.id)';
 const view = 'html`<div data-purity-window>${' + call + '}</div>`';
 const source = `${imports} export const view = ${view};`;
+const fixed = source.replace(
+  'data-purity-window',
+  'data-purity-window data-purity-row-height="32"',
+);
 
 function compile(
   code = source,
@@ -20,6 +24,48 @@ function compile(
 }
 
 describe('windowed each', () => {
+  it('links only fixed windowing for a static stride, preserving type arguments', () => {
+    const code = compile(fixed.replace('each(rows', 'each<Row>(rows'));
+    expect(code).toContain(
+      "import { fixedEach as __purity_fixed__ } from '@purityjs/core/virtual'",
+    );
+    expect(code).toContain('__purity_fixed__(32)<Row>(rows');
+    expect(code).not.toContain('virtualEach');
+    expect(compile(fixed.replace('data-purity-window ', ''))).not.toContain('/virtual');
+  });
+
+  it('shares one import for measured and fixed calls and preserves each stride', () => {
+    const code = compile(
+      fixed +
+        '\n' +
+        view +
+        ';\n' +
+        view.replace('window>', 'window data-purity-row-height="17">') +
+        ';',
+    );
+    expect(code.match(/@purityjs\/core\/virtual/g)).toHaveLength(1);
+    expect(code).toContain('__purity_fixed__(32)(rows');
+    expect(code).toContain('__purity_fixed__(17)(rows');
+    expect(code).toContain('__purity_window__(rows');
+  });
+
+  it.each([
+    '0',
+    '-1',
+    '0.5',
+    '01',
+    '2e2',
+    '32px',
+    ' 32',
+    '100000',
+    '${height}',
+    '32" data-purity-row-height="32',
+  ])('keeps the measured window when the row height is ambiguous (%s)', (height) => {
+    const code = compile(fixed.replace('="32"', `="${height}"`));
+    expect(code).toContain('__purity_window__(rows');
+    expect(code).not.toContain('fixedEach');
+  });
+
   it.each([
     ['div', 'div', 'x.id'],
     ['ul', 'li', 'x'],
@@ -94,9 +140,11 @@ describe('windowed each', () => {
     ['adoption', { windowedEach: true, hydratable: true }, false],
     ['runtime fallback', { windowedEach: true, strictAot: false }, false],
   ] as const)('keeps the marked list eager for %s', (_, options, ssr) => {
-    const code = compile(source, options, ssr);
-    expect(code).toContain('each(rows');
-    expect(code).not.toContain('@purityjs/core/virtual');
+    for (const input of [source, fixed]) {
+      const code = compile(input, options, ssr);
+      expect(code).toContain('each(rows');
+      expect(code).not.toContain('@purityjs/core/virtual');
+    }
   });
 
   it.each([

@@ -1,0 +1,194 @@
+// SV2-008, SV2-015. Run node benchmark/tools/windowed-rows.ts after package
+// builds. --measure adds interleaved medians with no wall-clock threshold.
+import assert from 'node:assert/strict';
+import { resolve } from 'node:path';
+import { gzipSync } from 'node:zlib';
+import { purity } from '@purityjs/vite-plugin';
+import { build } from 'vite';
+import { chromium } from './playwright-engines.ts';
+import type {} from './fixtures/windowed-rows.ts';
+
+async function bundle(windowedEach: boolean) {
+  const result = await build({
+    configFile: false,
+    envDir: false,
+    publicDir: false,
+    mode: 'production',
+    logLevel: 'warn',
+    plugins: [purity({ windowedEach })],
+    build: {
+      write: false,
+      rolldownOptions: { input: resolve(import.meta.dirname, 'fixtures/windowed-rows.ts') },
+    },
+  });
+  assert(!Array.isArray(result) && 'output' in result);
+  const [chunk] = result.output;
+  assert(result.output.length === 1 && chunk.type === 'chunk');
+  return chunk.code;
+}
+
+async function trial(windowed: boolean) {
+  const size = 10_000;
+  const root = document.createElement('main');
+  document.body.append(root);
+  const list = window.windowedRows(root, size);
+  const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+  // Both intervals start at the action. Include microtasks queued by the
+  // window controller before forcing layout. Neither interval includes paint.
+  async function time<T>(action: () => T) {
+    void root.offsetHeight;
+    const start = performance.now();
+    const result = action();
+    await Promise.resolve();
+    await Promise.resolve();
+    const flush = performance.now() - start;
+    void root.offsetHeight;
+    return { result, flush, layout: performance.now() - start };
+  }
+  const mount = await time(list.mount);
+  const viewport = root.firstElementChild as HTMLElement;
+  const count = () => viewport.querySelectorAll('[data-row]').length;
+  function check(first: number, selected: number) {
+    const mounted = count();
+    if (windowed ? mounted < 10 || mounted >= 100 : mounted !== size)
+      throw Error(`Unexpected row count ${mounted}`);
+    if (viewport.clientHeight !== 320 || viewport.scrollHeight !== size * 32)
+      throw Error(`Unexpected viewport ${viewport.clientHeight}/${viewport.scrollHeight}`);
+    const top = viewport.getBoundingClientRect().top;
+    for (let i = 0; i < 10; i++) {
+      const id = first + i;
+      const row = viewport.querySelector(`[data-row="${id}"]`);
+      const box = row?.getBoundingClientRect();
+      if (!box || box.top !== top + i * 32 || box.height !== 32)
+        throw Error(`Incorrect geometry for row ${id}`);
+    }
+    const active = viewport.querySelectorAll('.active');
+    if (active.length !== 1 || active[0].getAttribute('data-row') !== String(selected))
+      throw Error(`Incorrect selection at ${selected}`);
+    return active[0];
+  }
+  async function select(id: number) {
+    const labels = list.labels();
+    list.select(id);
+    await Promise.resolve();
+    if (list.reads()) throw Error(`Selection reread ${list.reads()} row keys`);
+    if (list.labels() !== labels) throw Error('Selection rerendered labels');
+  }
+  const initial = count();
+  const rendered = list.labels();
+  if (windowed ? rendered >= 100 : rendered !== size)
+    throw Error(`Unexpected initial label reads ${rendered}`);
+  check(0, 0);
+  await frame();
+  await frame();
+  await select(1);
+  const second = check(0, 1);
+  await select(size - 1);
+  if (second.className || (windowed && viewport.querySelector('.active')))
+    throw Error('Selecting an offscreen key left a visible row selected');
+  list.rename(size - 1, 'Edited');
+  viewport.scrollTop = viewport.scrollHeight;
+  await frame();
+  await frame();
+  const last = check(size - 10, size - 1);
+  const scrolled = count();
+  if (last.textContent !== 'Edited' || second.isConnected === windowed)
+    throw Error('Incorrect offscreen update or row lifetime');
+  const retired = second.outerHTML;
+  const beforeRename = list.labels();
+  list.rename(1, 'Updated');
+  await Promise.resolve();
+  if (list.labels() !== beforeRename + (windowed ? 0 : 1))
+    throw Error('Unexpected offscreen subscription');
+  await select(1);
+  if (last.className || (windowed && second.outerHTML !== retired))
+    throw Error('Selection or text changed on the wrong row');
+
+  // Clear from the bottom and immediately refill before another frame.
+  const clear = await time(list.clear);
+  if (count() || viewport.scrollHeight !== viewport.clientHeight)
+    throw Error('Clear left rows or scroll space');
+  const cleared = last.outerHTML;
+  list.refill();
+  await Promise.resolve();
+  const current = check(0, 1);
+  if (current.textContent !== 'Updated') throw Error('Stale row after refill');
+  mount.result.unmount();
+  const disposed = current.outerHTML;
+  const beforeUpdate = list.labels();
+  list.rename(size - 1, 'Cleared');
+  list.rename(1, 'Disposed');
+  list.clear();
+  list.refill();
+  await select(size - 1);
+  await frame();
+  if (
+    root.firstChild ||
+    list.labels() !== beforeUpdate ||
+    last.outerHTML !== cleared ||
+    current.outerHTML !== disposed
+  )
+    throw Error('Stale writes after clear or unmount');
+  root.remove();
+  return {
+    rendered,
+    initial,
+    scrolled,
+    mountFlushMs: mount.flush,
+    mountLayoutMs: mount.layout,
+    clearFlushMs: clear.flush,
+    clearLayoutMs: clear.layout,
+  };
+}
+
+const variants = await Promise.all(
+  [false, true].map(async (windowedEach) => ({
+    windowedEach,
+    code: await bundle(windowedEach),
+    runs: [] as Awaited<ReturnType<typeof trial>>[],
+  })),
+);
+const browser = await chromium.launch();
+try {
+  const page = await browser.newPage();
+  const errors: Error[] = [];
+  page.on('pageerror', (error) => errors.push(error));
+  let code = '';
+  await page.route('https://purity.test/', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      headers: { 'Content-Security-Policy': "script-src 'self'" },
+      body: '<!doctype html><script type="module" src="/app.js"></script>',
+    }),
+  );
+  await page.route('https://purity.test/app.js', (route) =>
+    route.fulfill({ contentType: 'text/javascript', body: code }),
+  );
+  const samples = process.argv.includes('--measure') ? 9 : 0;
+  for (let i = 0; i <= samples; i++) {
+    for (const variant of i % 2 ? variants.toReversed() : variants) {
+      code = variant.code;
+      await page.goto('https://purity.test/');
+      const run = await page.evaluate(trial, variant.windowedEach);
+      assert.deepEqual(errors, []);
+      if (i || !samples) variant.runs.push(run);
+    }
+  }
+  for (const { windowedEach, code, runs } of variants) {
+    const medians: Record<string, number> = {};
+    for (const key of Object.keys(runs[0]) as (keyof (typeof runs)[number])[]) {
+      if (!samples && key.endsWith('Ms')) continue;
+      const values = runs.map((run) => run[key]).sort((a, b) => a - b);
+      medians[key] = Number(values[runs.length >> 1].toFixed(2));
+    }
+    console.log({
+      chromium: browser.version(),
+      windowedEach,
+      samples,
+      gzip: gzipSync(code, { level: 9 }).length,
+      ...medians,
+    });
+  }
+} finally {
+  await browser.close();
+}

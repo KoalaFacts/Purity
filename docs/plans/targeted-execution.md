@@ -35,6 +35,7 @@ node benchmark/tools/static-bindings.ts --measure
 node --expose-gc benchmark/tools/graph-memory.ts
 node benchmark/tools/dynamic-rows.ts --measure
 node benchmark/tools/dynamic-rows.ts --layout
+node benchmark/tools/windowed-rows.ts --measure
 node --conditions=development benchmark/tools/virtual-browser-check.ts chromium
 ```
 
@@ -260,6 +261,19 @@ Run `node benchmark/tools/dynamic-rows.ts --clear` after building the packages. 
 | `virtualEach` |             18 |     5.5 ms |   1.3 ms |   3.8 ms |   0.6 ms |
 
 Windowing already existed and remains opt-in. It reduces the DOM available to browser search, printing and accessibility tools. Keep `each` when every row must remain in the document. The data index for a virtual list still depends on the number of source rows.
+
+## 12. Compile marked lists for viewport mounting
+
+**SV2-008, SV2-015.** The [Vite plugin](../../packages/vite-plugin/README.md#mount-rows-on-demand) can now lower a direct keyed `each` to the existing `virtualEach` helper. Both `windowedEach: true` and a static empty `data-purity-window` attribute are required. The compiler checks the container's sole child, imported binding, key and single row root. It shares scope analysis with indexed selection and replaces only the callee. Ordinary lists need no virtual runtime import. This pass runs only for strict client creation.
+
+The [browser check](../../benchmark/tools/windowed-rows.ts) builds the [same source](../../benchmark/tools/fixtures/windowed-rows.ts) twice. It checks 10,000 rows of 32 px in a 320 px viewport, including the geometry of every visible row at both ends, offscreen edits, selection, clear from the bottom, immediate refill and unmount. Selection reread zero keys and labels. Updating a row after it left the window triggered zero label reads.
+
+| Plugin setting       | Initial label reads | Rows after flush / at bottom | Mount with layout | Clear with layout | App gzip |
+| -------------------- | ------------------: | ---------------------------: | ----------------: | ----------------: | -------: |
+| Default              |              10,000 |              10,000 / 10,000 |          166.9 ms |           13.2 ms |  5,232 B |
+| `windowedEach: true` |                  40 |                      18 / 18 |            5.6 ms |            0.5 ms |  7,667 B |
+
+Chromium 159.0.8154.6 medians cover nine alternating pairs after one warmup pair. Timers start after data preparation and include the reactive flush and forced layout, excluding paint. The instrumented app adds 2,435 B gzip to load the virtual renderer. This fixture uses one label per `div`, so its timings are separate from the four-cell table above. The first window bounds DOM and subscription work. Building the source key index still takes linear time. CI checks the work and results without timing thresholds.
 
 ## Limits
 

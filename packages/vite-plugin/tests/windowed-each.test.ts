@@ -1,0 +1,136 @@
+import { parseSync } from 'oxc-parser';
+import { describe, expect, it } from 'vite-plus/test';
+import { purity, type PurityPluginOptions } from '../src/index.ts';
+
+const imports = `import { each } from '@purityjs/core';
+  import { html } from '@purityjs/core/jit';`;
+const call = 'each(rows, item => html`<div>${item}</div>`, x => x.id)';
+const view = 'html`<div data-purity-window>${' + call + '}</div>`';
+const source = `${imports} export const view = ${view};`;
+
+function compile(
+  code = source,
+  options: PurityPluginOptions = { windowedEach: true },
+  ssr = false,
+) {
+  const result = purity(options).transform(code, 'app.ts', { ssr });
+  if (!result) throw new Error('Expected compiled output');
+  expect(parseSync('app.ts', result.code).errors).toEqual([]);
+  return result.code;
+}
+
+describe('windowed each', () => {
+  it.each([
+    ['div', 'div', 'x.id'],
+    ['ul', 'li', 'x'],
+    ['tbody', 'tr', 'x.id'],
+  ])('matches an indented %s with a single %s row without state imports', (host, row, key) => {
+    const rows = call.replaceAll('div', row).replace('x.id', key);
+    const code = compile(`${imports} html\`<${host} data-purity-window="">
+      \${${rows}}
+    </${host}>\`;`);
+    expect(code).toContain(
+      "import { virtualEach as __purity_window__ } from '@purityjs/core/virtual'",
+    );
+    expect(code).toContain('__purity_window__(rows, item =>');
+    expect(code).toContain(`x => ${key})`);
+    expect(code).not.toContain('__purity_select__');
+  });
+
+  it('preserves type arguments and uses a fresh name for an aliased import', () => {
+    const code = compile(
+      source.replace('{ each }', '{ each as render }').replace('each(rows', 'render<Row>(rows') +
+        'const __purity_window__ = 0;',
+    );
+    expect(code).toContain('virtualEach as __purity0_window__');
+    expect(code).toContain('__purity0_window__<Row>(rows');
+    expect(code).toContain('const __purity_window__ = 0;');
+  });
+
+  it('shares one import across nested templates and leaves the unmarked sibling eager', () => {
+    const code = compile(
+      `${imports} html\`<section>\${${view}}\${${view}}\${${call}}</section>\`;`,
+    );
+    expect(code.match(/virtualEach as /g)).toHaveLength(1);
+    expect(code.match(/__purity_window__\(rows/g)).toHaveLength(2);
+    expect(code.match(/\beach\(rows/g)).toHaveLength(1);
+  });
+
+  it('preserves unmarked output and source mappings across plugin settings', () => {
+    const input = source.replace(' data-purity-window', '');
+    function output(windowedEach: boolean) {
+      const { code, map } = purity({ windowedEach }).transform(input, 'app.ts')!;
+      // The compiler numbers binding temporaries across successive transforms.
+      return { code: code.replace(/\b(_xv|_tn|_f)\d+\b/g, '$1'), map };
+    }
+    expect(output(true)).toEqual(output(false));
+  });
+
+  it('keeps an explicit virtualEach import even when aliased to each', () => {
+    const code = compile(
+      source.replace(
+        "{ each } from '@purityjs/core'",
+        "{ virtualEach as each } from '@purityjs/core/virtual'",
+      ),
+    );
+    expect(code).toContain('each(rows');
+    expect(code).not.toContain('__purity_window__');
+  });
+
+  it.each([true, false])('preserves keyedSelection=%s independently', (keyedSelection) => {
+    const input = source
+      .replace('{ each }', '{ each, state }')
+      .replace('export const', 'const selected = state(0); export const')
+      .replace('<div>', '<div class=${() => selected() === item().id ? "on" : ""}>');
+    const code = compile(input, { windowedEach: true, keyedSelection });
+    expect(code).toContain('__purity_window__(rows');
+    expect(code.includes('__purity_select__(selected,')).toBe(keyedSelection);
+  });
+
+  it.each([
+    ['default options', {}, false],
+    ['explicit opt-out', { windowedEach: false }, false],
+    ['SSR', { windowedEach: true }, true],
+    ['adoption', { windowedEach: true, hydratable: true }, false],
+    ['runtime fallback', { windowedEach: true, strictAot: false }, false],
+  ] as const)('keeps the marked list eager for %s', (_, options, ssr) => {
+    const code = compile(source, options, ssr);
+    expect(code).toContain('each(rows');
+    expect(code).not.toContain('@purityjs/core/virtual');
+  });
+
+  it.each([
+    ['missing marker', source.replace(' data-purity-window', '')],
+    ['nonempty marker', source.replace('window>', 'window="false">')],
+    ['dynamic marker', source.replace('window>', 'window=${enabled}>')],
+    ['conflicting markers', source.replace('window>', 'window="false" data-purity-window>')],
+    ['second dynamic marker', source.replace('window>', 'window data-purity-window=${enabled}>')],
+    ['customized host', source.replace('window>', 'window is="custom-view">')],
+    ['customized row', source.replace('<div>', '<div is="custom-row">')],
+    [
+      'setup before return',
+      source.replace(
+        'item => html`<div>${item}</div>`',
+        'item => { setup(); return html`<div>${item}</div>` }',
+      ),
+    ],
+    ['sibling element', source.replace('window>', 'window><span></span>')],
+    ['second slot', source.replace('window>', 'window>${prefix}')],
+    ['literal space', source.replace('window>', 'window> ')],
+    ['indirect child', source.replace('each(rows', 'ready && each(rows')],
+    ['mismatched row', source.replace('<div>${item}</div>', '<li>${item}</li>')],
+    ['multiple roots', source.replace('${item}', '</div><div>')],
+    ['missing key', source.replace(', x => x.id', '')],
+    ['indirect key', source.replace('x => x.id', 'keyOf')],
+    ['computed key', source.replace('x.id', 'x.id + 1')],
+    ['optional call', source.replace('each(rows', 'each?.(rows')],
+    ['spread argument', source.replace('each(rows', 'each(...rows')],
+    ['foreign import', source.replace('@purityjs/core', 'other')],
+    ['shadowed helper', `${imports} function render({each}) { return ${view}; }`],
+    ['shadowed tag', `${imports} function render(html) { return ${view}; }`],
+  ])('does not import a window helper for %s', (_, input) => {
+    const code = compile(input);
+    expect(code).not.toContain('@purityjs/core/virtual');
+    expect(code).not.toContain('__purity_window__');
+  });
+});

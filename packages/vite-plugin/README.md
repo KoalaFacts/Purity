@@ -104,9 +104,16 @@ literal value once. Unknown values and object keys retain runtime checks.
 For a simple element such as `<button>${() => count() * 2}</button>`,
 the compiler can prove that the getter produces a primitive and update the
 same text node directly. A client bundle using only these text slots can
-omit the code for replacing nodes, arrays and fragments. Returning `count()`
-directly or adding a TypeScript assertion still allows arbitrary values at
-runtime, so the compiler keeps the general slot helper in those cases.
+omit the code for replacing nodes, arrays and fragments.
+
+Strict client AOT also follows local `const` getters such as
+`const read = () => count() * 2` and `compute(() => count() * 2)`. A private
+`const count = state(0)` can use the same path for `${count}` and
+`${() => count()}` when every write is known to produce a primitive, including
+`count(n => n + 1)`. Exporting the state, passing it to another function or
+binding it to a form keeps the general helper. An unrelated use of the same
+name in the module can also prevent specialization. Type assertions alone
+cannot prove a result. Hydration and runtime compilation keep their usual behavior.
 Use matching releases of the plugin, compiler and core for generated helpers.
 
 ## Group updates by dependency

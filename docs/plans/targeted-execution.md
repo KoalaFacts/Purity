@@ -358,6 +358,32 @@ passed browser checks in Chromium, Firefox and WebKit. All existing budgets
 passed. The [measurement guide](../../benchmark/bundle-size/README.md)
 includes both commands and the scope of the measurements.
 
+## 16. Prove primitive results across local declarations
+
+**SV2-012, SV2-015.** Strict client AOT shares a [module scope analysis](../../packages/vite-plugin/src/module-bindings.ts)
+with keyed selection. It can follow immutable getter bindings and recognize
+private signals whose initial value and every observed write are primitive.
+The transform keeps the original accessor and its reactive reads. A text-only
+application can then omit general node and array replacement code.
+
+Complete production JavaScript in bytes, measured against `9db3e79` with the
+same fixture source hashes, Vite version and compression settings.
+
+| Application                          | gzip before | gzip after | Brotli before | Brotli after |
+| ------------------------------------ | ----------: | ---------: | ------------: | -----------: |
+| Counter, CSR AOT (both entry points) |       2,840 |      2,330 |         2,580 |        2,088 |
+| Doubled counter, named getter        |       2,848 |      2,340 |         2,591 |        2,098 |
+| Doubled counter, inline getter       |       2,336 |      2,336 |         2,095 |        2,095 |
+
+The new mutable getter control retained general replacement at 2,848 bytes
+gzip and 2,591 bytes Brotli. All 17 standard profiles and three doubled
+counters passed in Chromium, Firefox and WebKit. The other 15 standard
+profiles had unchanged gzip sizes. A bundle that still uses general slots
+elsewhere can save less. With npm 12.0.2, the Vite plugin archive grew from
+121,834 to 125,736 bytes (+3.2%). The analysis adds no client dependency.
+The two CSR counter budgets allow 2,432 bytes
+gzip and 2,176 bytes Brotli each. See the [measurement guide](../../benchmark/bundle-size/README.md).
+
 ## Limits
 
 The scheduler and longest increasing subsequence strategy are unchanged. List reconciliation reuses the input offsets for the subsequence calculation and shares node replacement across slots, branches and lists. Further streaming optimizations depend on profiling. Event replay and a public selection API remain open design questions.

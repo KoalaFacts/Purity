@@ -32,6 +32,7 @@ import {
 import { devtoolsClientSource } from './devtools-client.ts';
 import { KernelLinker, planBindings } from './execution.ts';
 import { keyedSelections, type KeyedList, type KeyedRow, type WindowHost } from './keyed-class.ts';
+import { analyzeBindings, type ModuleBindings } from './module-bindings.ts';
 import { bindingTarget, foldStaticBindings, getterKind } from './static-bindings.ts';
 
 import {
@@ -1309,6 +1310,7 @@ interface CompileContext {
   execution: PurityPluginOptions['execution'];
   linker?: KernelLinker;
   sharedSlots: boolean;
+  textSlots?: ReadonlySet<number>;
   nextTplId: number;
   // Prefix of every identifier injected into the module. `__purity` unless the
   // source already mentions `__purity_`, in which case a numbered prefix that
@@ -1451,7 +1453,9 @@ function isFatalTemplateError(err: unknown): boolean {
 }
 
 function parseTemplate(node: HtmlTemplateNode): FragmentNode {
-  return parse(node.quasi.quasis.map((q) => q.value.raw));
+  const prepared = (node.prepared ??= { ast: parse(node.quasi.quasis.map((q) => q.value.raw)) });
+  if ('error' in prepared) throw prepared.error;
+  return prepared.ast;
 }
 
 // Only ordinary text slots can be initialized once. Attribute, event and
@@ -1460,6 +1464,45 @@ function ownsText(node: ASTNode, index: number): boolean {
   if (node.type === 'expression') return node.index === index;
   return (
     node.type === 'element' && !node.raw && node.children.some((child) => ownsText(child, index))
+  );
+}
+
+// A bare accessor in a text slot is read by the renderer. In a property,
+// event or two-way binding it can escape or be called with arbitrary data.
+// Match the same simple element shape that creates Text nodes directly.
+function textCandidates(nodes: HtmlTemplateNode[]): Expression[] {
+  const slots: Expression[] = [];
+  for (const node of nodes) {
+    const expressions = node.quasi.expressions;
+    if (!expressions.some(isCandidate)) continue;
+    try {
+      const tree = condenseWhitespace(parseTemplate(node)) as FragmentNode;
+      const root = tree.children[0];
+      if (
+        tree.children.length !== 1 ||
+        root.type !== 'element' ||
+        root.raw ||
+        !root.children.every((ch) => ch.type === 'text' || ch.type === 'expression')
+      )
+        continue;
+      for (const child of root.children) {
+        if (child.type === 'expression' && isCandidate(expressions[child.index]))
+          slots.push(expressions[child.index]);
+      }
+    } catch (error) {
+      node.prepared = { error };
+    }
+  }
+  return slots;
+}
+
+function isCandidate(expr: Expression) {
+  return (
+    expr.type === 'Identifier' ||
+    (expr.type === 'ArrowFunctionExpression' &&
+      expr.body.type === 'CallExpression' &&
+      expr.body.callee.type === 'Identifier' &&
+      !expr.body.arguments.length)
   );
 }
 
@@ -1503,9 +1546,7 @@ function windowHosts(nodes: HtmlTemplateNode[]) {
   for (const node of nodes) {
     if (!node.quasi.quasis.some((q) => q.value.raw.includes('data-purity-window'))) continue;
     try {
-      const ast = parseTemplate(node);
-      node.prepared = { ast };
-      const tree = condenseWhitespace(ast) as FragmentNode;
+      const tree = condenseWhitespace(parseTemplate(node)) as FragmentNode;
       for (const child of tree.children) visit(child, node.quasi.expressions);
     } catch (error) {
       node.prepared = { error };
@@ -1515,24 +1556,18 @@ function windowHosts(nodes: HtmlTemplateNode[]) {
 }
 
 function indexLists(
-  program: Program,
+  bindings: ModuleBindings,
   nodes: HtmlTemplateNode[],
-  keyedSelection: boolean,
-  windowedEach: boolean,
+  hosts?: ReadonlyMap<number, WindowHost>,
 ): RenderNode[] {
-  const { rows, lists, windows } = keyedSelections(
-    program,
-    keyedSelection,
-    windowedEach ? windowHosts(nodes) : undefined,
-  );
+  const { rows, lists, windows } = keyedSelections(bindings, hosts);
   const extra: RenderNode[] = [];
   for (const node of nodes) {
     const candidate = rows.get(node.start);
     const viewport = windows.get(node.start);
     if ((!candidate && !viewport) || (node.prepared && 'error' in node.prepared)) continue;
     try {
-      node.prepared ??= { ast: parseTemplate(node) };
-      const ast = condenseWhitespace(node.prepared.ast) as FragmentNode;
+      const ast = condenseWhitespace(parseTemplate(node)) as FragmentNode;
       const root = ast.children[0];
       if (
         ast.children.length !== 1 ||
@@ -1678,7 +1713,6 @@ function useSharedSlots(nodes: HtmlTemplateNode[]): boolean {
     if (node.start < skipUntil) continue;
     try {
       const ast = parseTemplate(node);
-      node.prepared = { ast };
       slots += countHydrationSlots(ast);
       if (slots >= 2) return true;
     } catch (error) {
@@ -1718,8 +1752,7 @@ function renderTemplate(
   let hydrateBody: string | undefined;
   let needsWatch = false;
   try {
-    if (node.prepared && 'error' in node.prepared) throw node.prepared.error;
-    const ast = node.prepared?.ast ?? parseTemplate(node);
+    const ast = parseTemplate(node);
     if (ctx.ssr) {
       const server = generateSSR(ast, { metadata: true });
       // A generator returning only source cannot declare its helper contract.
@@ -1748,6 +1781,7 @@ function renderTemplate(
             const i = folded ? folded.slots[index] : index;
             if (node.selection?.bindings.some((binding) => binding.slot === i)) return false;
             if (node.selection?.keyText?.includes(i)) return;
+            if (ctx.textSlots?.has(expr.start)) return 'text';
             return getterKind(expr);
           });
       const groups = plan ? { bindingGroups: plan.bindingGroups } : undefined;
@@ -1919,9 +1953,16 @@ function compileTemplates(
   ) {
     execution = 'js';
   }
+  const hosts = windowedEach ? windowHosts(nodes) : undefined;
+  const slots = !ssr && !hydratable && strictAot ? textCandidates(nodes) : [];
+  const bindings =
+    keyedSelection || hosts?.size || slots.length
+      ? analyzeBindings(program, keyedSelection, !!hosts?.size, slots)
+      : undefined;
   const ctx: CompileContext = {
     hoists: [],
     execution,
+    textSlots: bindings?.textSlots,
     sharedSlots: !ssr && hydratable && useSharedSlots(nodes),
     nextTplId: 0,
     prefix,
@@ -1938,10 +1979,7 @@ function compileTemplates(
     ssrHelpers: new Set(),
     ssrHelperFallback: false,
   };
-  const renderNodes =
-    keyedSelection || windowedEach
-      ? indexLists(program, nodes, keyedSelection, windowedEach)
-      : nodes;
+  const renderNodes = bindings?.candidates.length ? indexLists(bindings, nodes, hosts) : nodes;
   const edits: Edit[] = [];
   let lastEnd = -1;
   for (const node of renderNodes) {

@@ -651,6 +651,14 @@ function streamingEntryExample() {
   return next;
 }
 
+function scalarCounterExample() {
+  const next = streamingEntryExample();
+  for (const name of ['counter-csr-aot', 'counter-client-csr-aot'] as const) {
+    Object.assign(next.budgets.fixtures[name], { gzipBytes: 2432, brotliBytes: 2176 });
+  }
+  return next;
+}
+
 function approvedV7Examples() {
   return [
     splitPackageExamples().base,
@@ -664,6 +672,7 @@ function approvedV7Examples() {
     transactionSlice3Example(),
     ssrSlice2Example(),
     streamingEntryExample(),
+    scalarCounterExample(),
   ];
 }
 
@@ -712,6 +721,14 @@ it('pins current 31-entry budgets independently of historical budget contracts',
   expect(clientBudgets).toEqual(baseline.budgets);
   expect(compareSizeReports(baseline, structuredClone(baseline)).packages).toHaveLength(31);
 
+  for (const name of ['counter-csr-aot', 'counter-client-csr-aot'] as const) {
+    const altered = scalarCounterExample();
+    Object.assign(altered.budgets.fixtures[name], { gzipBytes: 2433 });
+    expect(() => compareSizeReports(altered, structuredClone(altered))).toThrow(
+      /Missing or changed v7 budgets/,
+    );
+  }
+
   const tampered = latestSplitExample();
   tampered.budgets.packages['core-async'].brotliBytes++;
   expect(() => compareSizeReports(tampered, structuredClone(tampered))).toThrow(
@@ -733,6 +750,7 @@ it('rejects missing and budget-tampered entries for every additional v7 schema',
     asyncSlice3Example(),
     transactionSlice3Example(),
     streamingEntryExample(),
+    scalarCounterExample(),
   ]) {
     const missing = structuredClone(current);
     missing.packages.pop();

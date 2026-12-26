@@ -1,14 +1,11 @@
-import {
-  Visitor,
-  type Argument,
-  type ArrowFunctionExpression,
-  type CallExpression,
-  type Expression,
-  type Function as Fn,
-  type ParamPattern,
-  type Program,
-  type TaggedTemplateExpression,
+import type {
+  Argument,
+  ArrowFunctionExpression,
+  CallExpression,
+  Expression,
+  TaggedTemplateExpression,
 } from 'oxc-parser';
+import type { ModuleBindings } from './module-bindings.ts';
 
 export interface KeyedRow {
   call: CallExpression;
@@ -26,35 +23,6 @@ export interface KeyedList {
   getter: ArrowFunctionExpression;
   active: string;
   inactive: string;
-}
-
-function importsOf(program: Program) {
-  const imports = new Map<string, string>();
-  for (const stmt of program.body) {
-    if (stmt.type !== 'ImportDeclaration' || stmt.importKind === 'type') continue;
-    const from = stmt.source.value;
-    const core = from === '@purityjs/core' || from === '@purityjs/core/csr';
-    for (const spec of stmt.specifiers) {
-      if (
-        spec.type !== 'ImportSpecifier' ||
-        spec.importKind === 'type' ||
-        spec.imported.type !== 'Identifier'
-      )
-        continue;
-      const name = spec.imported.name;
-      if (
-        (name === 'virtualEach' && from === '@purityjs/core/virtual') ||
-        (name === 'each' && (core || from === '@purityjs/core/list-runtime')) ||
-        (name === 'list' && core) ||
-        (name === 'state' && (core || from === '@purityjs/signals')) ||
-        (name === 'html' &&
-          spec.local.name === 'html' &&
-          (from === '@purityjs/core/jit' || from === '@purityjs/core/jit-client'))
-      )
-        imports.set(spec.local.name, name);
-    }
-  }
-  return imports;
 }
 
 // Only a direct return. Moving the selection out of a row must not skip setup.
@@ -252,174 +220,25 @@ function matchList(call: CallExpression): KeyedList | undefined {
   return { call, getter: row.getter, selected, selectedRead, active, inactive };
 }
 
-interface Scope {
-  type: string;
-  start: number;
-  end: number;
-}
-interface Binding {
-  scope: Scope;
-  state?: CallExpression;
-}
-
 export interface WindowHost {
   tag: string;
   height?: number;
 }
 
-// Resolve after traversal so even a later declaration shadows a candidate.
-// The template compiler separately verifies ownership of each candidate slot.
 export function keyedSelections(
-  program: Program,
-  keyedSelection = true,
+  bindings: ModuleBindings | undefined,
   windowHosts?: ReadonlyMap<number, WindowHost>,
 ) {
   const rows = new Map<number, KeyedRow>();
   const lists: KeyedList[] = [];
   const windows = new Map<number, WindowHost & { callee: Expression }>();
   const plans = { rows, lists, windows };
-  const imports = importsOf(program);
-  const helpers = new Set(imports.values());
-  const canMatchRows = (helpers.has('each') || helpers.has('virtualEach')) && helpers.has('html');
-  const select = keyedSelection && helpers.has('state');
-  if (
-    !(select && (canMatchRows || helpers.has('list'))) &&
-    !(windowHosts?.size && canMatchRows && helpers.has('each'))
-  )
-    return plans;
-
-  const scopes: Scope[] = [program];
-  const enter = (scope: Scope) => scopes.push(scope);
-  const leave = () => scopes.pop();
-  const names = new Map<string, Binding[]>();
-  function bind(p: ParamPattern | null, scope = scopes[scopes.length - 1], state?: CallExpression) {
-    if (!p) return;
-    switch (p.type) {
-      case 'Identifier': {
-        const bindings = names.get(p.name) ?? [];
-        bindings.push({ scope, state });
-        names.set(p.name, bindings);
-        break;
-      }
-      case 'ArrayPattern':
-        for (const el of p.elements) bind(el, scope);
-        break;
-      case 'ObjectPattern':
-        for (const prop of p.properties)
-          bind(prop.type === 'RestElement' ? prop.argument : prop.value, scope);
-        break;
-      case 'AssignmentPattern':
-        bind(p.left, scope);
-        break;
-      case 'RestElement':
-        bind(p.argument, scope);
-        break;
-      case 'TSParameterProperty':
-        bind(p.parameter, scope);
-        break;
-    }
-  }
-  function params(fn: Fn | ArrowFunctionExpression) {
-    if (fn.type !== 'ArrowFunctionExpression')
-      bind(fn.id, fn.type === 'FunctionExpression' ? fn : undefined);
-    for (const param of fn.params) bind(param, fn);
-  }
-
-  const candidates: CallExpression[] = [];
-  let importedString = false;
-  let unsupported = false;
-  new Visitor({
-    BlockStatement: enter,
-    'BlockStatement:exit': leave,
-    ForStatement: enter,
-    'ForStatement:exit': leave,
-    ForInStatement: enter,
-    'ForInStatement:exit': leave,
-    ForOfStatement: enter,
-    'ForOfStatement:exit': leave,
-    SwitchStatement: enter,
-    'SwitchStatement:exit': leave,
-    StaticBlock: enter,
-    'StaticBlock:exit': leave,
-    FunctionDeclaration: params,
-    FunctionExpression: params,
-    ArrowFunctionExpression: params,
-    TSDeclareFunction(node) {
-      bind(node.id);
-    },
-    ClassDeclaration(node) {
-      bind(node.id);
-    },
-    ClassExpression(node) {
-      bind(node.id, node);
-    },
-    CatchClause(node) {
-      bind(node.param, node);
-    },
-    ImportDeclaration(node) {
-      if (node.specifiers.some((spec) => spec.local.name === 'String')) importedString = true;
-    },
-    TSImportEqualsDeclaration(node) {
-      bind(node.id);
-    },
-    TSModuleDeclaration(node) {
-      if (!node.declare) unsupported = true;
-    },
-    TSEnumDeclaration() {
-      unsupported = true;
-    },
-    WithStatement() {
-      unsupported = true;
-    },
-    VariableDeclaration(node) {
-      const scope = scopes[scopes.length - 1];
-      // A preceding switch case may never execute. Only accept declarations
-      // belonging directly to the program or an enclosing block.
-      const direct = scope.type === 'Program' || scope.type === 'BlockStatement';
-      for (const { id, init } of node.declarations) {
-        const state =
-          direct &&
-          id.type === 'Identifier' &&
-          node.kind === 'const' &&
-          init?.type === 'CallExpression' &&
-          !init.optional &&
-          init.callee.type === 'Identifier' &&
-          imports.get(init.callee.name) === 'state'
-            ? init
-            : undefined;
-        // Reject var collisions conservatively, including hoists from nested blocks.
-        bind(id, node.kind === 'var' ? program : undefined, state);
-      }
-    },
-    CallExpression(call) {
-      if (call.callee.type !== 'Identifier' || call.optional) return;
-      const helper = imports.get(call.callee.name);
-      if (
-        (select && helper === 'list') ||
-        (canMatchRows && (helper === 'each' || helper === 'virtualEach'))
-      )
-        candidates.push(call);
-    },
-  }).visit(program);
-
-  if (unsupported) return plans;
-  function visible(name: string, at: number) {
-    return names.get(name)?.filter(({ scope }) => scope.start <= at && at < scope.end) ?? [];
-  }
-  function fromState(selected: string, at: number, call: CallExpression) {
-    const bindings = visible(selected, at);
-    const state = bindings.length === 1 && bindings[0].state;
-    return (
-      state &&
-      state.end <= call.start &&
-      state.callee.type === 'Identifier' &&
-      !visible(state.callee.name, state.start).length
-    );
-  }
+  if (!bindings) return plans;
+  const { imports, shadowed, fromState, importedString, candidates, select } = bindings;
   for (const call of candidates) {
     if (
       call.callee.type !== 'Identifier' ||
-      visible(call.callee.name, call.start).length ||
+      shadowed(call.callee.name, call.start) ||
       call.arguments.some((arg) => arg.type === 'SpreadElement')
     )
       continue;
@@ -429,7 +248,7 @@ export function keyedSelections(
       continue;
     }
     const renderer = rowRenderer(call);
-    if (!renderer || visible('html', renderer.template.start).length) continue;
+    if (!renderer || shadowed('html', renderer.template.start)) continue;
     const host = windowHosts?.get(call.start);
     if (host && call.arguments.length === 3 && imports.get(call.callee.name) === 'each') {
       windows.set(renderer.template.start, { callee: call.callee, ...host });
@@ -442,8 +261,7 @@ export function keyedSelections(
       continue;
     if (
       row.keyText &&
-      (importedString ||
-        row.keyText.some((slot) => visible('String', expressions[slot].start).length))
+      (importedString || row.keyText.some((slot) => shadowed('String', expressions[slot].start)))
     )
       delete row.keyText;
     rows.set(row.template.start, row);

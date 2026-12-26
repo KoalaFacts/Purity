@@ -26,7 +26,7 @@
   ],
   "type": "module",
   "sideEffects": false,
-  "main": "./dist/prod/index.cjs",
+  "main": "./dist/prod/index.js",
   "module": "./dist/prod/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
@@ -35,35 +35,29 @@
         "development": {
           "node": {
             "types": "./dist/index.d.ts",
-            "import": "./dist/index.js",
-            "require": "./dist/index.cjs"
+            "import": "./dist/index.js"
           },
           "default": "./src/index.ts"
         },
         "types": "./dist/index.d.ts",
         "production": {
-          "import": "./dist/prod/index.js",
-          "require": "./dist/prod/index.cjs"
+          "import": "./dist/prod/index.js"
         },
-        "import": "./dist/prod/index.js",
-        "require": "./dist/prod/index.cjs"
+        "import": "./dist/prod/index.js"
       },
       "development": {
         "node": {
           "types": "./dist/index.d.ts",
-          "import": "./dist/index.js",
-          "require": "./dist/index.cjs"
+          "import": "./dist/index.js"
         },
         "default": "./src/index.ts"
       },
       "types": "./dist/index.d.ts",
       "production": {
-        "import": "./dist/prod/index.js",
-        "require": "./dist/prod/index.cjs"
+        "import": "./dist/prod/index.js"
       },
       "browser": "./dist/prod/index.js",
-      "import": "./dist/prod/index.js",
-      "require": "./dist/prod/index.cjs"
+      "import": "./dist/prod/index.js"
     }
   },
   "publishConfig": {

@@ -35,6 +35,10 @@ npm run dev
 
 ## Packages
 
+This branch builds ES modules only. Use `import` in application code and Vite
+configs. A CommonJS application can load Purity with `await import('@purityjs/core')`
+inside an async function. The [changelog](./CHANGELOG.md) covers migration.
+
 | Package                                           | Description                                                   | Docs                                       |
 | ------------------------------------------------- | ------------------------------------------------------------- | ------------------------------------------ |
 | [`@purityjs/core`](./packages/core)               | The framework                                                 | [README](./packages/core/README.md)        |

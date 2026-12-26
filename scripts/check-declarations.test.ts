@@ -97,14 +97,14 @@ describe('check-declarations', () => {
     );
   });
 
-  it('passes the routes consumer against a freshly emitted routes.d.ts', () => {
-    assert.deepEqual(emitRoutesFixture(routesConsumerDir), []);
+  it('passes the routes consumer against a freshly emitted routes.d.ts', async () => {
+    assert.deepEqual(await emitRoutesFixture(routesConsumerDir), []);
     const report = checkDeclarations(routesConsumerDir);
     assert.deepEqual(report.problems, []);
     assert.ok(report.negatives >= 2, `negatives: ${report.negatives}`);
   });
 
-  it('fails the routes consumer when the emitted declarations lose a loader flag', () => {
+  it('fails the routes consumer when the emitted declarations lose a loader flag', async () => {
     // A copy of the routes app, so corrupting the emitted file leaves the real fixture alone.
     const base = join(repoRoot, 'node_modules', '.cache');
     mkdirSync(base, { recursive: true });
@@ -122,7 +122,7 @@ describe('check-declarations', () => {
         `from ${JSON.stringify(join(routesConsumerDir, '..', 'expect'))}`,
       ),
     );
-    assert.deepEqual(emitRoutesFixture(dir), []);
+    assert.deepEqual(await emitRoutesFixture(dir), []);
     assert.deepEqual(checkDeclarations(dir).problems, []);
     const types = join(dir, '.purity', 'routes.d.ts');
     writeFileSync(types, readFileSync(types, 'utf8').replaceAll('; readonly hasLoader: true', ''));
@@ -133,13 +133,13 @@ describe('check-declarations', () => {
     );
   });
 
-  it('refuses to emit for a folder without pages and clears a stale emit first', () => {
+  it('refuses to emit for a folder without pages and clears a stale emit first', async () => {
     const app = consumer(header);
-    assert.match(emitRoutesFixture(app)[0] ?? '', /no pages directory/);
+    assert.match((await emitRoutesFixture(app))[0] ?? '', /no pages directory/);
     mkdirSync(join(app, 'pages'));
     mkdirSync(join(app, '.purity'));
     writeFileSync(join(app, '.purity', 'stale.d.ts'), 'export {};');
-    assert.deepEqual(emitRoutesFixture(app), []);
+    assert.deepEqual(await emitRoutesFixture(app), []);
     assert.deepEqual(readdirSync(join(app, '.purity')).sort(), ['routes.d.ts', 'routes.ts']);
   });
 });

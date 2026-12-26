@@ -138,29 +138,4 @@ describe('production package conditions for worker SSR', () => {
       expect(output).toContain('data-pi-id=');
     },
   );
-
-  it('keeps CommonJS server packages aligned when both conditions are enabled', () => {
-    const script = `
-      const { when } = require('@purityjs/core');
-      const { currentPath } = require('@purityjs/router');
-      const { island } = require('@purityjs/platform/islands');
-      const { state } = require('@purityjs/signals');
-      const { renderToString } = require('@purityjs/ssr');
-      renderToString(() => island(() => when(state(true), () => currentPath()))(),
-        { request: new Request('https://example.test/edge') }).then(console.log);
-    `;
-    const output = execFileSync(
-      process.execPath,
-      [
-        '--conditions=purity-server',
-        '--conditions=browser',
-        '--conditions=production',
-        '-e',
-        script,
-      ],
-      { cwd: repo, encoding: 'utf8' },
-    );
-    expect(output).toContain('/edge');
-    expect(output).toContain('data-pi-id=');
-  });
 });

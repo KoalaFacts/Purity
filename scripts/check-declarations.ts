@@ -19,10 +19,9 @@
 // (CI always builds first). Exit code 1 with one line per problem.
 
 import { spawnSync } from 'node:child_process';
-import { createRequire } from 'node:module';
 import { existsSync, readdirSync, readFileSync, rmSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const repoRoot = resolve(fileURLToPath(new URL('..', import.meta.url)));
 const packagesDir = join(repoRoot, 'packages') + sep;
@@ -44,11 +43,11 @@ interface RoutesEmitPlugin {
 
 /**
  * Regenerate `<dir>/.purity/routes.{ts,d.ts}` from `<dir>/pages` with the
- * built plugin (`dist/index.cjs`), exactly as `vite build` does at build start.
+ * built plugin (`dist/index.js`), exactly as `vite build` does at build start.
  * Returns the problems found (missing build or pages, no emitted declarations).
  */
-export function emitRoutesFixture(dir: string): string[] {
-  const entry = join(repoRoot, 'packages', 'vite-plugin', 'dist', 'index.cjs');
+export async function emitRoutesFixture(dir: string): Promise<string[]> {
+  const entry = join(repoRoot, 'packages', 'vite-plugin', 'dist', 'index.js');
   if (!existsSync(entry)) {
     return [`${relative(repoRoot, entry)} is missing; run \`npm run build:packages\` first`];
   }
@@ -57,7 +56,7 @@ export function emitRoutesFixture(dir: string): string[] {
     return [`${relative(repoRoot, pages)}: no pages directory to emit routes from`];
   // Remove the previous emit so a plugin that stops writing cannot pass on stale files.
   rmSync(join(dir, '.purity'), { recursive: true, force: true });
-  const { purity } = createRequire(import.meta.url)(entry) as {
+  const { purity } = (await import(pathToFileURL(entry).href)) as {
     purity: (options: { routes: { dir: string; emitTo: string } }) => RoutesEmitPlugin;
   };
   const plugin = purity({ routes: { dir: 'pages', emitTo: '.purity/routes.ts' } });
@@ -122,7 +121,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
   let failed = false;
   for (let d = 0; d < dirs.length; d++) {
     const isRoutes = dirs[d] !== undefined && resolve(dirs[d]) === routesConsumerDir;
-    const emitProblems = isRoutes ? emitRoutesFixture(routesConsumerDir) : [];
+    const emitProblems = isRoutes ? await emitRoutesFixture(routesConsumerDir) : [];
     const report =
       emitProblems.length > 0
         ? { problems: emitProblems, consumers: 0, negatives: 0, declarationFiles: 0 }

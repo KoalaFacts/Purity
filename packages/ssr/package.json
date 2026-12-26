@@ -25,7 +25,7 @@
   ],
   "type": "module",
   "sideEffects": false,
-  "main": "./dist/index.cjs",
+  "main": "./dist/index.js",
   "module": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
@@ -33,40 +33,34 @@
       "development": {
         "node": {
           "types": "./dist/runtime.d.ts",
-          "import": "./dist/runtime.js",
-          "require": "./dist/runtime.cjs"
+          "import": "./dist/runtime.js"
         },
         "default": "./src/runtime.ts"
       },
       "types": "./dist/runtime.d.ts",
-      "import": "./dist/runtime.js",
-      "require": "./dist/runtime.cjs"
+      "import": "./dist/runtime.js"
     },
     "./concurrency": {
       "development": {
         "node": {
           "types": "./dist/concurrency.d.ts",
-          "import": "./dist/concurrency.js",
-          "require": "./dist/concurrency.cjs"
+          "import": "./dist/concurrency.js"
         },
         "default": "./src/concurrency.ts"
       },
       "types": "./dist/concurrency.d.ts",
-      "import": "./dist/concurrency.js",
-      "require": "./dist/concurrency.cjs"
+      "import": "./dist/concurrency.js"
     },
     ".": {
       "development": {
         "node": {
           "types": "./dist/index.d.ts",
-          "import": "./dist/index.js",
-          "require": "./dist/index.cjs"
+          "import": "./dist/index.js"
         },
         "default": "./src/index.ts"
       },
       "types": "./dist/index.d.ts",
-      "import": "./dist/index.js",
-      "require": "./dist/index.cjs"
+      "import": "./dist/index.js"
     }
   },
   "publishConfig": {

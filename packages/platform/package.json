@@ -24,150 +24,125 @@
         "development": {
           "node": {
             "types": "./dist/actions.d.ts",
-            "import": "./dist/actions.js",
-            "require": "./dist/actions.cjs"
+            "import": "./dist/actions.js"
           },
           "default": "./src/actions.ts"
         },
         "types": "./dist/actions.d.ts",
-        "import": "./dist/actions.js",
-        "require": "./dist/actions.cjs"
+        "import": "./dist/actions.js"
       },
       "development": {
         "node": {
           "types": "./dist/actions.d.ts",
-          "import": "./dist/actions.js",
-          "require": "./dist/actions.cjs"
+          "import": "./dist/actions.js"
         },
         "default": "./src/actions.ts"
       },
       "types": "./dist/actions.d.ts",
       "browser": {
-        "import": "./dist/browser/actions.js",
-        "require": "./dist/browser/actions.cjs"
+        "import": "./dist/browser/actions.js"
       },
-      "import": "./dist/actions.js",
-      "require": "./dist/actions.cjs"
+      "import": "./dist/actions.js"
     },
     "./signals": {
       "purity-server": {
         "development": {
           "node": {
             "types": "./dist/browser-signals/index.d.ts",
-            "import": "./dist/signals.js",
-            "require": "./dist/signals.cjs"
+            "import": "./dist/signals.js"
           },
           "default": "./src/browser-signals/index.ts"
         },
         "types": "./dist/browser-signals/index.d.ts",
-        "import": "./dist/signals.js",
-        "require": "./dist/signals.cjs"
+        "import": "./dist/signals.js"
       },
       "development": {
         "node": {
           "types": "./dist/browser-signals/index.d.ts",
-          "import": "./dist/signals.js",
-          "require": "./dist/signals.cjs"
+          "import": "./dist/signals.js"
         },
         "default": "./src/browser-signals/index.ts"
       },
       "types": "./dist/browser-signals/index.d.ts",
       "browser": {
-        "import": "./dist/browser/signals.js",
-        "require": "./dist/browser/signals.cjs"
+        "import": "./dist/browser/signals.js"
       },
-      "import": "./dist/signals.js",
-      "require": "./dist/signals.cjs"
+      "import": "./dist/signals.js"
     },
     "./query": {
       "purity-server": {
         "development": {
           "node": {
             "types": "./dist/query-entry.d.ts",
-            "import": "./dist/query.js",
-            "require": "./dist/query.cjs"
+            "import": "./dist/query.js"
           },
           "default": "./src/query-entry.ts"
         },
         "types": "./dist/query-entry.d.ts",
-        "import": "./dist/query.js",
-        "require": "./dist/query.cjs"
+        "import": "./dist/query.js"
       },
       "development": {
         "node": {
           "types": "./dist/query-entry.d.ts",
-          "import": "./dist/query.js",
-          "require": "./dist/query.cjs"
+          "import": "./dist/query.js"
         },
         "default": "./src/query-entry.ts"
       },
       "types": "./dist/query-entry.d.ts",
       "browser": {
-        "import": "./dist/browser/query.js",
-        "require": "./dist/browser/query.cjs"
+        "import": "./dist/browser/query.js"
       },
-      "import": "./dist/query.js",
-      "require": "./dist/query.cjs"
+      "import": "./dist/query.js"
     },
     "./islands": {
       "purity-server": {
         "development": {
           "node": {
             "types": "./dist/islands.d.ts",
-            "import": "./dist/islands.js",
-            "require": "./dist/islands.cjs"
+            "import": "./dist/islands.js"
           },
           "default": "./src/islands.ts"
         },
         "types": "./dist/islands.d.ts",
-        "import": "./dist/islands.js",
-        "require": "./dist/islands.cjs"
+        "import": "./dist/islands.js"
       },
       "development": {
         "node": {
           "types": "./dist/islands.d.ts",
-          "import": "./dist/islands.js",
-          "require": "./dist/islands.cjs"
+          "import": "./dist/islands.js"
         },
         "default": "./src/islands.ts"
       },
       "types": "./dist/islands.d.ts",
       "browser": {
-        "import": "./dist/browser/islands.js",
-        "require": "./dist/browser/islands.cjs"
+        "import": "./dist/browser/islands.js"
       },
-      "import": "./dist/islands.js",
-      "require": "./dist/islands.cjs"
+      "import": "./dist/islands.js"
     },
     "./streaming": {
       "purity-server": {
         "development": {
           "node": {
             "types": "./dist/streaming.d.ts",
-            "import": "./dist/streaming.js",
-            "require": "./dist/streaming.cjs"
+            "import": "./dist/streaming.js"
           },
           "default": "./src/streaming.ts"
         },
         "types": "./dist/streaming.d.ts",
-        "import": "./dist/streaming.js",
-        "require": "./dist/streaming.cjs"
+        "import": "./dist/streaming.js"
       },
       "development": {
         "node": {
           "types": "./dist/streaming.d.ts",
-          "import": "./dist/streaming.js",
-          "require": "./dist/streaming.cjs"
+          "import": "./dist/streaming.js"
         },
         "default": "./src/streaming.ts"
       },
       "types": "./dist/streaming.d.ts",
       "browser": {
-        "import": "./dist/browser/streaming.js",
-        "require": "./dist/browser/streaming.cjs"
+        "import": "./dist/browser/streaming.js"
       },
-      "import": "./dist/streaming.js",
-      "require": "./dist/streaming.cjs"
+      "import": "./dist/streaming.js"
     }
   },
   "publishConfig": {

@@ -15,8 +15,8 @@ export default defineConfig({
         runtime: 'src/runtime.ts',
         concurrency: 'src/concurrency.ts',
       },
-      formats: ['es', 'cjs'],
-      fileName: (format, entryName) => (format === 'es' ? `${entryName}.js` : `${entryName}.cjs`),
+      formats: ['es'],
+      fileName: (_format, entryName) => `${entryName}.js`,
     },
     rolldownOptions: {
       external: [/^@purityjs\//],

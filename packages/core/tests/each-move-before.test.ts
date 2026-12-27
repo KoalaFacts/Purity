@@ -86,6 +86,22 @@ describe('each — multi-root LIS moves with moveBefore', () => {
     unmount();
   });
 
+  it('moves a retained row before the newly inserted run that follows it', async () => {
+    const keys = state([3, 4]);
+    const host = document.createElement('div');
+    const app = mount(() => each(keys, (item) => String(item())), host);
+    const [three, four] = host.childNodes;
+    try {
+      keys([4, 0, 3]);
+      await tick();
+      expect(host.textContent).toBe('403');
+      expect(host.childNodes[0]).toBe(four);
+      expect(host.childNodes[2]).toBe(three);
+    } finally {
+      app.unmount();
+    }
+  });
+
   it('uses one state-preserving DOM move for an adjacent keyed swap', async () => {
     nativeMoves = 0;
     const keys = state(['A', 'B', 'C', 'D']);

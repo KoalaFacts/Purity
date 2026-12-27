@@ -329,14 +329,15 @@ export function when(
 // LIS (Longest Increasing Subsequence) — O(n log n) minimal DOM moves
 // ---------------------------------------------------------------------------
 
-function lis(arr: number[]): number[] {
+// Mark retained rows that can stay in place. A zero is a fresh row.
+function markLIS(arr: number[]): void {
   const len = arr.length;
   const tails: number[] = [];
   const predecessor: number[] = new Array(len);
 
   for (let i = 0; i < len; i++) {
     const val = arr[i];
-    if (val === -1) continue;
+    if (!val) continue;
 
     // Reused indices are unique. Extend the sequence directly in the common
     // increasing case, otherwise find the tail to replace.
@@ -348,18 +349,12 @@ function lis(arr: number[]): number[] {
       else hi = mid;
     }
 
-    if (lo) predecessor[i] = tails[lo - 1];
+    predecessor[i] = lo ? tails[lo - 1] : -1;
     tails[lo] = i;
   }
 
-  // Only the predecessor chain is needed now. Reuse the tails buffer.
-  let k = tails[tails.length - 1];
-  for (let i = tails.length - 1; i >= 0; i--) {
-    tails[i] = k;
-    k = predecessor[k];
-  }
-
-  return tails;
+  // The reverse DOM walk only needs to know which entries stayed.
+  for (let k = tails[tails.length - 1]; k >= 0; k = predecessor[k]) arr[k] = -1;
 }
 
 // ---------------------------------------------------------------------------
@@ -552,6 +547,8 @@ function reconcileKeys<T, E extends KeyedEntry>(
   const prevLen = previous.length;
   const entries = new Array<E>(len);
   const sources: number[] = [];
+  let maxOld = 0;
+  let moved = false;
   const initial = prevLen ? null : document.createDocumentFragment();
   let newLen = 0;
   let created = 0;
@@ -562,27 +559,36 @@ function reconcileKeys<T, E extends KeyedEntry>(
   try {
     for (let i = 0; i < len; i++) {
       const key = keys[i];
-      let entry = keyToEntry.get(key);
+      // A row can line up with either end after an insertion or deletion.
+      // Check the bounds explicitly because undefined is a valid key.
+      const pos = i < prevLen && key === prevKeys[i] ? i : i + prevLen - len;
+      let entry = pos >= 0 && key === prevKeys[pos] ? previous[pos] : keyToEntry.get(key);
       if (entry) {
         if (entry._o <= 0) {
           warnDuplicateKey(key, i, ops.api);
           continue;
         }
+        if (entry._o < maxOld) moved = true;
+        else maxOld = entry._o;
         entry._o = -entry._o;
       } else {
         entry = ops.create(items[i], i);
         keyToEntry.set(key, entry);
         created++;
       }
-      keys[newLen] = key;
+      // Input positions match the compacted indices until the first duplicate.
+      if (i !== newLen) {
+        keys[newLen] = key;
+        sources.push(i);
+      }
       entries[newLen++] = entry;
       if (initial) appendRow(initial, entry);
-      else sources.push(i);
     }
     // Run retained setters only after all new rows were created successfully.
+    const prefix = newLen - sources.length;
     if (created < newLen)
       for (let j = 0; j < newLen; j++) {
-        const i = sources[j];
+        const i = j < prefix ? j : sources[j - prefix];
         if (entries[j]._o) ops.update(entries[j], items[i], i);
       }
   } catch (error) {
@@ -616,14 +622,14 @@ function reconcileKeys<T, E extends KeyedEntry>(
     return;
   }
 
-  // Trim the common ends. Only the changed interval can require a DOM move.
+  // The first and last mismatches bound both removals and moves.
   let start = 0;
-  while (start < newLen && entries[start] === previous[start]) start++;
+  let end = newLen;
   let oldEnd = prevLen;
-  let newEnd = newLen;
-  while (oldEnd > start && newEnd > start && entries[newEnd - 1] === previous[oldEnd - 1]) {
+  while (start < end && entries[start] === previous[start]) start++;
+  while (end > start && oldEnd > start && entries[end - 1] === previous[oldEnd - 1]) {
+    end--;
     oldEnd--;
-    newEnd--;
   }
   for (let i = start; i < oldEnd; i++) {
     const entry = previous[i];
@@ -633,60 +639,51 @@ function reconcileKeys<T, E extends KeyedEntry>(
       ops.release(entry);
     }
   }
-  // Reuse the input offsets for the old positions consumed by the LIS.
-  const winLen = newEnd - start;
-  let maxOld = -1;
-  let moved = false;
+  // Input offsets are no longer needed. Only keep old positions for
+  // rows in the changed window, then restore the committed order.
+  sources.length = 0;
   for (let i = 0; i < newLen; i++) {
     const entry = entries[i];
-    const old = -entry._o - 1;
+    // Subtract from zero to keep fresh rows at +0 in this integer array.
+    if (i >= start && i < end) sources.push(0 - entry._o);
     entry._o = i + 1;
-    if (i >= start && i < newEnd) {
-      sources[i - start] = old;
-      if (old >= 0) {
-        if (old < maxOld) moved = true;
-        else maxOld = old;
-      }
-    }
   }
   if (!moved && !created) return;
-  sources.length = winLen;
-
-  const stay = moved ? lis(sources) : null;
-  let s = stay ? stay.length - 1 : -1;
-
-  // Stop at the first actual node of the retained tail, skipping empty rows.
+  if (moved) markLIS(sources);
+  // Find the first live anchor after removals. A retained row may be empty.
   let nextSibling: Node = endMarker;
-  for (let i = newEnd; i < newLen; i++) {
+  for (let i = end; i < newLen; i++) {
     if (entries[i].nodes.length) {
       nextSibling = entries[i].nodes[0];
       break;
     }
   }
   let batch: DocumentFragment | null = null;
-  let batchTarget = nextSibling;
 
   // Walk the window backwards. LIS rows stay; existing rows move with
   // moveBefore where available; new rows and the fallback batch into one
   // fragment per run.
-  for (let j = winLen - 1; j >= 0; j--) {
+  for (let j = sources.length - 1; j >= 0; j--) {
     const nodes = entries[start + j].nodes;
-    const stays = stay ? s >= 0 && stay[s] === j && (s--, true) : sources[j] >= 0;
-    if (!stays && (!hasMoveBefore || sources[j] < 0)) {
-      if (!batch) {
-        batch = document.createDocumentFragment();
-        batchTarget = nextSibling;
-      }
+    const move = moved && sources[j] > 0;
+    if (!sources[j] || (move && !hasMoveBefore)) {
+      if (!nodes.length) continue;
+      batch ??= document.createDocumentFragment();
       for (let k = nodes.length - 1; k >= 0; k--) batch.insertBefore(nodes[k], batch.firstChild);
     } else {
-      if (batch) parent.insertBefore(batch, batchTarget);
-      batch = null;
-      if (!stays)
-        for (let k = 0; k < nodes.length; k++) moveOrInsert(parent, nodes[k], nextSibling);
+      if (batch) {
+        // A moved row belongs before the run we just inserted.
+        const first = batch.firstChild!;
+        parent.insertBefore(batch, nextSibling);
+        nextSibling = first;
+        batch = null;
+      }
+      if (move) for (let k = 0; k < nodes.length; k++) moveOrInsert(parent, nodes[k], nextSibling);
+      // Retained empty rows separate insertion runs without adding an anchor.
+      nextSibling = nodes[0] ?? nextSibling;
     }
-    nextSibling = nodes[0] ?? nextSibling;
   }
-  if (batch) parent.insertBefore(batch, batchTarget);
+  if (batch) parent.insertBefore(batch, nextSibling);
 }
 
 /** @internal */
@@ -871,6 +868,8 @@ export function list<T>(
 ): DocumentFragment {
   const endMarker = document.createComment('l');
   const fragment = controlFragment(endMarker);
+  // Equal attribute assignments can still notify a custom element.
+  const custom = tag.includes('-');
 
   const {
     text: getText,
@@ -919,11 +918,24 @@ export function list<T>(
     }
     if (getClass) {
       const next = getClass(item, index);
-      // Indexed classes are string literals on native elements. Compare the
-      // live attribute so a removed class="" is restored on the next update.
-      if (initial || !bind || node.getAttribute('class') !== next) node.className = next;
+      // Read the live attribute so external edits and a missing class=""
+      // are repaired without rewriting every unchanged native row.
+      if (initial || custom || node.getAttribute('class') !== next) node.className = next;
     }
-    if (getStyle) (node as HTMLElement).style.cssText = getStyle(item, index);
+    if (getStyle) {
+      const style = (node as HTMLElement).style;
+      const next = getStyle(item, index);
+      // Match both the literal attribute and the parsed declaration. A CSS
+      // function such as url() may need resolving against a new base URL.
+      if (
+        initial ||
+        custom ||
+        node.getAttribute('style') !== next ||
+        style.cssText !== next ||
+        next.includes('(')
+      )
+        style.cssText = next;
+    }
     if (getAttrs) {
       for (const [k, fn] of Object.entries(getAttrs)) {
         const v = safeCall(fn, item, index, 'getAttrs', k);

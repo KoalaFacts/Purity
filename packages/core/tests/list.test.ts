@@ -94,6 +94,73 @@ describe('list() correctness', () => {
     expect(container.querySelector('div')!.textContent).toBe('Item 0');
   });
 
+  it('only changes live native classes that differ, including repairs after a keyed move', async () => {
+    const rows = state([1, 2, 3]);
+    const selected = state(1);
+    const host = document.createElement('ul');
+    const app = mount(
+      () =>
+        list('li', rows, {
+          key: (id) => id,
+          class: (id) => (id === selected() ? 'active' : ''),
+        }),
+      host,
+    );
+    const [one, two, three] = Array.from(host.children);
+    const writes: Node[] = [];
+    const observer = new MutationObserver((records) =>
+      writes.push(...records.map((r) => r.target)),
+    );
+    observer.observe(host, { subtree: true, attributeFilter: ['class'] });
+    const take = () => writes.splice(0).concat(observer.takeRecords().map((r) => r.target));
+    try {
+      rows([3, 2, 1]);
+      await tick();
+      expect(take()).toEqual([]);
+      expect(host.firstChild).toBe(three);
+      selected(2);
+      await tick();
+      expect(take()).toEqual([two, one]);
+      three.removeAttribute('class');
+      two.className = 'other';
+      take();
+      rows([1, 2, 3]);
+      await tick();
+      expect(take()).toEqual([two, three]);
+      expect(three.getAttribute('class')).toBe('');
+      expect(two.className).toBe('active');
+    } finally {
+      observer.disconnect();
+      app.unmount();
+    }
+  });
+
+  it('preserves custom element notifications for equal class and style values', async () => {
+    const changed = vi.fn();
+    const tag = 'purity-list-class-observer';
+    customElements.define(
+      tag,
+      class extends HTMLElement {
+        static observedAttributes = ['class', 'style'];
+        attributeChangedCallback(name: string) {
+          changed(name);
+        }
+      },
+    );
+    const rows = state([1]);
+    const app = mount(
+      () => list(tag, rows, { class: () => 'row', style: () => 'height: 20px;' }),
+      document.createElement('div'),
+    );
+    try {
+      rows([1]);
+      await tick();
+      expect(changed.mock.calls.flat()).toEqual(['class', 'style', 'class', 'style']);
+    } finally {
+      app.unmount();
+    }
+  });
+
   it('supports style, attrs, and events accessors', () => {
     const clicks: number[] = [];
     const container = document.createElement('div');
@@ -111,6 +178,58 @@ describe('list() correctness', () => {
     expect(btns[1].getAttribute('data-id')).toBe('1');
     btns[2].click();
     expect(clicks).toEqual([2]);
+  });
+
+  it('skips identical inline styles and repairs edited, noncanonical or missing attributes', async () => {
+    const rows = state([1, 2]);
+    const host = document.createElement('ul');
+    const app = mount(
+      () => list('li', rows, { style: (id) => (id === 1 ? 'height: 20px;' : '') }),
+      host,
+    );
+    const [one, two] = Array.from(host.children);
+    const writes: Node[] = [];
+    const observer = new MutationObserver((records) =>
+      writes.push(...records.map((r) => r.target)),
+    );
+    observer.observe(host, { subtree: true, attributeFilter: ['style'] });
+    try {
+      rows([2, 1]);
+      await tick();
+      expect(writes).toEqual([]);
+      expect(observer.takeRecords()).toHaveLength(0);
+      one.setAttribute('style', 'height:20px');
+      two.removeAttribute('style');
+      rows([1, 2]);
+      await tick();
+      expect(one.getAttribute('style')).toBe('height: 20px;');
+      expect(two.getAttribute('style')).toBe('');
+      one.setAttribute('style', 'color: red;');
+      rows([2, 1]);
+      await tick();
+      expect(one.getAttribute('style')).toBe('height: 20px;');
+    } finally {
+      observer.disconnect();
+      app.unmount();
+    }
+  });
+
+  it('reapplies relative URLs even when the serialized style matches', async () => {
+    const rows = state([1]);
+    const host = document.createElement('ul');
+    const css = 'background-image: url("row.png");';
+    const app = mount(() => list('li', rows, { style: () => css }), host);
+    const style = (host.firstChild as HTMLElement).style;
+    const write = vi.spyOn(style, 'cssText', 'set');
+    try {
+      expect(style.cssText).toBe(css);
+      rows([1]);
+      await tick();
+      expect(write).toHaveBeenCalledWith(css);
+    } finally {
+      write.mockRestore();
+      app.unmount();
+    }
   });
 
   it('preserves initial absent attributes and replaces event handlers on updates', async () => {

@@ -1310,7 +1310,7 @@ interface CompileContext {
   execution: PurityPluginOptions['execution'];
   linker?: KernelLinker;
   sharedSlots: boolean;
-  textSlots?: ReadonlySet<number>;
+  slotKinds?: ModuleBindings['slotKinds'];
   nextTplId: number;
   // Prefix of every identifier injected into the module. `__purity` unless the
   // source already mentions `__purity_`, in which case a numbered prefix that
@@ -1469,26 +1469,29 @@ function ownsText(node: ASTNode, index: number): boolean {
 
 // A bare accessor in a text slot is read by the renderer. In a property,
 // event or two-way binding it can escape or be called with arbitrary data.
-// Match the same simple element shape that creates Text nodes directly.
-function textCandidates(nodes: HtmlTemplateNode[]): Expression[] {
+// Only simple roots create Text nodes directly. Nested template results
+// can be inserted once even when their parent uses a cloned template.
+function childCandidates(nodes: HtmlTemplateNode[]): Expression[] {
   const slots: Expression[] = [];
+  function collect(tree: ASTNode, expressions: Expression[], simple: boolean) {
+    if (tree.type === 'expression') {
+      const expr = expressions[tree.index];
+      if (isCandidate(expr, simple)) slots.push(expr);
+    } else if ((tree.type === 'element' && !tree.raw) || tree.type === 'fragment') {
+      for (const child of tree.children) collect(child, expressions, simple);
+    }
+  }
   for (const node of nodes) {
     const expressions = node.quasi.expressions;
-    if (!expressions.some(isCandidate)) continue;
+    if (!expressions.some((expr) => isCandidate(expr, true))) continue;
     try {
       const tree = condenseWhitespace(parseTemplate(node)) as FragmentNode;
       const root = tree.children[0];
-      if (
-        tree.children.length !== 1 ||
-        root.type !== 'element' ||
-        root.raw ||
-        !root.children.every((ch) => ch.type === 'text' || ch.type === 'expression')
-      )
-        continue;
-      for (const child of root.children) {
-        if (child.type === 'expression' && isCandidate(expressions[child.index]))
-          slots.push(expressions[child.index]);
-      }
+      const simple =
+        tree.children.length === 1 &&
+        root.type === 'element' &&
+        root.children.every((ch) => ch.type === 'text' || ch.type === 'expression');
+      collect(tree, expressions, simple);
     } catch (error) {
       node.prepared = { error };
     }
@@ -1496,7 +1499,11 @@ function textCandidates(nodes: HtmlTemplateNode[]): Expression[] {
   return slots;
 }
 
-function isCandidate(expr: Expression) {
+function isCandidate(expr: Expression, simple: boolean) {
+  if (expr.type === 'TaggedTemplateExpression')
+    return expr.tag.type === 'Identifier' && expr.tag.name === 'html';
+  if (expr.type === 'CallExpression') return !expr.optional && expr.callee.type === 'Identifier';
+  if (!simple) return false;
   return (
     expr.type === 'Identifier' ||
     (expr.type === 'ArrowFunctionExpression' &&
@@ -1781,8 +1788,7 @@ function renderTemplate(
             const i = folded ? folded.slots[index] : index;
             if (node.selection?.bindings.some((binding) => binding.slot === i)) return false;
             if (node.selection?.keyText?.includes(i)) return;
-            if (ctx.textSlots?.has(expr.start)) return 'text';
-            return getterKind(expr);
+            return ctx.slotKinds?.get(expr.start) ?? getterKind(expr);
           });
       const groups = plan ? { bindingGroups: plan.bindingGroups } : undefined;
       const create = generateLinked(tree, {
@@ -1954,7 +1960,7 @@ function compileTemplates(
     execution = 'js';
   }
   const hosts = windowedEach ? windowHosts(nodes) : undefined;
-  const slots = !ssr && !hydratable && strictAot ? textCandidates(nodes) : [];
+  const slots = !ssr && !hydratable && strictAot ? childCandidates(nodes) : [];
   const bindings =
     keyedSelection || hosts?.size || slots.length
       ? analyzeBindings(program, keyedSelection, !!hosts?.size, slots)
@@ -1962,7 +1968,7 @@ function compileTemplates(
   const ctx: CompileContext = {
     hoists: [],
     execution,
-    textSlots: bindings?.textSlots,
+    slotKinds: bindings?.slotKinds,
     sharedSlots: !ssr && hydratable && useSharedSlots(nodes),
     nextTplId: 0,
     prefix,

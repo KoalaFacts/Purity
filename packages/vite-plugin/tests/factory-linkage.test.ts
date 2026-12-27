@@ -17,6 +17,65 @@ const benchmark = readFileSync(
 describe('SV2-012 / SV2-015 — compiler-directed factory linking', () => {
   beforeEach(() => vi.clearAllMocks());
 
+  const imports = "import { html } from '@purityjs/core/jit';";
+  const parent =
+    'function view(){return html`<main><section>${child()}${child()}</section></main>`}';
+
+  it.each([
+    'function child(){ return html`<i>one</i>` }',
+    'const child = () => html`<i>one</i>`;',
+    'const child = function(){ return html`<i>one</i>` };',
+  ])('inserts known child results once for %s', (declaration) => {
+    const source = imports + declaration + parent;
+    for (const execution of [undefined, 'js', 'wasm'] as const) {
+      const code = purity({ execution }).transform(source, 'app.ts')!.code;
+      expect(code).not.toContain('watchEffectInternal');
+      expect(code.match(/__purity_sw__\(/g)).toHaveLength(2);
+    }
+    expect(purity({ strictAot: false }).transform(source, 'app.ts')!.code).toContain(
+      'watchEffectInternal',
+    );
+    expect(purity({ hydratable: true }).transform(source, 'app.ts')!.code).toContain(
+      '__purity_renderCompiled__',
+    );
+  });
+
+  it.each([
+    'child = other;',
+    '({ child } = other);',
+    'for (child of items) view();',
+    'function later(){ child = () => () => value(); }',
+    'eval(code);',
+  ])('checks the whole module for writes after the template in %s', (mutation) => {
+    const source = imports + 'function child(){ return html`<b/>` }' + parent + mutation;
+    expect(purity().transform(source, 'app.ts')!.code).toContain('watchEffectInternal');
+  });
+
+  it.each([
+    'let child = () => html`<b/>`;',
+    'function child(){ return () => html`<b/>` }',
+    'function child(){ if(flag) return html`<i/>`; return () => other(); }',
+    'function child(){ return other`<b/>` }',
+    'function child(html){ return html`<b/>` }',
+    'async function child(){ return html`<b/>` }',
+    'function* child(){ return html`<b/>` }',
+  ])('keeps dispatch for uncertain returns in %s', (declaration) => {
+    expect(purity().transform(imports + declaration + parent, 'app.ts')!.code).toContain(
+      'watchEffectInternal',
+    );
+  });
+
+  it('rejects a shadowed factory and leaves attribute binding unchanged', () => {
+    const source = imports + 'function child(){return html`<i/>`}';
+    for (const usage of [
+      parent.replace('view()', 'view(child)'),
+      'html`<x-view .value=${child()}></x-view>`',
+      'html`<p>${child?.()}</p>`',
+    ]) {
+      expect(purity().transform(source + usage, 'app.ts')!.code).toContain('watchEffectInternal');
+    }
+  });
+
   it('removes runtime function checks for proven getters and indexed row attributes', () => {
     const code = purity().transform(benchmark, 'app.ts')!.code;
     const factory = code

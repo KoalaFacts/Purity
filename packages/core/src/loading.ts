@@ -11,7 +11,7 @@ import {
   getCurrentContext,
   popContext,
   pushContext,
-  watch,
+  watchEffectInternal,
 } from '@purityjs/signals';
 import { isPending } from './async.ts';
 import { scheduleMountCallbacks, unmountContext } from './component.ts';
@@ -251,16 +251,11 @@ export function loading(view: () => unknown, fallback: () => unknown): DocumentF
     }
   };
 
-  const mountOwner = (ctx: ComponentContext): void => {
-    ctx._isMounted = true;
-    scheduleMountCallbacks(ctx);
-  };
-
   const show = ([ctx, content]: [ComponentContext, unknown]): void => {
     clear();
     current = ctx;
     shownNodes = insertContent(content, end);
-    mountOwner(ctx);
+    scheduleMountCallbacks(ctx);
   };
 
   const finishAdopt = (
@@ -296,7 +291,7 @@ export function loading(view: () => unknown, fallback: () => unknown): DocumentF
         )(obj as DeferredTemplate, frag, false, empty, empty ? undefined : nodes[0]);
         if (empty && current === ctx) hostParent.insertBefore(frag, end);
         collect();
-        mountOwner(ctx);
+        scheduleMountCallbacks(ctx);
         return;
       }
       if (obj.__purity_deferred_match__ === true || obj.__purity_deferred_each__ === true) {
@@ -306,7 +301,7 @@ export function loading(view: () => unknown, fallback: () => unknown): DocumentF
           end,
         );
         collect();
-        mountOwner(ctx);
+        scheduleMountCallbacks(ctx);
         return;
       }
     }
@@ -318,12 +313,12 @@ export function loading(view: () => unknown, fallback: () => unknown): DocumentF
       (nodes[0] as Text).data === String(content)
     ) {
       shownNodes = [nodes[0]!];
-      mountOwner(ctx);
+      scheduleMountCallbacks(ctx);
       return;
     }
     detachNodes(nodes);
     shownNodes = insertContent(content, end);
-    mountOwner(ctx);
+    scheduleMountCallbacks(ctx);
   };
 
   const entry: RevealEntry = {
@@ -396,7 +391,7 @@ export function loading(view: () => unknown, fallback: () => unknown): DocumentF
       // value) nothing will settle: the fallback stays.
       if (!source?.pending()) return;
       let first = true;
-      stop = watch(() => {
+      stop = watchEffectInternal(() => {
         if (source.pending() || first) {
           first = false;
           return;

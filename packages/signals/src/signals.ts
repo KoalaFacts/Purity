@@ -535,7 +535,7 @@ export function disposeScope(scope: Scope): void {
   }
 }
 
-function runComputedValue(node: ComputedNode): void {
+function runComputed(node: ComputedNode): void {
   // Release the previous run before fn re-evaluates; the user's cleanup
   // closure still sees the values from the run that produced it.
   if (node.disposers !== null) disposeScope(node);
@@ -543,7 +543,11 @@ function runComputedValue(node: ComputedNode): void {
     node.status = STATUS_CLEAN;
     return;
   }
+  if (node.isEffect) runEffect(node);
+  else runDerived!(node);
+}
 
+function runComputedValue(node: ComputedNode): void {
   const prevListener = activeListener;
   const prevIdx = activeSourceIdx;
 
@@ -629,20 +633,9 @@ function runComputedValue(node: ComputedNode): void {
 // Scheduler
 // ---------------------------------------------------------------------------
 
-function runComputed(node: ComputedNode): void {
-  if (node.isEffect) runEffect(node);
-  else runDerived!(node);
-}
-
 // Effects never expose a value or act as a producer, so they do not need the
-// computed evaluator's value/error cache or fixpoint loop. Their cleanup and
-// ownership behavior must match that evaluator's effect path.
+// computed evaluator's value/error cache or fixpoint loop.
 function runEffect(node: ComputedNode): void {
-  if (node.disposers !== null) disposeScope(node);
-  if (node.disposed) {
-    node.status = STATUS_CLEAN;
-    return;
-  }
   if (++effectDepth > MAX_EFFECT_DEPTH) {
     effectDepth--;
     throw new Error(
@@ -843,6 +836,12 @@ export type Dispose = () => void;
 // state(initial)
 // ---------------------------------------------------------------------------
 
+function createStateNode<T>(initial: T): StateNode<T> {
+  const node: StateNode<T> = { fn: null, value: initial, version: 0, observers: null };
+  if (__DEV__) trackNode(node);
+  return node;
+}
+
 /**
  * Create reactive state. Returns an accessor function.
  *
@@ -861,13 +860,7 @@ export type Dispose = () => void;
  * ```
  */
 export function state<T>(initial: T): StateAccessor<T> {
-  const node: StateNode<T> = {
-    fn: null,
-    value: initial,
-    version: 0,
-    observers: null,
-  };
-  if (__DEV__) trackNode(node);
+  const node = createStateNode(initial);
 
   const accessor = function (value?: T | ((current: T) => T)): T {
     if (arguments.length === 0) return readState(node);
@@ -902,8 +895,7 @@ export interface ItemSignal<T> {
 
 /** @internal */
 export function itemSignalInternal<T>(initial: T): ItemSignal<T> {
-  const node: StateNode<T> = { fn: null, value: initial, version: 0, observers: null };
-  if (__DEV__) trackNode(node);
+  const node = createStateNode(initial);
   return function (value?: T) {
     if (arguments.length === 0) return readState(node);
     writeState(node, value as T);
@@ -1075,33 +1067,24 @@ export function watch(
   const sources: WatchSource<any>[] = isArray ? sourceOrFn : [sourceOrFn as WatchSource<any>];
   const len = sources.length;
 
-  let oldValues = new Array(len);
-  let newValues = new Array(len);
-
-  // The eager first effect run samples and subscribes to every source; the
-  // buffer swap below keeps those values as the next callback's oldValues.
-  // Do not read source getters here as well: that evaluates user code twice.
+  // The first sample may itself be undefined. Sample only inside the effect
+  // so each getter runs once and only the sources become dependencies.
+  let previous: unknown;
   let first = true;
 
   return watchEffectInternal(() => {
-    // A callback may retain tuple arguments even if it throws. Recycle only
-    // the single-source buffers; each tuple run owns its own snapshot array.
-    if (isArray) newValues = [];
-    for (let i = 0; i < len; i++) newValues[i] = sources[i]();
+    let current: unknown;
+    if (isArray) {
+      // A callback may retain each tuple snapshot, even if it throws.
+      const values = [];
+      for (let i = 0; i < len; i++) values[i] = sources[i]();
+      current = values;
+    } else current = sources[0]();
 
-    // The first run only records the values; cb fires from the next change.
-    // Explicit sources alone control re-runs; callback reads are not dependencies.
-    const result = first
-      ? undefined
-      : untracked(() => {
-          return isArray ? cb(newValues, oldValues) : cb(newValues[0], oldValues[0]);
-        });
+    const result = first ? undefined : untracked(() => cb(current, previous));
+    // Commit only a successful sample and callback.
+    previous = current;
     first = false;
-
-    const tmp = oldValues;
-    oldValues = newValues;
-    newValues = tmp;
-
     return result as undefined | Dispose;
   });
 }

@@ -4,7 +4,7 @@
 // debounced() into a resource() source.
 // ---------------------------------------------------------------------------
 
-import { type ComputedAccessor, state, watch } from './signals.ts';
+import { type ComputedAccessor, state, watchEffectInternal } from './signals.ts';
 
 declare function setTimeout(handler: () => void, timeout?: number): unknown;
 declare function clearTimeout(id: unknown): void;
@@ -43,7 +43,7 @@ export function debounced<T>(source: () => T, ms: number): DebouncedAccessor<T> 
     }
   };
 
-  const stop = watch(() => {
+  const stop = watchEffectInternal(() => {
     let v: T;
     try {
       v = source();

@@ -36,6 +36,11 @@ can request `tx` (`writeText` from `@purityjs/core/csr-runtime`) when a getter
 is known to produce only primitive text. Other slots can still require `sw`
 (`swapSlot`) in the same factory.
 
+In a client-only factory, set a child slot's `getters` entry to `false`
+only if its value is known to be non-callable. This emits a single `sw`
+write during setup. Leave an uncertain entry `undefined` so a getter
+returned at runtime still subscribes to its dependencies.
+
 Both linked client generators accept `bindingGroups` with `metadata: true`.
 Pass the same array of numeric IDs, indexed by interpolation, to creation and
 hydration. For example, `[1, 1, 2]` groups the first two reactive bindings

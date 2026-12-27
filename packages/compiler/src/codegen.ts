@@ -29,7 +29,7 @@ type ClientOptions = WithMetadata & {
   /** AOT may fold all bindings of a single element. Preserve its return type. */
   cloneElement?: boolean;
   /** Client AOT marks getters (true), primitive-only getters ('text') and
-   * initial string/number writes (false). Unknowns keep runtime dispatch. */
+   * one-time writes (false). Unknowns keep runtime dispatch. */
   getters?: readonly (boolean | 'text' | undefined)[];
   /** Optional build-time group ID per interpolation. Adjacent reactive
    * bindings with equal IDs share a watcher, in original evaluation order. */
@@ -296,8 +296,13 @@ function emitClient(ast: FragmentNode, ctx: Bindings): string {
   const html = buildHtml(singleRoot ? root : ast, slots);
 
   ctx.deps?.helpers.add('tmpl');
-  const bindCode = genPositionalBindings(slots, ctx);
-  const templatePrep = genTemplateCommentToTextConversion(slots, !!singleRoot);
+  const bindCode = genPositionalBindings(slots, '_r', ctx);
+  // Convert comment markers (adjacent text, expressions and table slots)
+  // to Text nodes before cloning. The instance can use the same paths.
+  const markers = slots.filter((slot) => slot.type === 'expr' && !slot.textPlaceholder);
+  const templatePrep = markers.length
+    ? genPositionalBindings(markers, singleRoot ? '_c.firstChild' : '_c')
+    : '';
   const prepArg = templatePrep ? `,function(_c){${templatePrep}}` : '';
   const singleArg = singleRoot ? ',1' : prepArg ? ',0' : '';
 
@@ -307,28 +312,6 @@ function emitClient(ast: FragmentNode, ctx: Bindings): string {
   // only validated names through JSON.stringify and bracket notation.
   const init = `var _t=__purity_tmpl__(${jsString(html)}${singleArg}${prepArg});`;
   return withGroupHelper(ctx, `function(_v,_w,_d){var _r=_t();${bindCode}return _r;}`, init);
-}
-
-// One-time template prep: convert each comment placeholder (used for
-// expression slots that have a text/expression sibling, where the parser
-// would coalesce) into an empty Text node inside `_c` (`_t.content`). After this,
-// every reactive expression slot — text-placeholder OR comment-placeholder
-// — is a Text node when cloned, so the per-row binding code never has to
-// createTextNode + replaceWith. For a 10k-row table with two such slots
-// per row, that's 40k DOM ops eliminated (the cost paid is two replaceWith
-// calls once at first template instantiation).
-function genTemplateCommentToTextConversion(slots: Slot[], singleRoot = false): string {
-  const stmts: string[] = [];
-  for (const slot of slots) {
-    if (slot.type !== 'expr' || slot.textPlaceholder) continue;
-    const id = bindVarCounter++;
-    let nav = singleRoot ? '_c.firstChild' : '_c';
-    for (const step of slot.path) nav += navigationStep(step);
-    stmts.push(
-      `var _cs${id}=${nav};_cs${id}.parentNode.replaceChild(document.createTextNode(''),_cs${id});`,
-    );
-  }
-  return stmts.join('');
 }
 
 // ---------------------------------------------------------------------------
@@ -918,8 +901,8 @@ function emitChildrenHtml(
 // instantiation time.
 //
 // Tradeoff: when a downstream signal changes, the body of the shared watch
-// re-runs all reactive lines (gated by per-line `_f*` booleans frozen at
-// setup), so every accessor is called again. Attribute and property bindings
+// re-runs all reactive lines guarded at setup, so every accessor is
+// called again. Attribute and property bindings
 // keep their last value (`_l*`, CQ-03) and skip unchanged writes; text slots
 // skip unchanged writes in swapSlot (CQ-04). AOT can delimit independent
 // runs when unrelated fields would otherwise invalidate one another.
@@ -943,17 +926,18 @@ const GROUP_BINDING_HELPER =
   "e.addEventListener('change',()=>{var a=[...v[i]()],j=a.indexOf(e.value);" +
   'if(e.checked){if(j===-1)a.push(e.value)}else if(j!==-1)a.splice(j,1);v[i](a)});}}';
 
-function genPositionalBindings(slots: Slot[], ctx: Bindings): string {
-  const { deps } = ctx;
-  // Locate every slot before a binding can replace a placeholder with nodes.
-  const navigationParts: string[] = [];
+// Both prototype preparation and instance binding locate every target
+// before any replacement. Only materialize a shared prefix at a fork.
+function genPositionalBindings(slots: Slot[], root: string, ctx?: Bindings): string {
+  let setup = '';
+  let conversions = '';
   const sharedPaths = new Map<string, string>();
   for (const [index, slot] of slots.entries()) {
     // Slots follow DOM order. All paths sharing a prefix are consecutive, so
     // one lookahead is enough to decide whether to cache a traversal step.
     const next = slots[index + 1]?.path;
     let prefix = '';
-    let nodeVar = '_r';
+    let nodeVar = root;
     for (const step of slot.path) {
       prefix += step;
       const cached = sharedPaths.get(prefix);
@@ -962,51 +946,53 @@ function genPositionalBindings(slots: Slot[], ctx: Bindings): string {
         continue;
       }
       nodeVar += navigationStep(step);
-      if (prefix === slot.path || next?.startsWith(prefix)) {
+      if (
+        prefix === slot.path ||
+        (next?.startsWith(prefix) && next[prefix.length] !== slot.path[prefix.length])
+      ) {
         const local = `_n${bindVarCounter++}`;
-        navigationParts.push(`var ${local}=${nodeVar};`);
+        setup += `var ${local}=${nodeVar};`;
         sharedPaths.set(prefix, local);
         nodeVar = local;
       }
     }
 
-    if (slot.type === 'expr') {
+    if (!ctx) {
+      // replaceWith converts a string to a Text node, even when empty.
+      conversions += `${nodeVar}.replaceWith('');`;
+    } else if (slot.type === 'expr') {
       addExpression(ctx, nodeVar, slot.index);
     } else if (slot.type === 'raw') {
       ctx.setup.push(
-        rawContentBinding(nodeVar, slot.children, (i) => `_d?_d(_v[${i}]):_v[${i}]`, false, deps),
+        rawContentBinding(
+          nodeVar,
+          slot.children,
+          (i) => `_d?_d(_v[${i}]):_v[${i}]`,
+          false,
+          ctx.deps,
+        ),
       );
     } else {
       for (const attr of slot.attrs) addAttribute(ctx, nodeVar, attr, slot.tag);
     }
   }
-  return navigationParts.join('') + finishBindings(ctx);
+  return setup + (ctx ? finishBindings(ctx) : conversions);
 }
 
 // ---------------------------------------------------------------------------
 // Expression binding — substitute the placeholder with dynamic content.
 //
-// When `textPlaceholder` is true the slot is already a Text node (the
-// EXPR_PLACEHOLDER zero-width space) so the reactive-text case can keep it
-// in place and just write .data — saves a createTextNode + replaceWith per
-// expression vs the comment-placeholder path. When false (expression has a
-// text/expression sibling that would coalesce in the parser), we keep the
-// old comment-placeholder behavior.
+// Simple factories create Text nodes directly. Cloned templates use either
+// a zero-width space or a comment converted to Text during preparation.
+// Both paths can update text in place or replace it with a subtree.
 // ---------------------------------------------------------------------------
 
 function addExpression(ctx: Bindings, slotVar: string, index: number, createdText = false): void {
-  // The slot is always a Text node by the time the per-row factory runs:
-  // - textPlaceholder=true: ZWSP text node stamped directly in the HTML.
-  // - textPlaceholder=false: was a comment in the HTML, but converted to a
-  //   Text node once at module init by genTemplateCommentToTextConversion.
-  // So the setup is the same in both cases: function values keep the text
-  // node and let the reactive watch write .data; Node/Array values do a
-  // single replaceWith.
   const id = bindVarCounter++;
   const xv = `_xv${id}`;
   const tn = `_tn${id}`;
   const getter = ctx.getters?.[index];
-  const fl = getter ? '' : `_f${id}`;
+  const fl = getter ? '' : xv;
   const val = `_v[${index}]`;
 
   // Only JIT and hydratable factories accept an optional deferred inflater.
@@ -1015,9 +1001,15 @@ function addExpression(ctx: Bindings, slotVar: string, index: number, createdTex
   // primitive result is coerced here, never a Node, array or user object.
   const text = createdText && getter === 'text';
   ctx.deps?.helpers.add(text ? 'tx' : 'sw');
+  if (getter === false) {
+    ctx.setup.push(`__purity_sw__(${slotVar},${val});`);
+    return;
+  }
+  // Retain only callable values in the watch closure. Its guard is the
+  // getter itself, so static children need neither a flag nor a retained value.
   const setup =
     `var ${xv}=${read},${tn}=${slotVar};` +
-    (fl ? `var ${fl}=typeof ${xv}==='function';if(!${fl})__purity_sw__(${tn},${xv});` : '');
+    (fl ? `if(typeof ${xv}!=='function'){__purity_sw__(${tn},${xv});${xv}=0}` : '');
   const reactive = text ? `__purity_tx__(${tn},${xv}());` : slotUpdate(xv, tn);
   addBinding(ctx, index, { setup, reactive, flag: fl });
 }

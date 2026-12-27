@@ -421,8 +421,6 @@ export function component<
           ctx.nodes = [result];
         }
 
-        ctx._isMounted = true;
-
         scheduleMountCallbacks(ctx);
       }
 
@@ -490,7 +488,6 @@ export function component<
       ctx.nodes = [result];
     }
 
-    ctx._isMounted = true;
     scheduleMountCallbacks(ctx);
 
     return result;

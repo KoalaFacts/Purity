@@ -152,8 +152,6 @@ export function hydrate(container: Element, component: ComponentFn): MountResult
   for (const s of scripts) s.remove();
   ctx.nodes = Array.from(container.childNodes);
   hydrationRevision++;
-  ctx._isMounted = true;
-
   scheduleMountCallbacks(ctx);
 
   return { unmount: () => unmountContext(ctx) };

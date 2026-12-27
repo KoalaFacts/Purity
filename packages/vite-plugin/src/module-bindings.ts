@@ -41,7 +41,7 @@ function importsOf(program: Program) {
 interface Scope {
   type: string;
   parent?: Scope;
-  // Null shadows a name without proving an immutable initializer.
+  // Null shadows a name without a candidate initializer or function body.
   bindings?: Map<string, Expression | null>;
 }
 
@@ -57,7 +57,7 @@ function scalarCall(call: CallExpression) {
   );
 }
 
-// Lists and text use one module walk. Resolve after traversal so even a
+// Lists and child expressions use one module walk. Resolve after traversal so even a
 // later declaration shadows a candidate.
 export function analyzeBindings(
   program: Program,
@@ -119,7 +119,10 @@ export function analyzeBindings(
     }
   }
   function params(fn: Fn | ArrowFunctionExpression) {
-    if (fn.type === 'FunctionDeclaration') bind(fn.id);
+    if (fn.type === 'FunctionDeclaration') {
+      bind(fn.id, scope, fn);
+      if (children && fn.id) safe.add(fn.id.start);
+    }
     enter(fn);
     if (fn.type === 'FunctionExpression') bind(fn.id);
     for (const param of fn.params) bind(param);
@@ -130,16 +133,20 @@ export function analyzeBindings(
   const candidates: CallExpression[] = [];
   let importedString = false;
   let unsupported = false;
-  // Unaccounted references disqualify a state, even a shorthand export
-  // or an unrelated use of the same spelling in another scope.
+  // Unaccounted references disqualify a state or writable function,
+  // even an unrelated use of the same spelling in another scope.
   const localState = text && helpers.has('state');
-  const safe = new Set(slots.map((slot) => slot.start));
+  const children = text && slots.some((expr) => expr.type === 'CallExpression');
+  const safe = new Set(
+    slots.filter((slot) => slot.type === 'Identifier').map((slot) => slot.start),
+  );
   const escaped = new Set<string>();
+  const unsafeWrites = new Set<string>();
   let dynamic = false;
   new Visitor({
     Identifier(id) {
       if (text) locate(id);
-      if (!localState) return;
+      if (!localState && !children) return;
       if (id.name === 'eval') dynamic = true;
       if (!safe.has(id.start)) escaped.add(id.name);
     },
@@ -221,7 +228,8 @@ export function analyzeBindings(
     CallExpression(call) {
       if (call.callee.type !== 'Identifier' || call.optional) return;
       locate(call);
-      if (localState && scalarCall(call)) safe.add(call.callee.start);
+      if (localState || children) safe.add(call.callee.start);
+      if (localState && !scalarCall(call)) unsafeWrites.add(call.callee.name);
       const helper = imports.get(call.callee.name);
       if (
         (select && helper === 'list') ||
@@ -291,15 +299,58 @@ export function analyzeBindings(
     if (init.arguments.length !== 1 || arg.type === 'SpreadElement') return false;
     const helper = importedCall(init);
     if (helper === 'compute') return getterKind(arg) === 'text';
-    return helper === 'state' && !dynamic && !escaped.has(expr.name) && primitiveResult(arg);
+    return (
+      helper === 'state' &&
+      !dynamic &&
+      !escaped.has(expr.name) &&
+      !unsafeWrites.has(expr.name) &&
+      primitiveResult(arg)
+    );
   }
-  const textSlots = new Set<number>();
+  // A local function declaration is writable. Only trust a direct call
+  // when no other reference could replace it, including via destructuring.
+  function isChild(expr: Expression) {
+    if (expr.type === 'TaggedTemplateExpression')
+      return expr.tag.type === 'Identifier' && expr.tag.name === 'html';
+    if (expr.type !== 'CallExpression' || expr.callee.type !== 'Identifier' || dynamic)
+      return false;
+    const name = expr.callee.name;
+    const fn = initializer(name, expr.start);
+    if (
+      !fn ||
+      !(
+        fn.type === 'FunctionDeclaration' ||
+        fn.type === 'FunctionExpression' ||
+        fn.type === 'ArrowFunctionExpression'
+      ) ||
+      fn.async ||
+      fn.generator ||
+      !fn.body ||
+      (fn.type === 'FunctionDeclaration' && escaped.has(name))
+    )
+      return false;
+    let body = fn.body;
+    if (body.type === 'BlockStatement') {
+      const [stmt] = body.body;
+      if (body.body.length !== 1 || stmt.type !== 'ReturnStatement' || !stmt.argument) return false;
+      body = stmt.argument;
+    }
+    return (
+      body.type === 'TaggedTemplateExpression' &&
+      body.tag.type === 'Identifier' &&
+      body.tag.name === 'html' &&
+      !shadowed('html', body.start)
+    );
+  }
+  const slotKinds = new Map<number, 'text' | false>();
   if (text) {
     for (const slot of slots) {
-      if (!shadowed('html', slot.start) && scalar(slot)) textSlots.add(slot.start);
+      if (shadowed('html', slot.start)) continue;
+      if (isChild(slot)) slotKinds.set(slot.start, false);
+      else if (scalar(slot)) slotKinds.set(slot.start, 'text');
     }
   }
-  return { imports, shadowed, fromState, importedString, candidates, select, textSlots };
+  return { imports, shadowed, fromState, importedString, candidates, select, slotKinds };
 }
 
 export type ModuleBindings = NonNullable<ReturnType<typeof analyzeBindings>>;

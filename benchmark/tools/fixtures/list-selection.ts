@@ -23,6 +23,7 @@ function createList(root: HTMLElement, size: number) {
       list('li', rows, {
         key: (r) => r.id,
         text: (r) => r.name,
+        style: () => 'height: 20px;',
         class: (r) => (selected() === r.id ? 'active' : ''),
       }),
     root,
@@ -34,7 +35,7 @@ function createList(root: HTMLElement, size: number) {
       ids = labels = 0;
       return result;
     },
-    reorder: () => rows(([first, second]) => [second, first]),
+    reorder: () => rows(([first, second, ...rest]) => [second, first, ...rest]),
     dispose: () => app.unmount(),
   };
 }

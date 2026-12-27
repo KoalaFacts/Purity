@@ -159,7 +159,7 @@ The [production check](../../benchmark/tools/keyed-selection.ts) builds each fix
 | Fixture                                                               | Baseline reads    | Indexed reads    | Baseline class writes | Indexed class writes |
 | --------------------------------------------------------------------- | ----------------- | ---------------- | --------------------: | -------------------: |
 | [Keyed table](../../benchmark/tools/fixtures/keyed-selection.ts)      | 2N IDs, N labels  | 0 IDs, 0 labels  |                     2 |                    2 |
-| [Standalone list](../../benchmark/tools/fixtures/list-selection.ts)   | 2N IDs, N labels  | 0 IDs, 0 labels  |                     N |                    2 |
+| [Standalone list](../../benchmark/tools/fixtures/list-selection.ts)   | 2N IDs, N labels  | 0 IDs, 0 labels  |                     2 |                    2 |
 | [Identity keys](../../benchmark/tools/fixtures/identity-selection.ts) | N selected values | 1 selected value |                     2 |                    2 |
 
 The identity probe counts reads with a test-only proxy applied after AOT. The other two fixtures use counters on data properties. Unrelated row getters in section 5 contain statements that prevent this optimization. Their previous measurements remain useful for applications with opaque getters.
@@ -429,6 +429,61 @@ from 608.8 to 691.9 ms in one run and from 696.7 to 645.0 ms in the next.
 Swapping rows took longer in both layout runs (75.6 → 91.2 ms and
 86.9 → 91.8 ms). Paint was excluded. The repeatable result here is the
 reduction in shipped JavaScript. These timings do not establish a speedup.
+
+## 18. Reduce structural work and measure layout separately
+
+**SV2-008, SV2-015.** Compared with `6ba6e12`, the [keyed reconciler](../../packages/core/src/control.ts)
+can find rows by their position relative to either end of the previous array.
+The [10,000-key regression](../../packages/core/tests/each-reconcile.test.ts)
+counts 2 map lookups instead of 10,000 when swapping indices 1 and 998, then
+0 instead of 9,999 when deleting index 998. Key extraction and retained row
+updates still visit the input. The renderer records original offsets only
+after a duplicate and marks the longest increasing subsequence within the
+changed interval. Retained empty rows still separate insertion runs.
+
+The [selection check](../../benchmark/tools/keyed-selection.ts) now swaps the
+first two rows of a styled `list()` while keeping all 10,000 mounted. With
+indexing disabled, selection used to rewrite every class. It now writes two.
+Reordering writes zero class or style attributes in all four compiler modes.
+The [native row tests](../../packages/core/tests/list.test.ts) also cover
+external edits, removed attributes and custom element callbacks.
+
+### Cost of swapping two styled list items
+
+Run `node benchmark/tools/dynamic-rows.ts --list --save before.js` with
+the previous core build, then `node benchmark/tools/dynamic-rows.ts --list --before before.js`
+with the new one. Keep the fixture and compiler identical. The production
+fixture uses `height: 20px;` on every row. It checks node identity, selection,
+200,000 px total height and teardown. Each run used nine alternating pairs
+after warmup in Chromium 159.0.8154.6. The flush ends after the reactive
+microtask. The layout interval covers a synchronous height read including
+pending style work. Timers exclude paint. Each median is independent.
+
+| Run |  Flush (ms) | Layout (ms) |  Total (ms) |
+| --- | ----------: | ----------: | ----------: |
+| 1   | 29.5 → 34.2 |  25.8 → 5.0 | 58.2 → 40.5 |
+| 2   | 24.8 → 45.4 |  27.8 → 6.6 | 54.9 → 50.5 |
+
+Reading the live declarations costs time. Both runs spent less time in
+layout and finished sooner. The fixture grew from 4,559 to 4,600 B gzip.
+The `each` runtime grew from 2,496 to 2,508 B gzip and from 2,285 to 2,295 B
+Brotli. All size limits stayed in place.
+
+### Full four-column table
+
+The original fixture keeps the browser's default table layout. At 10,000
+rows, swapping took 5.1 → 4.4 ms and deleting took 3.2 → 2.9 ms without a
+forced layout. With `--layout` the two runs disagreed. Swapping took
+53.2 → 76.4 ms and 95.1 → 81.9 ms. Deleting took 63.7 → 75.7 ms and
+93.6 → 76.7 ms. Creation took 439.7 → 467.6 ms and 534.5 → 570.2 ms.
+The app grew from 6,592 to 6,597 B gzip.
+
+The separate `--columns` experiment changes only `table-layout` between
+`auto` and `fixed`. It verifies equal table heights and column widths and
+checks for wrapped or overflowing labels. Swaps took 47.8 → 41.7 ms in
+one run and 45.1 → 47.6 ms in another. Neither experiment establishes a
+consistent table layout improvement. Purity leaves column sizing and the
+choice of windowing to the application.
 
 ## Limits
 

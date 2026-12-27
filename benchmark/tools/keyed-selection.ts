@@ -100,7 +100,7 @@ async function checkList(
       const observer = new MutationObserver((records) => {
         writes += records.length;
       });
-      observer.observe(list.root, { subtree: true, attributeFilter: ['class'] });
+      observer.observe(list.root, { subtree: true, attributeFilter: ['class', 'style'] });
       list.counts();
       list.select(2);
       await Promise.resolve();
@@ -109,10 +109,14 @@ async function checkList(
         writes: writes + observer.takeRecords().length,
         active: list.active(),
       };
-      observer.disconnect();
+      writes = 0;
       list.reorder();
       await Promise.resolve();
+      const reorderWrites = writes + observer.takeRecords().length;
+      observer.disconnect();
       const reordered =
+        (api !== 'createList' || (second as HTMLElement).style.height === '20px') &&
+        list.root.children.length === (api === 'createList' ? size : 2) &&
         list.root.children[0] === second &&
         list.root.children[1] === first &&
         second.className === 'active';
@@ -137,7 +141,17 @@ async function checkList(
       await Promise.resolve();
       const released = { ...sibling.counts(), writes: writes + observer.takeRecords().length };
       observer.disconnect();
-      return { mounted, initial, change, reordered, both, survivor, staleWrites, released };
+      return {
+        mounted,
+        initial,
+        change,
+        reordered,
+        reorderWrites,
+        both,
+        survivor,
+        staleWrites,
+        released,
+      };
     },
     { api, size },
   );
@@ -149,12 +163,15 @@ async function checkList(
       ? {
           ids: optimized ? 0 : 2 * size,
           labels: optimized ? 0 : size,
-          writes: optimized ? 2 : size,
+          // The generic path still evaluates every getter, but only the
+          // previously selected row and the new selection need a write.
+          writes: 2,
           active: ['2'],
         }
       : { reads: optimized ? 1 : size, writes: 2, active: ['2'] },
   );
   assert(run.reordered);
+  assert.equal(run.reorderWrites, 0);
   assert.deepEqual(run.both, [['1'], ['1']]);
   assert.deepEqual(run.survivor, ['2']);
   assert.equal(run.staleWrites, 0);

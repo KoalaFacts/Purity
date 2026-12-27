@@ -542,6 +542,14 @@ only rows inside the changed range (fewest moves, via `moveBefore` where the
 browser has it). Keys must be unique; a repeated key renders only its first
 occurrence and logs a warning.
 
+For native rows, `list()` skips an unchanged `class` and can skip a simple
+inline `style` when both the live attribute and the browser's `cssText` match
+the getter exactly (for example, `'height: 20px;'`). It still runs the
+getters during a reorder and repairs missing or edited attributes. An
+attribute observer can therefore see fewer writes. Custom elements still
+receive repeated assignments, and styles containing functions such as
+`url()` are reapplied.
+
 The default Purity Vite transform can reuse this index when an `each()`
 row compares a selected state with its key, for example
 `class=${() => selected() === item().id ? 'active' : ''}` with `row => row.id`.

@@ -18,6 +18,68 @@ const firstOccurrence = (ids: number[]) => [...new Set(ids)];
 // CQ-01: keyed reconcile trims the common head/tail and diffs only the changed
 // window; CQ-02: owner node lists are rewritten only when rows change.
 describe('each() keyed reconcile — window diff (CQ-01)', () => {
+  it('looks up only displaced keys and preserves the original input indices after duplicates', () => {
+    const index = new Map<unknown, KeyedEntry>();
+    const rows: EachState<number, KeyedEntry> = { keyToEntry: index, entries: [], keys: [] };
+    const host = document.createElement('div');
+    const marker = host.appendChild(document.createComment('end'));
+    const updates: number[] = [];
+    const ops: RowOps<number, KeyedEntry> = {
+      create: () => ({ nodes: [], _o: 0 }),
+      update(entry, item, position) {
+        if (entry !== original[item]) throw Error('Wrong row identity');
+        updates.push(position);
+      },
+      release() {},
+    };
+    const render = (items: number[]) => reconcileEach(rows, items, host, marker, (n) => n, ops);
+    const keys = Array.from({ length: 10000 }, (_, i) => i);
+    render(keys);
+    const original = rows.entries.slice();
+    const lookup = vi.spyOn(index, 'get');
+    [keys[1], keys[998]] = [keys[998], keys[1]];
+    render(keys);
+    expect(lookup).toHaveBeenCalledTimes(2);
+    expect(updates).toHaveLength(10000);
+    lookup.mockClear();
+    updates.length = 0;
+    keys.splice(998, 1);
+    render(keys);
+    expect(lookup).not.toHaveBeenCalled();
+    expect(updates).toHaveLength(9999);
+    expect(rows.entries.every((entry, i) => entry._o === i + 1)).toBe(true);
+
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    try {
+      updates.length = 0;
+      render([0, 998, 0, 2, 2, 3]);
+      expect(updates).toEqual([0, 1, 3, 5]);
+      expect(warn).toHaveBeenCalledTimes(2);
+    } finally {
+      warn.mockRestore();
+    }
+  });
+
+  it('distinguishes undefined keys from out-of-range positions and reuses NaN keys', async () => {
+    const rows = state<(number | undefined)[]>([NaN]);
+    const host = document.createElement('div');
+    const app = mount(() => each(rows, (item) => String(item())), host);
+    const nan = host.firstChild;
+    try {
+      rows([undefined, NaN]);
+      await tick();
+      const missing = host.firstChild;
+      expect(host.textContent).toBe('undefinedNaN');
+      expect(host.childNodes[1]).toBe(nan);
+      rows([NaN, 1, undefined]);
+      await tick();
+      expect(host.firstChild).toBe(nan);
+      expect(host.childNodes[2]).toBe(missing);
+    } finally {
+      app.unmount();
+    }
+  });
+
   it('preserves the key index across moves and rolls back staged rows on errors', () => {
     const index = new Map<unknown, KeyedEntry>();
     const rows: EachState<number, KeyedEntry> = { keyToEntry: index, entries: [], keys: [] };
@@ -110,17 +172,18 @@ describe('each() keyed reconcile — window diff (CQ-01)', () => {
       }) as DocumentFragment,
     );
     const before = Array.from(host.children);
-    const observer = new MutationObserver(() => {});
+    const records: MutationRecord[] = [];
+    const observer = new MutationObserver((batch) => records.push(...batch));
     observer.observe(host, { childList: true });
     const swapped = ids.slice();
     swapped[1] = 998;
     swapped[998] = 1;
     items(swapped);
     await tick();
-    const records = observer.takeRecords();
+    records.push(...observer.takeRecords());
     observer.disconnect();
     const removed = records.reduce((n, r) => n + r.removedNodes.length, 0);
-    expect(removed).toBeLessThanOrEqual(2);
+    expect(removed).toBe(2);
     const after = Array.from(host.children);
     expect(after[1]).toBe(before[998]);
     expect(after[998]).toBe(before[1]);
@@ -138,11 +201,12 @@ describe('each() keyed reconcile — window diff (CQ-01)', () => {
       }) as DocumentFragment,
     );
     const [one, two, three, four] = Array.from(host.children);
-    const observer = new MutationObserver(() => {});
+    const records: MutationRecord[] = [];
+    const observer = new MutationObserver((batch) => records.push(...batch));
     observer.observe(host, { childList: true });
     items([1, 2, 7, 8, 3, 4]);
     await tick();
-    const records = observer.takeRecords();
+    records.push(...observer.takeRecords());
     observer.disconnect();
     expect(records.reduce((n, r) => n + r.removedNodes.length, 0)).toBe(0);
     expect(host.textContent).toBe('127834');
@@ -321,6 +385,31 @@ describe('each() nested as a row root of another each() — row node list (CQ-02
 });
 
 describe('each() window anchor with empty rows in the retained tail', () => {
+  it('keeps insertions on either side of a retained empty row in source order', async () => {
+    const items = state([2]);
+    const host = document.createElement('div');
+    const app = mount(
+      () =>
+        each(items, (item) => (item() === 2 ? document.createDocumentFragment() : String(item()))),
+      host,
+    );
+    // A retained row separates the two insertion runs even when it has
+    // no nodes. Connecting both runs at once would reverse callback order.
+    const inserted: string[] = [];
+    const observer = new MutationObserver((records) => {
+      for (const record of records)
+        for (const node of record.addedNodes) inserted.push(node.textContent!);
+    });
+    observer.observe(host, { childList: true });
+    items([3, 2, 1]);
+    await tick();
+    observer.disconnect();
+    expect(inserted).toEqual(['1', '3']);
+    expect(host.textContent).toBe('31');
+    app.unmount();
+    expect(host.childNodes).toHaveLength(0);
+  });
+
   for (const suffix of [['E'], ['E', 'C']]) {
     it(`keeps a changed row before an empty tail row and a trailing sibling (tail ${suffix.join(',')})`, async () => {
       const items = state(['A', 'B', ...suffix]);

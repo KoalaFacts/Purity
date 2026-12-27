@@ -116,6 +116,12 @@ name in the module can also prevent specialization. Type assertions alone
 cannot prove a result. Hydration and runtime compilation keep their usual behavior.
 Use matching releases of the plugin, compiler and core for generated helpers.
 
+Strict client AOT also inserts a nested `html` template once when it is
+passed directly as a child or returned by a simple local function such as
+`` const badge = () => html`<b>${count}</b>` ``. The badge still updates when
+`count` changes. Only the parent skips the extra getter check. Mutable or
+unknown return values keep the general slot handling.
+
 ## Group updates by dependency
 
 For views with independent reactive fields, opt into `purity({ execution: 'js' })`.

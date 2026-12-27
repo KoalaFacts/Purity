@@ -9,6 +9,7 @@ describe('SV2-015 lean component ownership', () => {
     const ctx = new ComponentContext();
     const optionalFields = [
       'mounted',
+      '_queueMount',
       'destroyed',
       'errorHandlers',
       'children',

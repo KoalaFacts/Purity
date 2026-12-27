@@ -384,6 +384,52 @@ elsewhere can save less. With npm 12.0.2, the Vite plugin archive grew from
 The two CSR counter budgets allow 2,432 bytes
 gzip and 2,176 bytes Brotli each. See the [measurement guide](../../benchmark/bundle-size/README.md).
 
+## 17. Reduce shared work across application templates
+
+**SV2-008, SV2-012, SV2-015.** Strict client AOT recognizes nested templates
+and simple local functions that return a template. The parent inserts the
+result once. The child keeps its own effects, event handlers and owner.
+An unknown result can still be a live getter. Prototype preparation and
+instance binding share the same DOM path generator. Both locate all targets
+before replacing any of them.
+
+The mount dispatcher belongs to the component that registered a hook.
+Components without a hook allocate no queue. Plain mounts can omit the
+dispatcher even when other modules use signals. Effects and derived values
+share cleanup. Explicit watchers retain the last successful sample and
+allocate a fresh snapshot only for a tuple of sources.
+
+Compared with `3b4860c` using Node 24.22.1 and Vite package 8.3.8001,
+[18 independent production builds](../../benchmark/bundle-size/README.md#dashboard-and-benchmark-applications)
+each emitted one smaller JS chunk under both compression methods. These
+figures include application code. Each row measures a separate page.
+
+| Entry         | gzip before | gzip after | Brotli before | Brotli after |
+| ------------- | ----------: | ---------: | ------------: | -----------: |
+| Dashboard     |      10,259 |     10,201 |         9,286 |        9,226 |
+| Keyed rows    |       6,915 |      6,592 |         6,270 |        5,974 |
+| Cart          |       6,792 |      6,680 |         6,192 |        6,081 |
+| Master/detail |       7,315 |      7,269 |         6,634 |        6,583 |
+| Report        |      11,976 |     11,852 |        10,634 |       10,448 |
+| Virtual list  |       7,479 |      7,477 |         6,832 |        6,820 |
+
+Of the 17 standard profiles, 14 shrank in gzip. The three form profiles
+grew by 5, 8 and 7 bytes (runtime, AOT and CSR AOT). Retaining all core
+exports cost 14 extra gzip bytes. The full runtime went from 52,102 to
+52,060 gzip bytes. With npm 12.0.2 the build-time plugin archive measured
+127,135 bytes, about 1.4 kB above the previous measurement. The core,
+compiler and signals archives totaled 303,887 bytes. No size budgets changed.
+
+The [row benchmark](../../benchmark/tools/dynamic-rows.ts) compared the two
+production chunks in Chromium 159.0.8154.6. Each run used nine alternating
+pairs after warmup. At 10,000 rows, medians without forced layout were
+83.8 → 82.7 ms for creation, 3.1 → 3.4 ms for updates, 4.9 → 4.6 µs for
+selection and 13.5 → 14.1 ms for clearing. With `--layout`, creation changed
+from 608.8 to 691.9 ms in one run and from 696.7 to 645.0 ms in the next.
+Swapping rows took longer in both layout runs (75.6 → 91.2 ms and
+86.9 → 91.8 ms). Paint was excluded. The repeatable result here is the
+reduction in shipped JavaScript. These timings do not establish a speedup.
+
 ## Limits
 
 The scheduler and longest increasing subsequence strategy are unchanged. List reconciliation reuses the input offsets for the subsequence calculation and shares node replacement across slots, branches and lists. Further streaming optimizations depend on profiling. Event replay and a public selection API remain open design questions.

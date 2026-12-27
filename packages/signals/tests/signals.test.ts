@@ -352,6 +352,24 @@ describe('watch', () => {
     stop();
   });
 
+  it('distinguishes an undefined scalar sample from the initial subscription', async () => {
+    const source = state<number | undefined>(undefined);
+    const calls: unknown[] = [];
+    const stop = watch(source, (value, oldValue) => {
+      calls.push([value, oldValue]);
+    });
+    for (const value of [1, undefined, 2]) {
+      source.set(value);
+      await Promise.resolve();
+    }
+    stop();
+    expect(calls).toEqual([
+      [1, undefined],
+      [undefined, 1],
+      [2, undefined],
+    ]);
+  });
+
   it('evaluates each explicit tuple source once on subscription and retains initial values', async () => {
     const left = state(10);
     const right = state('a');
@@ -700,6 +718,20 @@ describe('watch re-entrancy guard', () => {
 });
 
 describe('watch dispose + cleanup', () => {
+  it('skips reevaluation when cleanup stops the watcher', async () => {
+    const source = state(0);
+    const calls: number[] = [];
+    const stop = watch(() => {
+      calls.push(source());
+      return () => stop();
+    });
+    source(1);
+    await Promise.resolve();
+    source(2);
+    await Promise.resolve();
+    expect(calls).toEqual([0]);
+  });
+
   it('runs cleanup function on dispose', async () => {
     const a = state(0);
     let cleanedUp = false;

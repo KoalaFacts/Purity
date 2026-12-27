@@ -63,6 +63,83 @@ async function bundle(source: string, hydratable = false) {
 }
 
 describe('production AOT template effects', () => {
+  it('only ships the mount queue when a component registers a hook', async () => {
+    const view = (hook: string) => `
+      import { html } from '@purityjs/core/jit';
+      import { mount, onMount } from '@purityjs/core';
+      export const start = (root, ready) => mount(() => {
+        ${hook}
+        return html\`<b>ready</b>\`;
+      }, root);
+    `;
+    const plain = await bundle(view(''));
+    const hooks = await bundle(view('onMount(ready);'));
+    expect(plain.code).not.toContain('queueMicrotask');
+    expect(hooks.code).toContain('queueMicrotask');
+    const host = document.createElement('div');
+    const ready = vi.fn(() => host.textContent);
+    const handle = hooks.app.start(host, ready);
+    expect(ready).not.toHaveBeenCalled();
+    await Promise.resolve();
+    expect(ready).toHaveReturnedWith('ready');
+    handle.unmount();
+    hooks.app.start(host, ready).unmount();
+    await Promise.resolve();
+    expect(ready).toHaveBeenCalledOnce();
+  }, 30000);
+
+  it('inserts adjacent children once while retaining their own effects and event handlers', async () => {
+    const { app, transformed } = await bundle(`
+      import { html } from '@purityjs/core/jit';
+      import { state, mount } from '@purityjs/core';
+      const count = state(0);
+      export let reads = 0;
+      function child(label) {
+        return html\`<button @click=\${() => count(n => n + 1)}>\${() => { reads++; return label + count(); }}</button>\`;
+      }
+      export const start = root => mount(() =>
+        html\`<main><div><!--keep-->\${child('A')}\${child('B')}\${html\`<b>end</b><i>!</i>\`}</div></main>\`, root);
+    `);
+    // One reactive write inside the child and three initial parent writes.
+    expect(transformed.match(/__purity_sw__\(/g)).toHaveLength(4);
+    expect(transformed.match(/\b_w\(/g)).toHaveLength(1);
+    expect(transformed).not.toContain('typeof ');
+    const host = document.createElement('div');
+    const handle = app.start(host);
+    const first = host.querySelector('button')!;
+    expect(host.textContent).toBe('A0B0end!');
+    expect(host.querySelector('div')!.firstChild!.nodeType).toBe(Node.COMMENT_NODE);
+    first.click();
+    await Promise.resolve();
+    expect(host.textContent).toBe('A1B1end!');
+    expect(host.querySelector('button')).toBe(first);
+    expect(app.reads).toBe(4);
+    handle.unmount();
+    first.click();
+    await Promise.resolve();
+    expect(app.reads).toBe(4);
+    expect(host.firstChild).toBeNull();
+  }, 30000);
+
+  it('observes a replacement factory returning a live getter', async () => {
+    const { app } = await bundle(`
+      import { html } from '@purityjs/core/jit';
+      import { state, mount } from '@purityjs/core';
+      export const value = state('before');
+      function child() { return html\`<b>initial</b>\` }
+      export const start = root => mount(() => html\`<p>\${child()}</p>\`, root);
+      child = () => value;
+    `);
+    const host = document.createElement('div');
+    const handle = app.start(host);
+    expect(host.textContent).toBe('before');
+    const replacement = document.createElement('span');
+    app.value(replacement);
+    await Promise.resolve();
+    expect(host.firstChild!.firstChild).toBe(replacement);
+    handle.unmount();
+  }, 30000);
+
   it('drops node replacement from a complete scalar-only counter bundle', async () => {
     const source = (kind: 'let' | 'const' | 'inline') => `
       import { html } from '@purityjs/core/jit';

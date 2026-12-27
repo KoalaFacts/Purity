@@ -18,6 +18,8 @@ let contextStack: Scope[] = [];
 
 export class ComponentContext implements Scope {
   declare mounted?: (() => void)[] | null;
+  /** @internal Installed by the renderer only when a mount hook is registered. */
+  declare _queueMount?: (ctx: ComponentContext) => void;
   declare destroyed?: (() => void)[] | null;
   declare errorHandlers?: ((err: unknown) => void)[] | null;
   declare disposers?: (() => void)[] | null;

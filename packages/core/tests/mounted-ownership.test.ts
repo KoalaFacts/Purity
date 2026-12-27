@@ -116,6 +116,25 @@ describe.each(modes)('mounted callback ownership: %s', (mode) => {
   });
 });
 
+it('dispatches hooks on the owner even when another copy of core commits the mount', async () => {
+  const ctx = new ComponentContext();
+  const mounted = vi.fn(() => expect(getCurrentContext()).toBe(ctx));
+  pushContext(ctx);
+  try {
+    onMount(mounted);
+  } finally {
+    popContext();
+  }
+  vi.resetModules();
+  const other = await import('../src/component.ts');
+  expect(other.scheduleMountCallbacks).not.toBe(scheduleMountCallbacks);
+  other.scheduleMountCallbacks(ctx);
+  expect(mounted).not.toHaveBeenCalled();
+  await tick();
+  expect(mounted).toHaveBeenCalledOnce();
+  expect(ctx.mounted).toBeNull();
+});
+
 it('releases mounted callback closures after an unhandled onMount error', () => {
   const queued: (() => void)[] = [];
   const scheduler = vi

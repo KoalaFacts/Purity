@@ -14,7 +14,7 @@ import {
   getCurrentContext,
   popContext,
   pushContext,
-  watch,
+  watchEffectInternal,
 } from '@purityjs/signals';
 import { detachNodes } from './control/nodes.ts';
 
@@ -52,6 +52,8 @@ export function onMount(fn: () => void): void {
   const ctx = getCurrentComponent();
   if (!ctx) return;
   if (!ctx._isMounted) {
+    // Keep the dispatcher with its owner across separately bundled renderers.
+    ctx._queueMount = queueMountCallbacks;
     addComponentCallback(ctx, (ctx.mounted ??= []), fn);
     return;
   }
@@ -71,9 +73,13 @@ export function onMount(fn: () => void): void {
   });
 }
 
-/** @internal Schedule mounted hooks under the component that owns their work. */
+/** @internal Commit the mount before scheduling hooks registered during render. */
 export function scheduleMountCallbacks(ctx: ComponentContext): void {
-  if (!ctx.mounted) return;
+  ctx._isMounted = true;
+  ctx._queueMount?.(ctx);
+}
+
+function queueMountCallbacks(ctx: ComponentContext): void {
   queueMicrotask(() => {
     const mounted = ctx.mounted;
     if (!mounted) return;
@@ -182,8 +188,6 @@ export function mount(component: ComponentFn, container: Element): MountResult {
     }
   }
 
-  ctx._isMounted = true;
-
   scheduleMountCallbacks(ctx);
 
   return { unmount: () => unmountContext(ctx) };
@@ -231,7 +235,7 @@ export function bindComponentState(name: string, accessor: () => unknown): void 
     }
   };
 
-  const dispose = watch(update);
+  const dispose = watchEffectInternal(update);
   const owner = getCurrentContext()!;
   (owner.disposers ??= []).push(() => {
     dispose();

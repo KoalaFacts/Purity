@@ -116,7 +116,6 @@ export function errorBoundary(view: () => unknown, fallback: ErrorFallback): Doc
   const show = (attempt: ComponentContext, content: unknown, skipInsert = false): void => {
     if (current === attempt) {
       if (!skipInsert) shownNodes = insertContent(content, end);
-      attempt._isMounted = true;
       scheduleMountCallbacks(attempt);
       return;
     }

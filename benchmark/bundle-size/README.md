@@ -42,6 +42,14 @@ button three times. Use `--out <file>` to save the JSON report. For a
 before-and-after comparison across revisions, match each fixture by source
 hash and keep the toolchain and settings fixed.
 
+## Dashboard and benchmark applications
+
+After building the packages, run `node benchmark/bundle-size/measure-apps.ts`
+from the repository root. Redirect stdout to save the JSON array. Each entry
+uses the default Purity plugin in an independent Vite production build.
+Compare raw, gzip and Brotli bytes for the single JavaScript chunk per app.
+`sourceHash` covers the entry file only. `hash` covers the emitted JavaScript.
+
 ## What is measured
 
 - **Package entries (budgeted):** the published runtime entries of core,

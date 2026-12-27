@@ -181,6 +181,44 @@ describe('extracted compiler', () => {
     expect(wrapper.innerHTML).toBe('<p>A1B2</p><p>3</p>');
   });
 
+  it('locates all markers before replacements and keeps non-getters out of updates', () => {
+    const ast = parse(['<main><p><!--keep-->A', '', 'B', '</p><aside>', '', '</aside></main>']);
+    const render = compile(generate(ast));
+    const calls: string[] = [];
+    let value: unknown = 'first';
+    const effects: Array<() => void> = [];
+    const watch = (effect: () => void) => {
+      effects.push(effect);
+      effect();
+    };
+    const stable = document.createElement('b');
+    const view = render(
+      [
+        stable,
+        () => value,
+        {
+          toString() {
+            calls.push('coerce');
+            return 'C';
+          },
+        },
+        null,
+        () => 'tail',
+      ],
+      watch,
+    ) as HTMLElement;
+    expect(view.innerHTML).toBe('<p><!--keep-->A<b></b>firstBC</p><aside>tail</aside>');
+    expect(effects).toHaveLength(1);
+    value = [document.createElement('i'), 'second'];
+    effects[0]();
+    expect(view.innerHTML).toBe('<p><!--keep-->A<b></b><i></i>secondBC</p><aside>tail</aside>');
+    expect(view.querySelector('b')).toBe(stable);
+    expect(calls).toEqual(['coerce']);
+    const clone = render(['1', '2', '3', '4', '5'], watch);
+    expect(clone.innerHTML).toBe('<p><!--keep-->A12B3</p><aside>45</aside>');
+    expect(effects).toHaveLength(1);
+  });
+
   it('uses the current value-array entry for shared group bindings', () => {
     const render = compile(
       generate(

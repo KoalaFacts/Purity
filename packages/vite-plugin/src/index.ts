@@ -31,6 +31,7 @@ import {
 } from '@purityjs/compiler';
 import { devtoolsClientSource } from './devtools-client.ts';
 import { KernelLinker, planBindings } from './execution.ts';
+import { refineFilters } from './incremental-filter.ts';
 import { keyedSelections, type KeyedList, type KeyedRow, type WindowHost } from './keyed-class.ts';
 import { analyzeBindings, type ModuleBindings } from './module-bindings.ts';
 import { bindingTarget, foldStaticBindings, getterKind } from './static-bindings.ts';
@@ -261,6 +262,8 @@ export interface RoutesOptions {
  * Configuration options for the Purity Vite plugin.
  */
 export interface PurityPluginOptions {
+  /** Refine simple searches on frozen snapshots in strict client builds. Default true. */
+  incrementalFilter?: boolean | undefined;
   /** Reuse the row index for statically proven selection changes. Default true. */
   keyedSelection?: boolean | undefined;
   /** Window eligible keyed each() rows under data-purity-window in strict
@@ -336,6 +339,7 @@ export function purity(options?: PurityPluginOptions) {
   const strictAot = options?.strictAot !== false;
   const stripServerModules = options?.stripServerModules !== false;
   const settings: TransformSettings = {
+    incrementalFilter: options?.incrementalFilter !== false,
     keyedSelection: options?.keyedSelection !== false,
     windowedEach: options?.windowedEach === true,
     execution: options?.execution,
@@ -505,6 +509,7 @@ export function purity(options?: PurityPluginOptions) {
 
 /** Options shared by every `transform` call of one plugin instance. */
 interface TransformSettings {
+  incrementalFilter: boolean;
   keyedSelection: boolean;
   windowedEach: boolean;
   execution: PurityPluginOptions['execution'];
@@ -683,11 +688,20 @@ function transformModule(
     }
   }
 
-  // list() also works in modules without tagged templates. Keep unrelated
+  // List and filter optimizations also work without tagged templates. Keep unrelated
   // modules off the module parser's path.
   const keyedSelection = !ssr && settings.keyedSelection;
+  const filters =
+    settings.incrementalFilter &&
+    strictAot &&
+    !ssr &&
+    !hydratable &&
+    workingCode.includes('filter') &&
+    workingCode.includes('freeze') &&
+    workingCode.includes('@purityjs/');
   if (
     !workingCode.includes('html`') &&
+    !filters &&
     !(keyedSelection && workingCode.includes('@purityjs/core') && /\blist\b/.test(workingCode))
   ) {
     if (!rewritten) return null;
@@ -713,6 +727,7 @@ function transformModule(
       !hydratable &&
       !ssr &&
       workingCode.includes('data-purity-window'),
+    filters,
   );
 
   // Surface compile failures: prefer the Rollup/Vite plugin context
@@ -1921,6 +1936,7 @@ function compileTemplates(
   execution?: PurityPluginOptions['execution'],
   keyedSelection = false,
   windowedEach = false,
+  filters = false,
 ): CompileResult {
   const warnings: string[] = [];
   const lineStarts = buildLineStarts(source);
@@ -1944,9 +1960,10 @@ function compileTemplates(
   const nodes = collectHtmlTemplates(program);
   // Identifiers may be spelled with Unicode escapes (`__purity_tpl_0`), so
   // look for the prefix in the source with escapes decoded.
-  const decoded = source.replace(/\\u\{([0-9a-fA-F]+)\}|\\u([0-9a-fA-F]{4})/g, (_, a, b) =>
-    String.fromCodePoint(parseInt(a ?? b, 16)),
-  );
+  const decoded = source.replace(/\\u\{([0-9a-fA-F]+)\}|\\u([0-9a-fA-F]{4})/g, (raw, a, b) => {
+    const point = parseInt(a ?? b, 16);
+    return point <= 0x10ffff ? String.fromCodePoint(point) : raw;
+  });
   let prefix = '__purity';
   for (let n = 0; decoded.includes(`${prefix}_`); n++) prefix = `__purity${n}`;
   // Kernels live at module scope. Conservatively skip lowering for any
@@ -1962,8 +1979,8 @@ function compileTemplates(
   const hosts = windowedEach ? windowHosts(nodes) : undefined;
   const slots = !ssr && !hydratable && strictAot ? childCandidates(nodes) : [];
   const bindings =
-    keyedSelection || hosts?.size || slots.length
-      ? analyzeBindings(program, keyedSelection, !!hosts?.size, slots)
+    filters || keyedSelection || hosts?.size || slots.length
+      ? analyzeBindings(program, keyedSelection, !!hosts?.size, slots, filters)
       : undefined;
   const ctx: CompileContext = {
     hoists: [],
@@ -1999,7 +2016,9 @@ function compileTemplates(
     lastEnd = node.end;
   }
 
-  if (ctx.compiled === 0 && !ctx.indexed) {
+  const beforeFilters = edits.length;
+  if (bindings?.computes.length) refineFilters(bindings, source, prefix, edits, ctx.hoists);
+  if (ctx.compiled === 0 && !ctx.indexed && edits.length === beforeFilters) {
     return { changed: false, code: source, map: null, warnings };
   }
 

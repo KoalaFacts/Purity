@@ -15,7 +15,10 @@ a shipment. Saving updates the order in memory. Reloading resets everything.
 - The Vite plugin enables `windowedEach` for the marked table body. Rows have
   a fixed 60 px stride. Only a window of rows is mounted, so use the search
   field to find offscreen orders. Ordinary lists keep their default behavior.
-- Search scans the local dataset. A scan updates one shipment's status
+- Search uses [incremental filtering](../../packages/vite-plugin/README.md#search-and-filter-a-stable-snapshot)
+  on a frozen snapshot. Try typing `darwin`, pressing Backspace and switching
+  delivery services. The first query scans all orders. Refinements reuse
+  earlier matches and the service groups. A scan updates one shipment's status
   without recomputing the filter. The editor stays outside the window, so
   removing a row keeps the text selection and focus intact while typing.
 - [The order model](./src/orders/orders.ts) creates a status signal on first
@@ -64,8 +67,40 @@ Each frame starts a synthetic click and checks the highlighted row and
 details. Timing includes the reactive flush and layout, excludes paint and
 has no pass threshold.
 
-Local evidence for SV2-008 and SV2-015 compares two production builds of
-this example. Both use the same row-local `isSelected()` and explicit
+#### Incremental search
+
+SV2-008 and SV2-015 local Chromium results at 1280 × 800. All three
+production builds initially mounted 15 rows. The middle column isolates
+the data-model change by disabling `incrementalFilter` on the same frozen
+snapshot as the last column.
+
+| Metric                                       | Original desk at `47d1a63` | Frozen, off | Frozen, on |
+| -------------------------------------------- | -------------------------: | ----------: | ---------: |
+| First query through layout                   |                     9.5 ms |      9.9 ms |    11.1 ms |
+| Ten refinements and deletions through layout |                    36.1 ms |     47.1 ms |    28.4 ms |
+| Five service changes through layout          |                    46.5 ms |     48.0 ms |    38.0 ms |
+| All 18 inputs through layout                 |                   108.7 ms |    113.2 ms |    89.4 ms |
+| JS heap after the sequence and forced GC     |                    3.75 MB |     3.92 MB |    3.99 MB |
+| Initial JS, gzip level 9 per file            |                   12,361 B |    12,365 B |   12,716 B |
+
+One warm-up and seven rounds in alternating order, with scans paused.
+Each page started cold. Type `darwin` one letter at a time, delete back to
+empty, then select Priority, Express, Standard, Priority, Express and all
+services. Each synthetic input ran on a new frame. Each measurement includes
+dispatch, a microtask and a synchronous layout read, excluding paint.
+The table reports medians of per-page sums. The first query builds the
+groups. A new unrelated query may still scan every order.
+
+The [compiler regression](../../packages/vite-plugin/tests/incremental-filter.test.ts)
+also counts predicate calls on a separate 10,000-row fixture, including
+edits to returned arrays. Run it with
+`npm run test -w @purityjs/vite-plugin -- tests/incremental-filter.test.ts`.
+
+#### Indexed selection
+
+The original SV2-008 and SV2-015 measurements below used the version
+of the example at `47d1a63`, before incremental filtering. Both builds
+used the same row-local `isSelected()` and explicit
 window settings. The plugin at `697ddec` fell back to full rendering
 when the comparison moved into a local function. The updated plugin
 preserves windowing and indexed selection.

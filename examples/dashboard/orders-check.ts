@@ -144,17 +144,49 @@ try {
       await order(49999).click();
       assert.equal(await note.inputValue(), draft);
       assert.equal(await page.locator('[data-order-note]').count(), 0);
-      const searchCase = async (value: string, expected: number) => {
-        await search.fill(value);
-        await order(expected).waitFor();
-        assert.equal(await rows.first().getAttribute('data-order'), String(expected));
-      };
-      await searchCase('mia chen', 50000);
-      await searchCase('DARWIN', 49999);
-      await search.clear();
       const service = page.locator('#service');
       const all = await service.inputValue();
-      await service.selectOption({ index: 1 });
+      // Compare with the deterministic fixture, independently of the compiled filter.
+      // The table's ARIA count includes its header. Mounted IDs must stay in source order.
+      const checkResults = async (total: number, ...ids: number[]) => {
+        assert.equal(
+          await viewport.locator('table').getAttribute('aria-rowcount'),
+          String(total + 1),
+        );
+        // Widening a result can grow the mounted window on the next animation frame.
+        if (ids.length) await rows.nth(ids.length - 1).waitFor({ state: 'attached' });
+        const actual = await rows.evaluateAll((trs) =>
+          trs.map((tr) => Number(tr.getAttribute('data-order'))),
+        );
+        assert.deepEqual(actual.slice(0, ids.length), ids);
+        if (total <= ids.length) assert.equal(actual.length, total);
+      };
+      const searchCase = async (value: string, total: number, ...ids: number[]) => {
+        await search.fill(value);
+        await checkResults(total, ...ids);
+      };
+      await searchCase('#499', 100, 49999, 49998, 49997);
+      await searchCase('#4999', 10, 49999, 49998, 49997);
+      await searchCase('#49999', 1, 49999);
+      await search.press('End');
+      await search.press('Backspace');
+      await checkResults(10, 49999, 49998, 49997);
+      await service.selectOption('Express');
+      await checkResults(3, 49996, 49994, 49993);
+      await service.selectOption('Priority');
+      await checkResults(2, 49997, 49990);
+      await searchCase('#49999', 0);
+      await service.selectOption('Standard');
+      await checkResults(1, 49999);
+      await service.selectOption(all);
+      await searchCase('mia chen', 31, 50000, 49677, 49354);
+      await searchCase('DARWIN', 909, 49999, 49988, 49977);
+      await searchCase('melbourne', 910, 50000, 49989, 49978);
+      await searchCase('  Darwin  ', 909, 49999, 49988, 49977);
+      await service.selectOption('Express');
+      await checkResults(389, 49966, 49944, 49933);
+      await search.clear();
+      await checkResults(4285, 50000, 49996, 49994);
       await page.waitForFunction(
         (h) => document.querySelector('.viewport')!.scrollHeight < h,
         extent,
@@ -165,11 +197,12 @@ try {
           trs.every((row) => row.children[3].textContent === 'Express'),
         ),
       );
-      await search.fill('no such parcel');
+      await searchCase('no such parcel', 0);
       await page.getByRole('button', { name: 'Clear filters' }).click();
       assert.equal(await service.inputValue(), all);
       assert.equal(await search.inputValue(), '');
       assert(await search.evaluate((el) => el === document.activeElement));
+      await checkResults(10_000, 50000, 49999, 49998);
       await page.waitForFunction(
         (h) => document.querySelector('.viewport')!.scrollHeight === h,
         extent,
@@ -190,7 +223,7 @@ try {
 
       // This queued order is far beyond the initial scans. With one match,
       // every resumed scan must update both badges without replacing the draft.
-      await searchCase('40003', 40003);
+      await searchCase('40003', 1, 40003);
       await order(40003).click();
       assert.equal(await rows.count(), 1);
       assert.match(await page.locator('#details h2').innerText(), /40003/);

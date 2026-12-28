@@ -1,7 +1,7 @@
 import { state, type StateAccessor } from '@purityjs/core';
 
 // Generate the workload locally. No order data or live feed crosses the network.
-const first = [
+export const firstNames = [
   'Mia',
   'Ethan',
   'Sofia',
@@ -20,7 +20,7 @@ const first = [
   'Theo',
   'Maya',
 ];
-const last = [
+export const lastNames = [
   'Chen',
   'Brooks',
   'Patel',
@@ -41,7 +41,7 @@ const last = [
   'Wright',
   'Bell',
 ];
-const cities = [
+export const cities = [
   'Melbourne',
   'Brisbane',
   'Perth',
@@ -54,34 +54,26 @@ const cities = [
   'Gold Coast',
   'Bendigo',
 ];
-const services = ['Express', 'Standard', 'Standard', 'Priority', 'Express', 'Standard', 'Express'];
+export const services = [
+  'Express',
+  'Standard',
+  'Standard',
+  'Priority',
+  'Express',
+  'Standard',
+  'Express',
+];
 export const stages = ['Queued', 'Packing', 'In transit', 'Delivered'];
 
 const initialStages = [2, 1, 3, 0, 2, 3, 1, 0, 2];
 
-export class Order {
-  readonly id: number;
-  readonly name: string;
-  readonly city: string;
-  readonly service: string;
-  readonly initials: string;
-  readonly tone: string;
-  readonly search: string;
+export class OrderDetails {
   note = '';
   draft?: string;
   private readonly initialStage: number;
   private progress?: StateAccessor<number>;
 
   constructor(index: number) {
-    const given = first[index % first.length];
-    const family = last[(index * 5) % last.length];
-    this.id = 50000 - index;
-    this.name = given + ' ' + family;
-    this.city = cities[(index * 7) % cities.length];
-    this.service = services[index % services.length];
-    this.initials = given[0] + family[0];
-    this.tone = String(index % 3);
-    this.search = `#${this.id} ${this.name} ${this.city}`.toLowerCase();
     this.initialStage = initialStages[index % initialStages.length];
   }
 
@@ -89,8 +81,4 @@ export class Order {
   get stage() {
     return (this.progress ??= state(this.initialStage));
   }
-}
-
-export function makeOrders() {
-  return Array.from({ length: 10_000 }, (_, index) => new Order(index));
 }

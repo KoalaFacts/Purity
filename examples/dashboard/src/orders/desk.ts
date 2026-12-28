@@ -1,9 +1,28 @@
 import { compute, each, mount, onDispose, state, watch } from '@purityjs/core';
 import { html } from '@purityjs/core/jit';
-import { makeOrders, stages, type Order } from './orders.ts';
+import { cities, firstNames, lastNames, OrderDetails, services, stages } from './orders.ts';
 
 function Desk() {
-  const orders = makeOrders();
+  // Searchable fields are fixed. Only shipment progress and notes change.
+  const orders = Object.freeze(
+    Array.from({ length: 10_000 }, (_, i) => {
+      const id = 50000 - i;
+      const given = firstNames[i % firstNames.length];
+      const family = lastNames[(i * 5) % lastNames.length];
+      const name = given + ' ' + family;
+      const city = cities[(i * 7) % cities.length];
+      return Object.freeze({
+        id,
+        name,
+        city,
+        initials: given[0] + family[0],
+        tone: String(i % 3),
+        service: services[i % services.length],
+        search: `#${id} ${name} ${city}`.toLowerCase(),
+        details: new OrderDetails(i),
+      });
+    }),
+  );
   const search = state('');
   const service = state('');
   const matches = compute(() => {
@@ -25,12 +44,12 @@ function Desk() {
   const saved = state('');
   const dirty = () => note() !== saved();
   const message = state('');
-  function select(order: Order) {
+  function select(order: (typeof orders)[number]) {
     if (current() !== order) {
-      current().draft = dirty() ? note() : undefined;
+      current().details.draft = dirty() ? note() : undefined;
       current(order);
-      saved(order.note);
-      note(order.draft ?? order.note);
+      saved(order.details.note);
+      note(order.details.draft ?? order.details.note);
       message('');
     }
     document
@@ -39,9 +58,10 @@ function Desk() {
   }
 
   function save() {
-    current().note = note();
+    const details = current().details;
+    details.note = note();
     saved(note());
-    current().draft = undefined;
+    details.draft = undefined;
     message('Saved in this tab');
   }
 
@@ -55,8 +75,9 @@ function Desk() {
     const rows = matches();
     if (!rows.length) return;
     const order = rows[cursor++ % rows.length];
-    const next = Math.min(stages.length - 1, order.stage() + 1);
-    order.stage(next);
+    const stage = order.details.stage;
+    const next = Math.min(stages.length - 1, stage() + 1);
+    stage(next);
     scan(`#${order.id} · ${stages[next]}`);
     updates((n) => n + 1);
   }, 2500);
@@ -101,7 +122,7 @@ function Desk() {
                   @click=${() => select(row())}>#${() => String(row().id)}</button></td>
                 <td><span aria-hidden="true" class="avatar" data-tone=${() => row().tone}>${() => row().initials}</span>${() => row().name}</td>
                 <td>${() => row().city}</td><td>${() => row().service}</td>
-                <td><span class="status" data-stage=${() => String(row().stage())}>${() => stages[row().stage()]}</span></td>
+                <td><span class="status" data-stage=${() => String(row().details.stage())}>${() => stages[row().details.stage()]}</span></td>
               </tr>`;
                 },
                 (row) => row,
@@ -125,7 +146,7 @@ function Desk() {
       <aside id="details" aria-label="Order details" tabindex="-1">
         <div class="identity">
           <h2>Order #${() => String(current().id)}</h2>
-          <span class="status" data-stage=${() => String(current().stage())}>${() => stages[current().stage()]}</span>
+          <span class="status" data-stage=${() => String(current().details.stage())}>${() => stages[current().details.stage()]}</span>
         </div>
         <div class="waybill">
           <div class="route"><span>Sydney</span><b>${() => current().city}</b></div>

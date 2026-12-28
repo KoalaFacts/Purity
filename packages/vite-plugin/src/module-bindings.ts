@@ -64,6 +64,7 @@ export function analyzeBindings(
   keyedSelection: boolean,
   windowed: boolean,
   slots: readonly Expression[],
+  incrementalFilter = false,
 ) {
   const imports = importsOf(program);
   const helpers = new Set(imports.values());
@@ -73,7 +74,9 @@ export function analyzeBindings(
     (helpers.has('each') || helpers.has('virtualEach')) &&
     helpers.has('html');
   const text = slots.length > 0 && helpers.has('html');
+  const filters = incrementalFilter && helpers.has('compute');
   if (
+    !filters &&
     !text &&
     !(select && (canMatchRows || helpers.has('list'))) &&
     !(windowed && canMatchRows && helpers.has('each'))
@@ -131,6 +134,8 @@ export function analyzeBindings(
   }
 
   const candidates: CallExpression[] = [];
+  const computes: CallExpression[] = [];
+  let customBuiltins = false;
   let importedString = false;
   let unsupported = false;
   // Unaccounted references disqualify a state or writable function,
@@ -201,6 +206,26 @@ export function analyzeBindings(
     'CatchClause:exit': leave,
     ImportDeclaration(node) {
       if (node.specifiers.some((spec) => spec.local.name === 'String')) importedString = true;
+      if (
+        filters &&
+        node.specifiers.some(({ local }) => local.name === 'Object' || local.name === 'Array')
+      )
+        customBuiltins = true;
+    },
+    AssignmentExpression({ left }) {
+      // A local replacement of a collection intrinsic invalidates the proof
+      // even if the module restores the original method before filtering.
+      if (!filters) return;
+      let target = left;
+      while (target.type === 'MemberExpression') {
+        if (
+          target.object.type === 'Identifier' &&
+          ['Object', 'Array', 'String'].includes(target.object.name)
+        )
+          customBuiltins = true;
+        if (target.object.type !== 'MemberExpression') break;
+        target = target.object;
+      }
     },
     TSImportEqualsDeclaration(node) {
       bind(node.id);
@@ -226,11 +251,13 @@ export function analyzeBindings(
       }
     },
     CallExpression(call) {
+      if (filters && call.callee.type === 'MemberExpression') locate(call);
       if (call.callee.type !== 'Identifier' || call.optional) return;
       locate(call);
       if (localState || children) safe.add(call.callee.start);
       if (localState && !scalarCall(call)) unsafeWrites.add(call.callee.name);
       const helper = imports.get(call.callee.name);
+      if (filters && helper === 'compute') computes.push(call);
       if (
         (select && helper === 'list') ||
         (canMatchRows && (helper === 'each' || helper === 'virtualEach'))
@@ -352,6 +379,7 @@ export function analyzeBindings(
   }
   return {
     imports,
+    computes: customBuiltins ? [] : computes,
     shadowed,
     initializer,
     fromState,

@@ -185,7 +185,28 @@ The compiler checks direct `const` bindings to Purity `state`, strict equality
 or inequality, the same key field, and literal alternatives. A single HTML
 row root can combine `class`, `aria-selected`, `aria-pressed`, `aria-current`
 and `.tabIndex`. The options form of `list()` supports a class choice.
-Indirect getters, ambiguous bindings, eager row setup calls and custom elements
+
+For `each` and `virtualEach`, you can name the comparison and reuse it.
+
+```ts
+each(
+  rows,
+  (item) => {
+    const isSelected = () => selected() === item().id;
+    return html`<li class=${() => (isSelected() ? 'active' : '')}
+      aria-current=${() => (isSelected() ? 'true' : 'false')}>
+      ${() => String(item().id)}
+    </li>`;
+  },
+  (row) => row.id,
+);
+```
+
+The row can declare one `const` arrow before returning its template. You can
+also declare `const isSelected = (row) => selected() === row.id` before
+`each` and call `isSelected(item())`, or accept the key and call
+`isSelected(item().id)`. The arrow must return the comparison directly.
+Ambiguous bindings, arbitrary helpers, eager setup and custom elements
 keep ordinary tracking.
 Other reads of the selection still run normally. Updating the array still
 reconciles the list. Use `purity({ keyedSelection: false })` to compare builds
@@ -213,7 +234,8 @@ const app = mount(
 
 The strict client compiler imports the window renderer from
 `@purityjs/core/virtual` only for eligible calls. Use a named `each` import, a direct inline arrow
-returning one `html` element and a stable, unique key such as `row => row.id`
+returning one `html` element (optionally after the local comparison above)
+and a stable, unique key such as `row => row.id`
 or `row => row`. The call must be the sole child of the marked container.
 Supported pairs are `div/div`, `ul/li` and `tbody/tr`. For a table, put the
 scrollport around the table and the marker on `tbody`. Keyed selection works

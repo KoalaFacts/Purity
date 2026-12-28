@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "cross-env NODE_OPTIONS=--conditions=development vp dev",
     "build": "cross-env NODE_OPTIONS=--conditions=development vp build",
-    "preview": "vp preview"
+    "preview": "vp preview",
+    "check:orders": "npm run build && node orders-check.ts"
   },
   "dependencies": {
     "@purityjs/core": "*",

@@ -8,9 +8,13 @@ const base = process.env.DEMO_BASE ?? '/Purity/dashboard/';
 
 export default defineConfig({
   base,
-  plugins: [purity()],
+  plugins: [purity({ windowedEach: true })],
   resolve: {
     alias: [
+      {
+        find: /^@purityjs\/core\/virtual$/,
+        replacement: resolve(import.meta.dirname, '../../packages/core/src/virtual.ts'),
+      },
       {
         find: /^@purityjs\/core\/jit$/,
         replacement: resolve(import.meta.dirname, '../../packages/core/src/compiler/jit.ts'),
@@ -77,6 +81,9 @@ export default defineConfig({
   },
   build: {
     outDir: 'dist',
+    rolldownOptions: {
+      input: ['index.html', 'orders.html'].map((file) => resolve(import.meta.dirname, file)),
+    },
     target: 'es2022',
     sourcemap: false,
   },

@@ -11,6 +11,13 @@ const getter = "() => selected() === item().id ? 'on' : ''";
 const call = 'each(rows, item => html`<tr class=${' + getter + '}></tr>`, row => row.id)';
 const source = `${imports} ${signal} ${call}`;
 const withText = call.replace('</tr>', '<td>${() => String(item().id)}</td></tr>');
+const local = source
+  .replace('item => html', 'item => { const active = () => item().id !== selected(); return html')
+  .replace('selected() === item().id', 'active()')
+  .replace('`, row', '` }, row');
+const shared = source
+  .replace('each(rows', 'const active = (entry: Row) => selected() === entry.id; each(rows')
+  .replace('selected() === item().id', 'active(item())');
 
 function selections(code: string) {
   const { program, errors } = parseSync('app.ts', code, { preserveParens: false });
@@ -23,6 +30,63 @@ function analyze(code: string) {
 }
 
 describe('keyed row selection', () => {
+  it('follows a row-local predicate through class and ARIA choices', () => {
+    const code = local.replace(
+      '></tr>',
+      ' aria-selected=${() => active() ? "false" : "true"}></tr>',
+    );
+    expect([...analyze(code).values()]).toMatchObject([
+      {
+        selected: 'selected',
+        bindings: [
+          { slot: 0, active: '', inactive: 'on' },
+          { slot: 1, active: 'true', inactive: 'false' },
+        ],
+      },
+    ]);
+  });
+
+  it.each([
+    shared,
+    shared.replace('entry.id', 'entry').replace('active(item())', 'active(item().id)'),
+    shared.replace('entry.id', 'entry').replace(', row => row.id', ''),
+  ])('follows an earlier component predicate for a row or key (%#)', (code) => {
+    expect([...analyze(code).values()]).toMatchObject([
+      {
+        selected: 'selected',
+        bindings: [{ slot: 0, active: 'on', inactive: '' }],
+      },
+    ]);
+  });
+
+  it.each([
+    local.replace('const active', 'let active'),
+    local.replace('() => item()', 'async () => item()'),
+    local.replace('active = ()', 'active = (selected)'),
+    local.replace('item().id !==', 'item().other !=='),
+    local.replace('active()', 'active(1)'),
+    local.replace('item => {', '(item, selected) => {'),
+    local.replace(
+      'active = () => item().id !== selected()',
+      'active = () => { setup(); return item().id !== selected() }',
+    ),
+    local.replace('const active', 'const extra = setup(), active'),
+    local.replace('active = () =>', 'active ='),
+    shared.replace('entry.id', 'entry.slug'),
+    shared.replace('active(item())', 'active(other())'),
+    shared.replace('active(item())', 'active?.(item())'),
+    shared.replace('const active', 'let active'),
+    shared.replace('active = (', 'active = async ('),
+    shared.replace('entry: Row', 'entry: Row, i = run()'),
+    shared.replace('item => html', '(item, active) => html'),
+    shared.replace('item => html', '(item, selected) => html'),
+    shared.replace('entry: Row', 'selected: Row').replace('entry.id', 'selected.id'),
+    shared.replace('each(rows', 'function nested(selected) { return each(rows') + '}',
+    shared.replace('selected() === entry.id', 'log() || selected() === entry.id'),
+  ])('preserves ordinary tracking for an unproven predicate (%#)', (code) => {
+    expect(analyze(code).size).toBe(0);
+  });
+
   it('finds the typed row and cast result in the benchmark', () => {
     const file = new URL('../../../benchmark/apps/purity/app.ts', import.meta.url);
     const code = readFileSync(file, 'utf8');

@@ -350,7 +350,16 @@ export function analyzeBindings(
       else if (scalar(slot)) slotKinds.set(slot.start, 'text');
     }
   }
-  return { imports, shadowed, fromState, importedString, candidates, select, slotKinds };
+  return {
+    imports,
+    shadowed,
+    initializer,
+    fromState,
+    importedString,
+    candidates,
+    select,
+    slotKinds,
+  };
 }
 
 export type ModuleBindings = NonNullable<ReturnType<typeof analyzeBindings>>;

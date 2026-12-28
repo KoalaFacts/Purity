@@ -261,6 +261,7 @@ const App = () => {
       </section>
 
       <p class="footer">
+        <a href="./orders.html">Try the 10,000-order dispatch desk</a> ·
         Built with <a href="https://github.com/KoalaFacts/Purity">Purity</a> — view
         <a href="https://github.com/KoalaFacts/Purity/tree/main/examples/dashboard">demo source</a>.
       </p>

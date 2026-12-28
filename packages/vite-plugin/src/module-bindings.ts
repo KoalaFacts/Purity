@@ -135,6 +135,9 @@ export function analyzeBindings(
 
   const candidates: CallExpression[] = [];
   const computes: CallExpression[] = [];
+  // Only the declaration and one filter receiver may name a private array.
+  // Count even shorthand references and same-spelled names in other scopes.
+  const mentions = new Map<string, number>();
   let customBuiltins = false;
   let importedString = false;
   let unsupported = false;
@@ -151,8 +154,9 @@ export function analyzeBindings(
   new Visitor({
     Identifier(id) {
       if (text) locate(id);
-      if (!localState && !children) return;
+      if (filters) mentions.set(id.name, (mentions.get(id.name) ?? 0) + 1);
       if (id.name === 'eval') dynamic = true;
+      if (!localState && !children) return;
       if (!safe.has(id.start)) escaped.add(id.name);
     },
     // JSX lowering can introduce implicit calls to a configured factory.
@@ -164,9 +168,11 @@ export function analyzeBindings(
     },
     TaggedTemplateExpression: locate,
     ExportNamedDeclaration(node) {
-      if (localState && node.declaration?.type === 'VariableDeclaration') {
+      if ((localState || filters) && node.declaration?.type === 'VariableDeclaration') {
         for (const { id } of node.declaration.declarations) {
-          if (id.type === 'Identifier') escaped.add(id.name);
+          if (id.type !== 'Identifier') continue;
+          if (localState) escaped.add(id.name);
+          if (filters) mentions.set(id.name, Infinity);
         }
       }
     },
@@ -380,6 +386,7 @@ export function analyzeBindings(
   return {
     imports,
     computes: customBuiltins ? [] : computes,
+    privateArray: (name: string) => !dynamic && mentions.get(name) === 2,
     shadowed,
     initializer,
     fromState,

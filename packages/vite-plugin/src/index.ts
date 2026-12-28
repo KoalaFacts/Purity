@@ -262,7 +262,7 @@ export interface RoutesOptions {
  * Configuration options for the Purity Vite plugin.
  */
 export interface PurityPluginOptions {
-  /** Refine simple searches on frozen snapshots in strict client builds. Default true. */
+  /** Refine simple searches on stable snapshots in strict client builds. Default true. */
   incrementalFilter?: boolean | undefined;
   /** Reuse the row index for statically proven selection changes. Default true. */
   keyedSelection?: boolean | undefined;
@@ -697,7 +697,7 @@ function transformModule(
     !ssr &&
     !hydratable &&
     workingCode.includes('filter') &&
-    workingCode.includes('freeze') &&
+    (workingCode.includes('freeze') || workingCode.includes('Array')) &&
     workingCode.includes('@purityjs/');
   if (
     !workingCode.includes('html`') &&

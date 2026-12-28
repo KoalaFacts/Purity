@@ -37,18 +37,41 @@ function returned(fn: ArrowFunctionExpression, locals?: Set<string>) {
   if (last?.type === 'ReturnStatement') return last.argument;
 }
 
-// A readonly type, array identity, or a frozen container alone cannot prove
-// that a row's fields are stable. Array.from constructs a dense, ordinary array.
-function snapshot(init: Expression, env: ModuleBindings) {
-  const array = builtin(init, 'Object', 'freeze', 1, env)?.[0];
-  const args = array && builtin(array, 'Array', 'from', 2, env);
+// Only infer strings from expressions whose result is known independently
+// of the input. An arbitrary receiver may implement its own toLowerCase().
+function stringValue(expr: Expression, depth = 0): boolean {
+  if (expr.type === 'TemplateLiteral') return true;
+  if (expr.type === 'Literal') return typeof expr.value === 'string';
+  if (expr.type !== 'CallExpression' || expr.optional || expr.arguments.length || depth >= 8)
+    return false;
+  const receiver = member(expr.callee, 'toLowerCase') ?? member(expr.callee, 'trim');
+  return !!receiver && receiver.type !== 'Super' && stringValue(receiver, depth + 1);
+}
+
+type Projection = { field: string } | 'count' | undefined;
+
+// Array.from creates a fresh dense array. Without a freeze, require that
+// the only read is this filter. Fresh record literals can also skip freezing
+// when callers only see a count or one of their own fields.
+function snapshot(init: Expression, name: string, projection: Projection, env: ModuleBindings) {
+  const frozen = builtin(init, 'Object', 'freeze', 1, env)?.[0];
+  const privateRows = env.privateArray(name);
+  if (!frozen && !privateRows) return;
+  const array = frozen ?? init;
+  const args = builtin(array, 'Array', 'from', 2, env) ?? builtin(array, 'Array', 'from', 1, env);
   if (!args || args[0].type === 'SpreadElement') return;
   const map = args[1];
-  if (map?.type !== 'ArrowFunctionExpression') return;
-  const row = returned(map);
-  const value = row && builtin(row, 'Object', 'freeze', 1, env)?.[0];
+  if (map && map.type !== 'ArrowFunctionExpression') return;
+  const row = map && returned(map);
+  const record = row && builtin(row, 'Object', 'freeze', 1, env)?.[0];
+  // A bare element is checked for primitive string type before caching.
+  if (!record && row?.type !== 'ObjectExpression')
+    return !projection || projection === 'count'
+      ? { strings: !!row && stringValue(row) }
+      : undefined;
+  const value = record ?? (privateRows && projection ? row : undefined);
   if (value?.type !== 'ObjectExpression') return;
-  const fields = new Set<string>();
+  const fields = new Map<string, Expression>();
   for (const prop of value.properties) {
     if (
       prop.type !== 'Property' ||
@@ -59,9 +82,10 @@ function snapshot(init: Expression, env: ModuleBindings) {
       prop.key.name === '__proto__'
     )
       return;
-    fields.add(prop.key.name);
+    fields.set(prop.key.name, prop.value);
   }
-  return fields;
+  if (projection && projection !== 'count' && !fields.has(projection.field)) return;
+  return { fields };
 }
 
 function fieldOf(expr: Argument, row: string) {
@@ -76,6 +100,29 @@ function fieldOf(expr: Argument, row: string) {
     return expr.property.name;
 }
 
+function selectFilter(
+  output: Expression,
+): { filter: CallExpression; projection?: Projection } | undefined {
+  const count = member(output, 'length');
+  if (count?.type === 'CallExpression') return { filter: count, projection: 'count' };
+  if (output.type !== 'CallExpression' || output.optional) return;
+  const filter = member(output.callee, 'map');
+  if (!filter) return { filter: output };
+  const [pick] = output.arguments;
+  if (
+    filter.type !== 'CallExpression' ||
+    output.arguments.length !== 1 ||
+    pick.type !== 'ArrowFunctionExpression' ||
+    pick.async ||
+    pick.params.length !== 1 ||
+    pick.params[0].type !== 'Identifier' ||
+    pick.body.type === 'BlockStatement'
+  )
+    return;
+  const field = fieldOf(pick.body, pick.params[0].name);
+  if (field) return { filter, projection: { field } };
+}
+
 function plan(call: CallExpression, env: ModuleBindings) {
   const [fn] = call.arguments;
   if (
@@ -88,16 +135,19 @@ function plan(call: CallExpression, env: ModuleBindings) {
     return;
   const locals = new Set<string>();
   const result = returned(fn, locals);
-  const filter = result?.type === 'ConditionalExpression' ? result.consequent : result;
-  if (filter?.type !== 'CallExpression' || filter.optional || filter.arguments.length !== 1) return;
+  const output = result?.type === 'ConditionalExpression' ? result.consequent : result;
+  const selected = output && selectFilter(output);
+  if (!selected) return;
+  const { filter, projection } = selected;
+  if (filter.optional || filter.arguments.length !== 1) return;
   const source = member(filter.callee, 'filter');
   if (source?.type !== 'Identifier') return;
   const init = env.initializer(source.name, filter.start);
   if (!init || init.end > call.start) return;
-  const fields = snapshot(init, env);
+  const info = snapshot(init, source.name, projection, env);
   const [test] = filter.arguments;
   if (
-    !fields ||
+    !info ||
     test.type !== 'ArrowFunctionExpression' ||
     test.async ||
     test.params.length !== 1 ||
@@ -106,6 +156,7 @@ function plan(call: CallExpression, env: ModuleBindings) {
   )
     return;
   const row = test.params[0].name;
+  const { fields } = info;
   locals.delete(row);
   let query = '""',
     tier = 'void 0',
@@ -116,19 +167,21 @@ function plan(call: CallExpression, env: ModuleBindings) {
   const text = both?.right ?? test.body;
   if (text.type === 'CallExpression') {
     const target = member(text.callee, 'includes');
+    const direct = target?.type === 'Identifier' && target.name === row;
     const field = target && fieldOf(target, row);
+    const value = field && fields?.get(field);
     const [arg] = text.arguments;
     if (
       text.optional ||
-      !field ||
-      !fields.has(field) ||
+      (direct ? !!fields : !value) ||
       text.arguments.length !== 1 ||
       arg.type !== 'Identifier' ||
       !locals.has(arg.name)
     )
       return;
     query = arg.name;
-    guard = `r=>typeof r.${field}==="string"`;
+    if (!(value ? stringValue(value) : info.strings))
+      guard = `r=>typeof ${direct ? 'r' : 'r.' + field}==="string"`;
   } else if (both) return;
   if (both || text.type !== 'CallExpression') {
     const condition = both?.left ?? test.body;
@@ -143,7 +196,7 @@ function plan(call: CallExpression, env: ModuleBindings) {
     )
       return;
     const field = fieldOf(eq.left, row);
-    if (!field || !fields.has(field)) return;
+    if (!field || !fields?.has(field)) return;
     category = `r=>r.${field}`;
     tier = eq.right.name;
     if (optional) {
@@ -158,13 +211,13 @@ function plan(call: CallExpression, env: ModuleBindings) {
       tier += '||void 0';
     } else tier += '??null';
   }
-  return { fn, filter, source, test, query, tier, guard, category };
+  return { fn, filter, source, test, query, tier, guard, category, projection };
 }
 
 // A longer substring can refine a previous match only if it contains the
 // earlier query and the category stays equal or narrows. Keep private arrays
 // so a consumer can modify filter results without changing future matches.
-// Build at most eight groups during the first scan. The separate FIFO holds
+// Build up to eight groups when a category needs a full scan. The FIFO holds
 // at most eight searches per compute. Neither cache runs during app setup.
 export function refineFilters(
   env: ModuleBindings,
@@ -175,11 +228,17 @@ export function refineFilters(
 ) {
   const helper = prefix + '_refine__';
   const find = prefix + '_filter__';
-  let used = false;
+  let used = false,
+    checked = false,
+    grouped = false,
+    exposed = false;
   for (const call of env.computes) {
     const p = plan(call, env);
     if (!p || edits.some((e) => e.start < call.end && e.end > call.start)) continue;
     const { fn, filter, source, test, query, tier, guard, category } = p;
+    checked ||= guard !== 'null';
+    grouped ||= category !== 'null';
+    exposed ||= !p.projection;
     const read = (x: Expression) => code.slice(x.start, x.end);
     edits.push({
       start: fn.start,
@@ -189,43 +248,60 @@ export function refineFilters(
     });
     used = true;
   }
-  if (used)
-    hoists.push(`function ${helper}(check,key,make){
+  if (!used) return;
+  // No consumer can mutate an intermediate array used only for a count or
+  // field projection. A module with any exposed result needs private copies.
+  const copy = exposed ? '.slice()' : '';
+  const validate = checked
+    ? `if(check!==null){
+        check=check && rows.every(check) ? null : false;
+        if(check===false)return rows.filter(test);
+      }`
+    : '';
+  // Delay grouping until a category needs a full scan. A text search may
+  // already have supplied a smaller set for a combined filter.
+  const group = grouped
+    ? `if(tier!==void 0){
+        if(groups===void 0 && base===rows){
+          let size=0;
+          groups={__proto__:null};
+          for(let i=0;i<rows.length;i++){
+            const row=rows[i],k=key(row);
+            if(typeof k!=="string"){groups=null;break}
+            const bucket=groups[k];
+            if(bucket)bucket.push(row);
+            else if(++size>8){groups=null;break}
+            else groups[k]=[row];
+          }
+        }
+        if(groups){
+          const bucket=groups[tier]||[];
+          if(!q)return bucket${copy};
+          if(bucket.length<base.length)base=bucket;
+        }
+      }`
+    : '';
+  hoists.push(`function ${helper}(check,key,make){
     const recent=[];
-    let valid,groups;
+    ${grouped ? 'let groups;' : ''}
     return make((rows,q,tier,test)=>{
-      if(rows.length<64 || valid===false || typeof q!=="string" || q.length>256 || (tier!==void 0 && typeof tier!=="string"))
+      if(rows.length<64 || typeof q!=="string" || q.length>256 ${grouped ? '|| (tier!==void 0 && typeof tier!=="string")' : ''})
         return rows.filter(test);
-      let base=groups && tier!==void 0 ? groups[tier]||[] : rows;
-      if(base!==rows && !q)return base.slice();
+      ${validate}
+      let base=rows;
       for(const [text,group,items] of recent){
-        if(group!==void 0 && tier!==group)continue;
-        if(q===text && tier===group)return items.slice();
+        ${grouped ? 'if(group!==void 0 && tier!==group)continue;' : ''}
+        if(q===text${grouped ? ' && tier===group' : ''})return items${copy};
         if(items.length<base.length && q.includes(text))base=items;
       }
+      ${group}
       const out=[];
-      if(valid===void 0){
-        let ok=true,size=0,buckets=key && {__proto__:null};
-        for(let i=0;i<rows.length;i++){
-          const row=rows[i];
-          if(check && !check(row))ok=false;
-          if(buckets){
-            const k=key(row);
-            if(typeof k!=="string" || (!buckets[k] && ++size>8))buckets=null;
-            else (buckets[k]??=[]).push(row);
-          }
-          if(test(row))out.push(row);
-        }
-        valid=ok;
-        if(!ok)return out;
-        groups=buckets;
-      }else for(let i=0;i<base.length;i++){
+      for(let i=0;i<base.length;i++){
         const row=base[i];
         if(test(row))out.push(row);
       }
-      if(groups && tier!==void 0 && !q)return out;
       if(recent.length===8)recent.shift();
-      recent.push([q,tier,out.length===base.length?base:out.slice()]);
+      recent.push([q,tier,out.length===base.length?base:out${copy}]);
       return out;
     })
   }`);

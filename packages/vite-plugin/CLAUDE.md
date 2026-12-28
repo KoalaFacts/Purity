@@ -25,7 +25,7 @@ src/
   execution.ts            — opt-in client binding partitions from the parsed module and template
   module-bindings.ts      — shared scope, import and primitive accessor analysis for lists and text
   keyed-class.ts          — match keyed row expressions and selected state before lowering
-  incremental-filter.ts   — prove frozen snapshots and refine computed substring and category filters
+  incremental-filter.ts   — prove private or frozen snapshots and refine computed substring and category filters
   numeric-kernel.ts       — lazy Wasm f64 arithmetic and equivalent JS fallback from one program
   routes.ts               — pure helpers: filename → pattern, sort, manifest codegen (ADR 0019)
   server-action-strip.ts  — oxc-parser-backed `serverAction()` body strip (ADR 0043)

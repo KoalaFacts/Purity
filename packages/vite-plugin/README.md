@@ -68,7 +68,7 @@ purity({
   strictAot: true, // fail compilation and reject retained client JIT code (default: true)
   hydratable: false, // opt in only for SSR clients or hydrated component libraries
   windowedEach: false, // opt in to viewport mounting for marked each() lists
-  incrementalFilter: true, // refine supported searches on frozen snapshots
+  incrementalFilter: true, // refine supported searches on stable snapshots
   devtools: true, // opt-in reactive graph panel during vite dev only (default: false)
   include: [".ts", ".js", ".tsx", ".jsx"], // file extensions to transform (default)
 });
@@ -216,9 +216,33 @@ or retain the previous behavior.
 ### Search and filter a stable snapshot
 
 In a strict client build, `purity()` can narrow a previous search result
-instead of visiting every record after each keystroke. Use a dense frozen
-snapshot with frozen records and plain data fields. Keep mutable details
-such as notes in a separate object.
+instead of visiting every record after each keystroke. You can write an
+ordinary filter over a private search array without freezing the data.
+
+```ts
+import { compute, state } from '@purityjs/core';
+
+const search = state('');
+const records = Array.from(orders, (order) => ({
+  order,
+  text: order.name.toLowerCase(),
+}));
+const matches = compute(() => {
+  const q = search().trim().toLowerCase();
+  return records.filter((r) => r.text.includes(q)).map((r) => r.order);
+});
+```
+
+The compiler can prove these records stay private because the filter is
+the only use of `records` and the projection returns just an own data field.
+`filter(...).length` also works. A private `Array.from` copy of strings can
+be filtered directly with `word.includes(q)`. The compiler checks unknown
+text types before caching. It can skip that check for string literals and
+template strings, including their `trim()` and `toLowerCase()` results.
+
+When you return the records themselves, freeze each record. If other
+code also needs the array, freeze the array too. Mutable details such as
+notes can live in a separate object.
 
 ```ts
 import { compute, state } from '@purityjs/core';
@@ -239,20 +263,22 @@ const matches = compute(() => {
 });
 ```
 
-The compiler recognizes this direct `Object.freeze(Array.from(...))` shape
-in the same module, with a substring test, a strict category comparison or
+The compiler recognizes these direct `Array.from` shapes in the same
+module, with a substring test, a strict category comparison or
 both. Read the inputs into local constants before the filter. Keep the
 snapshot fields up to date by creating a new view when the source changes.
 The transform assumes standard, unmodified JavaScript built-ins.
 
-The first filter scans all rows. It can group up to eight string categories
-and retain up to eight recent results per computation. A longer query can
+The first text search scans the rows without building groups. A category
+filter first tries to narrow a cached result. When it needs the full array
+it can group up to eight string categories for subsequent lookups.
+Each computation retains up to eight recent results. A longer query can
 scan fewer rows. Backspace can recover an earlier result, and category
 changes can use a group directly. Each filtered result is a fresh array
 in source order. Copying matches still costs time proportional to their
 count, and unrelated queries can still visit the entire snapshot.
 
-Mutable arrays, row accessors, inline reactive reads inside the predicate,
+Exposed mutable arrays, row accessors, inline reactive reads inside the predicate,
 SSR and hydration keep ordinary filtering. Small snapshots (under 64
 rows) and queries over 256 UTF-16 code units use native filtering.
 Use `purity({ incrementalFilter: false })` to disable this optimization.

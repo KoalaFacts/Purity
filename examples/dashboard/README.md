@@ -18,7 +18,8 @@ a shipment. Saving updates the order in memory. Reloading resets everything.
 - Search uses [incremental filtering](../../packages/vite-plugin/README.md#search-and-filter-a-stable-snapshot)
   on a frozen snapshot. Try typing `darwin`, pressing Backspace and switching
   delivery services. The first query scans all orders. Refinements reuse
-  earlier matches and the service groups. A scan updates one shipment's status
+  earlier matches. Service groups are built only when a service filter needs
+  the full list. A scan updates one shipment's status
   without recomputing the filter. The editor stays outside the window, so
   removing a row keeps the text selection and focus intact while typing.
 - [The order model](./src/orders/orders.ts) creates a status signal on first
@@ -67,7 +68,33 @@ Each frame starts a synthetic click and checks the highlighted row and
 details. Timing includes the reactive flush and layout, excludes paint and
 has no pass threshold.
 
-#### Incremental search
+#### First search
+
+SV2-008 and SV2-015, local Chromium at 1280 × 800. Both production builds
+use the same order model and mount the same 15 rows. Only the plugin
+changed. The new build skips the per-row string guard for the search
+template and defers category grouping.
+
+| Metric                                        | `e709a2d` |  Updated |
+| --------------------------------------------- | --------: | -------: |
+| First input `d`                               |   10.6 ms |   9.0 ms |
+| First service change after clearing text      |    7.4 ms |   9.1 ms |
+| All 18 inputs                                 |   92.8 ms |  92.4 ms |
+| Initial JS, gzip level 9 per file             |  12,716 B | 12,692 B |
+| First action on a fresh page, select Priority |   12.8 ms |  11.6 ms |
+| First action on a fresh page, paste `darwin`  |   14.4 ms |  12.5 ms |
+| Fresh page, search `#499` then choose Express |   20.0 ms |  17.1 ms |
+
+One warm-up pair, then 13 alternating pairs of the 18-input sequence below
+and 11 pairs per independent fresh-page scenario. Medians include event
+dispatch, a microtask and synchronous layout, excluding paint. Result counts
+were checked after every input. Compare within each row. The full sequence
+was roughly flat. Choosing a service after clearing text now pays for grouping,
+while choosing it with a narrower cached result only checks those matches.
+The first search still costs O(n). These are local results, with no timing
+threshold in CI.
+
+#### Incremental search at `e709a2d`
 
 SV2-008 and SV2-015 local Chromium results at 1280 × 800. All three
 production builds initially mounted 15 rows. The middle column isolates
@@ -88,8 +115,8 @@ Each page started cold. Type `darwin` one letter at a time, delete back to
 empty, then select Priority, Express, Standard, Priority, Express and all
 services. Each synthetic input ran on a new frame. Each measurement includes
 dispatch, a microtask and a synchronous layout read, excluding paint.
-The table reports medians of per-page sums. The first query builds the
-groups. A new unrelated query may still scan every order.
+The table reports medians of per-page sums. At `e709a2d` the first query
+built the groups. A new unrelated query may still scan every order.
 
 The [compiler regression](../../packages/vite-plugin/tests/incremental-filter.test.ts)
 also counts predicate calls on a separate 10,000-row fixture, including

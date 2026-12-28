@@ -26,35 +26,223 @@ function compile(code = source, options?: PurityPluginOptions, ssr = false) {
   return purity(options).transform(code, 'app.ts', { ssr })?.code ?? code;
 }
 
-function run(code = source, inputs: Input[] = data, enabled = true, visit?: () => void) {
+function run<Result = Row[]>(
+  code = source,
+  inputs: Input[] = data,
+  enabled = true,
+  visit?: () => void,
+  group?: () => void,
+) {
   const js = compile(code, { incrementalFilter: enabled });
   expect(js.includes('_refine__')).toBe(enabled);
   // Count predicate evaluations after compilation, without changing the source
   // shape seen by the optimizer or instrumenting unrelated arrays.
-  const body = visit ? js.replace(predicate, `(visit(), ${predicate})`) : js;
-  const view = new Function('memo', 'visit', body.replace(/^import .+$/m, '') + '\nreturn view;')(
-    compute,
-    visit,
-  );
+  let body = visit ? js.replace(predicate, `(visit(), ${predicate})`) : js;
+  if (group) body = body.replace('key(row)', '(groupVisit(),key(row))');
+  const view = new Function(
+    'memo',
+    'visit',
+    'groupVisit',
+    body.replace(/^import .+$/m, '') + '\nreturn view;',
+  )(compute, visit, group);
   const query = state(''),
     tier = state('');
-  const { rows, matches }: { rows: Row[]; matches: () => Row[] } = view(inputs, query, tier);
+  const { rows, matches }: { rows: Row[]; matches: () => Result } = view(inputs, query, tier);
   return { rows, matches, query, tier };
 }
 
-describe('incremental filters over frozen snapshots', () => {
+const local = `import { compute as memo } from '@purityjs/signals';
+function view(data, search, service) {
+  const records = Array.from(data, item => ({
+    item, text: \`\${item.text}\`.trim().toLowerCase(), group: item.group
+  }));
+  const matches = memo(() => {
+    const q = search();
+    const tier = service();
+    return records.filter(r => ${predicate}).map(r => r.item);
+  });
+  return { matches };
+}`;
+
+describe('incremental filters over stable snapshots', () => {
   it('recognizes the actual desk, keeps default-off windowing independent and skips server builds', () => {
     const desk = readFileSync(
       new URL('../../../examples/dashboard/src/orders/desk.ts', import.meta.url),
       'utf8',
     );
     expect(compile(desk)).toContain('__purity_refine__');
+    expect(compile(desk)).not.toContain('rows.every(check)');
     expect(compile(desk)).not.toContain('__purity_fixed__');
     expect(compile(desk, { windowedEach: true, execution: 'wasm' })).toContain('__purity_refine__');
     for (const option of [{ incrementalFilter: false }, { hydratable: true }, { strictAot: false }])
       expect(compile(desk, option)).not.toContain('_refine__');
     expect(compile(desk, {}, true)).not.toContain('_refine__');
     expect(compile(source + '\n// \\u{110000} __purity_filter__')).toContain('__purity0_refine__');
+  });
+
+  it('infers stable private records without freezing or copying projected arrays twice', () => {
+    const js = compile(local);
+    expect(js).not.toContain('freeze');
+    expect(js).not.toContain('.slice()');
+    expect(js).not.toContain('rows.every(check)');
+    let visits = 0,
+      groups = 0;
+    const { matches, query, tier } = run<Input[]>(
+      local,
+      data,
+      true,
+      () => visits++,
+      () => groups++,
+    );
+    query('987');
+    const first = matches();
+    expect(first).toHaveLength(20);
+    expect(first[0]).toBe(data[987]);
+    expect([visits, groups]).toEqual([10000, 0]);
+    first.splice(0);
+    visits = 0;
+    tier('normal');
+    const subset = matches();
+    expect(subset).toEqual(
+      data.filter((r) => r.group === 'normal' && String(r.text).includes('987')),
+    );
+    expect([visits, groups]).toEqual([20, 0]);
+    tier('');
+    expect(matches()).toHaveLength(20);
+    tier('express');
+    query('');
+    expect(matches()).toHaveLength(2500);
+    expect(groups).toBe(10000);
+    tier('__proto__');
+    expect(matches()[0]).toBe(data[3]);
+    expect(groups).toBe(10000);
+  });
+
+  it('keeps private counts reactive and emits only the required search code', () => {
+    const code = local
+      .replace(predicate, 'r.text.includes(q)')
+      .replace('.map(r => r.item)', '.length');
+    const js = compile(code);
+    expect(js).not.toContain('groups');
+    expect(js).not.toContain('.slice()');
+    const { query, matches } = run<number>(code);
+    query('987');
+    expect(matches()).toBe(20);
+    query('9876');
+    expect(matches()).toBe(1);
+    query('');
+    expect(matches()).toBe(10000);
+    for (const options of [
+      { incrementalFilter: false },
+      { hydratable: true },
+      { strictAot: false },
+    ])
+      expect(compile(code, options)).toBe(code);
+    expect(compile(code, {}, true)).toBe(code);
+  });
+
+  it('keeps a shared helper safe across private and exposed filters in one module', () => {
+    const combined =
+      source + local.slice(local.indexOf('\n')).replace('function view(', 'function project(');
+    const js = compile(combined);
+    expect(js.match(/function __purity_refine__/g)).toHaveLength(1);
+    expect(js).toContain('rows.every(check)');
+    const { query, matches } = run(combined);
+    query('987');
+    matches().length = 0;
+    query('9876');
+    expect(matches()).toHaveLength(1);
+    query('987');
+    expect(matches()).toHaveLength(20);
+  });
+
+  it('retains checks for unknown methods and the last definition of duplicate fields', () => {
+    const unknown = source.replace('text: item.text', 'text: item.text.toLowerCase()');
+    const duplicate = source.replace('text: item.text', 'text: "literal", text: item.text');
+    for (const code of [unknown, duplicate]) expect(compile(code)).toContain('rows.every(check)');
+    const broken = {
+      includes: () => {
+        throw new Error('observed');
+      },
+    };
+    const { query, tier, matches } = run(
+      duplicate,
+      data.slice(0, 100).map((r, i) => (i ? r : { ...r, text: broken })),
+    );
+    tier('normal');
+    query('delivery');
+    expect(matches()).toHaveLength(25);
+    tier('express');
+    expect(() => matches()).toThrow('observed');
+  });
+
+  it('allows a private array of frozen rows, including a mutable returned array', () => {
+    const code = source
+      .replace('Object.freeze(Array.from', '(Array.from')
+      .replace('q || tier ?', 'true ?')
+      .replace(' : rows;', ' : [];')
+      .replace('return { rows, matches }', 'return { matches }');
+    const { query, matches } = run(code);
+    query('987');
+    const first = matches();
+    first.length = 0;
+    query('9876');
+    expect(matches()[0].id).toBe(9876);
+    query('987');
+    expect(matches()).toHaveLength(20);
+  });
+
+  it('accepts private strings, including a count, and checks unknown values before reuse', () => {
+    const words = local
+      .replace(/Array\.from[^;]+;/, 'Array.from(data, item => item.text);')
+      .replace(predicate, 'r.includes(q)')
+      .replace('.map(r => r.item)', '');
+    expect(compile(words)).toContain('rows.every(check)');
+    const { query, matches } = run<string[]>(words);
+    query('987');
+    matches().length = 0;
+    query('9876');
+    expect(matches()).toEqual(['delivery 9876 🚲\0配送']);
+    const count = run<number>(words.replace('r.includes(q));', 'r.includes(q)).length;'));
+    count.query('987');
+    expect(count.matches()).toBe(20);
+    const copied = words.replace('Array.from(data, item => item.text)', 'Array.from(data)');
+    expect(compile(copied)).toContain('_refine__');
+    let calls = 0;
+    const custom = { includes: () => ++calls % 2 === 0 };
+    const mixed = run(
+      words,
+      data.slice(0, 100).map((item) => ({ ...item, text: custom })),
+    );
+    mixed.query('x');
+    expect(mixed.matches()).toHaveLength(50);
+    mixed.query('xy');
+    expect(mixed.matches()).toHaveLength(50);
+    expect(calls).toBe(200);
+  });
+
+  it.each([
+    local.replace('return { matches }', 'return { matches, records }'),
+    local.replace('const matches', 'const alias = records; const matches'),
+    local.replace('const matches', 'const mutate = () => records.pop(); const matches'),
+    local.replace(
+      'const matches',
+      'const mutate = () => r\\u0065cords[0].text = "changed"; const matches',
+    ),
+    local.replace('const matches', 'eval("records.pop()"); const matches'),
+    local.replace('const records', 'let records'),
+    local.replace('Array.from(data,', 'data.map('),
+    local.replace('item, text:', 'item, get text() { return item.text }, extra:'),
+    local.replace('.map(r => r.item)', ''),
+    local.replace('.map(r => r.item)', '.map(r => r)'),
+    local.replace('.map(r => r.item)', '.map(r => r.missing)'),
+    local.replace('.map(r => r.item)', '.map((r, i, a) => a)'),
+    local.replace('.map(r => r.item)', '.map(r => read(r))'),
+    local
+      .replace('function view(data, search, service) {', 'export ')
+      .replace('return { matches };\n}', ''),
+  ])('leaves unproven private snapshot %# alone', (code) => {
+    expect(compile(code)).toBe(code);
   });
 
   it('keeps source order and identities through refinements, tier switches, eviction and empty results', () => {

@@ -174,6 +174,101 @@ describe('AOT output runs correctly under jsdom', () => {
     },
   );
 
+  it.each(['local', 'row', 'key'])(
+    'indexes a %s predicate without rereading row keys',
+    async (kind) => {
+      const local = kind === 'local';
+      const byKey = kind === 'key';
+      const test = local ? 'active()' : byKey ? 'active(item().id)' : 'active(item())';
+      const source = listSource(
+        '<li class=${() => ' +
+          test +
+          ' ? "yes" : "no"} aria-current=${() => ' +
+          test +
+          ' ? "true" : "false"}>row</li>',
+      )
+        .replace(
+          'const make',
+          local
+            ? 'const make'
+            : 'const active = x => chosen() === ' + (byKey ? 'x' : 'x.id') + '; const make',
+        )
+        .replace(
+          'item => {',
+          local ? 'item => { const active = () => chosen() === item().id;' : 'item => {',
+        );
+      for (const keyedSelection of [false, true]) {
+        const compiler = purity({ keyedSelection, execution: 'js' });
+        const { make } = evalAot(source, compiler);
+        const host = document.createElement('div');
+        let reads = 0;
+        const rows = Array.from({ length: 100 }, (_, id) => ({
+          get id() {
+            reads++;
+            return id;
+          },
+        }));
+        let select!: (key: number) => void;
+        const app = mount(
+          () =>
+            make(rows, (send: typeof select) => {
+              select = send;
+            }),
+          host,
+        );
+        try {
+          const items = host.querySelectorAll('li');
+          expect(items[1].className).toBe('yes');
+          reads = 0;
+          select(99);
+          await Promise.resolve();
+          expect(host.querySelectorAll('.yes[aria-current="true"]')).toHaveLength(1);
+          expect(items[99].className).toBe('yes');
+          expect(items[1].getAttribute('aria-current')).toBe('false');
+          if (keyedSelection) expect(reads).toBe(0);
+          else expect(reads).toBeGreaterThanOrEqual(rows.length);
+        } finally {
+          app.unmount();
+        }
+      }
+    },
+  );
+
+  it('keeps other uses of a local predicate reactive during adoption and key replacement', async () => {
+    const source = listSource(
+      '<li class=${() => active() ? "yes" : "no"}>${() => active() ? item().label : "-"}</li>',
+    ).replace('item => {', 'item => { const active = () => chosen() === item().id;');
+    const compiler = purity({ hydratable: true, execution: 'wasm' });
+    expect(compiler.transform(source, 'app.ts')!.code).toContain('__purity_select__');
+    const { make } = evalAot(source, compiler);
+    const host = document.createElement('div');
+    host.innerHTML =
+      '<ul><!--[--><!--e--><!--er:1--><li><!--[-->A<!--]--></li><!--/er--><!--er:2--><li><!--[-->-<!--]--></li><!--/er--><!--/e--><!--]--></ul>';
+    const second = host.querySelectorAll('li')[1];
+    const rows = state([
+      { id: 1, label: 'A' },
+      { id: 2, label: 'B' },
+    ]);
+    let select!: (key: number) => void;
+    const app = hydrate(host, () =>
+      make(rows, (send: typeof select) => {
+        select = send;
+      }),
+    );
+    try {
+      select(2);
+      await Promise.resolve();
+      expect(host.querySelector('.yes')).toBe(second);
+      expect(host.textContent).toBe('-B');
+      rows([{ id: 2, label: 'New' }]);
+      await Promise.resolve();
+      expect(host.querySelector('.yes')).toBe(second);
+      expect(host.textContent).toBe('New');
+    } finally {
+      app.unmount();
+    }
+  });
+
   it.each([false, true])('indexes only mounted virtual rows (adopt=%s)', async (hydratable) => {
     const source = listSource('<li class=' + selectedClass + '>row</li>')
       .replace(

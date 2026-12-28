@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { parseSync } from 'oxc-parser';
 import { describe, expect, it } from 'vite-plus/test';
 import { purity, type PurityPluginOptions } from '../src/index.ts';
@@ -24,6 +25,41 @@ function compile(
 }
 
 describe('windowed each', () => {
+  it('keeps the dispatch desk on both fast paths', () => {
+    const file = new URL('../../../examples/dashboard/src/orders/desk.ts', import.meta.url);
+    const code = compile(readFileSync(file, 'utf8'));
+    expect(code).toContain('__purity_fixed__(60)');
+    expect(code).toContain('__purity_select__(current,');
+  });
+
+  it('keeps a local selection predicate independent of the window and indexing options', () => {
+    const input = fixed
+      .replace('{ each }', '{ each, state }')
+      .replace('export const', 'const chosen = state(0); export const')
+      .replace(
+        'item => html`<div>',
+        'item => { const active = () => chosen() === item().id; return html`<div class=${() => active() ? "yes" : "no"}>',
+      )
+      .replace('`, x =>', '` }, x =>');
+    for (const windowedEach of [false, true]) {
+      for (const keyedSelection of [false, true]) {
+        const code = compile(input, { windowedEach, keyedSelection });
+        expect(code.includes('__purity_fixed__(32)(rows')).toBe(windowedEach);
+        expect(code.includes('__purity_select__(chosen,')).toBe(keyedSelection);
+      }
+    }
+    for (const code of [
+      compile(input, { windowedEach: true }, true),
+      compile(input, { windowedEach: true, hydratable: true }),
+      compile(input.replace('const active = () =>', 'const active = setup(), other = () =>')),
+      compile(input.replace('const active = () =>', 'const active =')),
+      compile(input.replace('chosen()', 'unknown()')),
+      compile(input.replace('item().id', 'item().other')),
+      compile(input.replace('data-purity-window', '')),
+    ])
+      expect(code).not.toContain('/virtual');
+  });
+
   it('links only fixed windowing for a static stride, preserving type arguments', () => {
     const code = compile(fixed.replace('each(rows', 'each<Row>(rows'));
     expect(code).toContain(

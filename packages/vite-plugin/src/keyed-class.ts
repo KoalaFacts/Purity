@@ -25,15 +25,7 @@ export interface KeyedList {
   inactive: string;
 }
 
-// Only a direct return. Moving the selection out of a row must not skip setup.
-function result(fn: ArrowFunctionExpression) {
-  const { body } = fn;
-  let expr =
-    body.type === 'BlockStatement'
-      ? body.body.length === 1 && body.body[0].type === 'ReturnStatement'
-        ? body.body[0].argument
-        : null
-      : body;
+function unwrap(expr: Expression | null) {
   while (
     expr?.type === 'TSAsExpression' ||
     expr?.type === 'TSSatisfiesExpression' ||
@@ -41,6 +33,13 @@ function result(fn: ArrowFunctionExpression) {
   )
     expr = expr.expression;
   return expr;
+}
+
+// Only a direct return. Moving the selection out of a row must not skip setup.
+function result({ body }: ArrowFunctionExpression) {
+  if (body.type !== 'BlockStatement') return unwrap(body);
+  const [stmt] = body.body;
+  return body.body.length === 1 && stmt.type === 'ReturnStatement' ? unwrap(stmt.argument) : null;
 }
 
 function property(expr: Expression | null | undefined) {
@@ -105,28 +104,66 @@ function literal(expr: Expression) {
     return negative ? -num.value : num.value;
 }
 
-function choice(body: Expression | null | undefined, isKey: ReturnType<typeof keyTest>) {
-  if (body?.type !== 'ConditionalExpression') return;
-  const { test, consequent, alternate } = body;
-  if (test.type !== 'BinaryExpression' || (test.operator !== '===' && test.operator !== '!=='))
+function comparison(test: Expression | null, isKey: ReturnType<typeof keyTest>) {
+  if (test?.type !== 'BinaryExpression' || (test.operator !== '===' && test.operator !== '!=='))
     return;
   const selectedRead = isKey(test.right) ? test.left : isKey(test.left) ? test.right : undefined;
   if (selectedRead?.type !== 'CallExpression') return;
   const selected = read(selectedRead);
+  if (selected) return { selected, selectedRead, equal: test.operator === '===' };
+}
+
+function choice(
+  body: Expression | null,
+  match: (test: Expression) => ReturnType<typeof comparison>,
+) {
+  if (body?.type !== 'ConditionalExpression') return;
+  const { test, consequent, alternate } = body;
+  const predicate = match(test);
+  if (!predicate) return;
+  const { selected, selectedRead, equal } = predicate;
   const yes = literal(consequent),
     no = literal(alternate);
-  if (!selected || yes === undefined || no === undefined || yes === no) return;
-  return test.operator === '==='
+  if (yes === undefined || no === undefined || yes === no) return;
+  return equal
     ? { selected, selectedRead, active: yes, inactive: no }
     : { selected, selectedRead, active: no, inactive: yes };
 }
 
-function rowRenderer(call: CallExpression) {
+function rowRenderer(call: CallExpression, bindings: ModuleBindings) {
   if (call.arguments.length < 2 || call.arguments.length > 3) return;
   const row = callback(call.arguments[1], 3);
   const field = keyField(call.arguments[2]);
   if (!row || field === undefined) return;
-  const template = row.expr;
+  const { name } = row;
+  const isKey = keyTest(name, field, true);
+  let template = row.expr;
+  let local: { name: string; test: NonNullable<ReturnType<typeof comparison>> } | undefined;
+  const { body } = row.getter;
+  // Creating a closure does not read the row or run setup. Keep its declaration
+  // and calls in place, including any unrelated reactive uses in the template.
+  if (!template && body.type === 'BlockStatement' && body.body.length === 2) {
+    const [decl, ret] = body.body;
+    if (
+      decl.type !== 'VariableDeclaration' ||
+      decl.kind !== 'const' ||
+      decl.declarations.length !== 1 ||
+      ret.type !== 'ReturnStatement'
+    )
+      return;
+    const [{ id, init }] = decl.declarations;
+    if (
+      id.type !== 'Identifier' ||
+      init?.type !== 'ArrowFunctionExpression' ||
+      init.async ||
+      init.params.length
+    )
+      return;
+    const test = comparison(result(init), isKey);
+    if (!test || !bindings.fromState(test.selected, test.selectedRead.start, call)) return;
+    local = { name: id.name, test };
+    template = unwrap(ret.argument);
+  }
   if (
     template?.type !== 'TaggedTemplateExpression' ||
     template.tag.type !== 'Identifier' ||
@@ -134,14 +171,33 @@ function rowRenderer(call: CallExpression) {
   )
     return;
 
-  return { template, name: row.name, field };
+  // A shared predicate may take the whole row or its exact key. Resolve its
+  // state in the definition scope as well as at the generated list callback.
+  function match(test: Expression) {
+    if (test.type !== 'CallExpression') return comparison(test, isKey);
+    if (local && read(test) === local.name) return local.test;
+    if (test.optional || test.callee.type !== 'Identifier' || test.arguments.length !== 1) return;
+    const [arg] = test.arguments;
+    const projection = isKey(arg)
+      ? ''
+      : arg.type !== 'SpreadElement' && read(arg) === name
+        ? field
+        : undefined;
+    if (projection === undefined) return;
+    const init = bindings.initializer(test.callee.name, test.start);
+    if (!init || init.end > call.start) return;
+    const helper = callback(init, 1);
+    if (!helper) return;
+    const found = comparison(helper.expr, keyTest(helper.name, projection, false));
+    if (found && bindings.fromState(found.selected, found.selectedRead.start, call)) return found;
+  }
+  return { template, name, field, match, isKey };
 }
 
 function matchRow(
   call: CallExpression,
-  { template, name, field }: NonNullable<ReturnType<typeof rowRenderer>>,
+  { template, name, field, match, isKey }: NonNullable<ReturnType<typeof rowRenderer>>,
 ): KeyedRow | undefined {
-  const isKey = keyTest(name, field, true);
   const bindings: KeyedRow['bindings'] = [];
   let selected: string | undefined;
   let keyText: number[] | undefined;
@@ -171,7 +227,7 @@ function matchRow(
       (keyText ??= []).push(slot);
       continue;
     }
-    const binding = choice(body, isKey);
+    const binding = choice(body, match);
     if (!binding) continue;
     if (selected && selected !== binding.selected) return;
     selected = binding.selected;
@@ -213,7 +269,7 @@ function matchList(call: CallExpression): KeyedList | undefined {
   const row = callback(props.get('class'), 2);
   const field = keyField(props.get('key'));
   if (!row || field === undefined) return;
-  const binding = choice(row.expr, keyTest(row.name, field, false));
+  const binding = choice(row.expr, (test) => comparison(test, keyTest(row.name, field, false)));
   if (!binding || typeof binding.active !== 'string' || typeof binding.inactive !== 'string')
     return;
   const { selected, selectedRead, active, inactive } = binding;
@@ -247,7 +303,7 @@ export function keyedSelections(
       if (list && fromState(list.selected, list.selectedRead.start, call)) lists.push(list);
       continue;
     }
-    const renderer = rowRenderer(call);
+    const renderer = rowRenderer(call, bindings);
     if (!renderer || shadowed('html', renderer.template.start)) continue;
     const host = windowHosts?.get(call.start);
     if (host && call.arguments.length === 3 && imports.get(call.callee.name) === 'each') {

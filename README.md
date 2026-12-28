@@ -155,6 +155,9 @@ compute, resource with retry+pollInterval, lazyResource, debounced,
 each, mount): [koalafacts.github.io/Purity/dashboard](https://koalafacts.github.io/Purity/dashboard/)
 ([source](./examples/dashboard))
 
+Try [Parcelroom](./examples/dashboard/README.md#parcelroom) locally to search
+10,000 orders, watch shipment updates and edit notes while scrolling.
+
 ## Status
 
 **Pre-1.0.** Purity uses Apache-2.0 from 0.5.0; see the

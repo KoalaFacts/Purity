@@ -262,8 +262,8 @@ export interface RoutesOptions {
  * Configuration options for the Purity Vite plugin.
  */
 export interface PurityPluginOptions {
-  /** Refine simple searches on stable snapshots in strict client builds. Default true. */
-  incrementalFilter?: boolean | undefined;
+  /** Refine searches on stable snapshots (default true). 'indexed' also indexes eligible generators. */
+  incrementalFilter?: boolean | 'indexed' | undefined;
   /** Reuse the row index for statically proven selection changes. Default true. */
   keyedSelection?: boolean | undefined;
   /** Window eligible keyed each() rows under data-purity-window in strict
@@ -339,7 +339,7 @@ export function purity(options?: PurityPluginOptions) {
   const strictAot = options?.strictAot !== false;
   const stripServerModules = options?.stripServerModules !== false;
   const settings: TransformSettings = {
-    incrementalFilter: options?.incrementalFilter !== false,
+    incrementalFilter: options?.incrementalFilter ?? true,
     keyedSelection: options?.keyedSelection !== false,
     windowedEach: options?.windowedEach === true,
     execution: options?.execution,
@@ -509,7 +509,7 @@ export function purity(options?: PurityPluginOptions) {
 
 /** Options shared by every `transform` call of one plugin instance. */
 interface TransformSettings {
-  incrementalFilter: boolean;
+  incrementalFilter: boolean | 'indexed';
   keyedSelection: boolean;
   windowedEach: boolean;
   execution: PurityPluginOptions['execution'];
@@ -727,7 +727,7 @@ function transformModule(
       !hydratable &&
       !ssr &&
       workingCode.includes('data-purity-window'),
-    filters,
+    filters && settings.incrementalFilter,
   );
 
   // Surface compile failures: prefer the Rollup/Vite plugin context
@@ -1936,7 +1936,7 @@ function compileTemplates(
   execution?: PurityPluginOptions['execution'],
   keyedSelection = false,
   windowedEach = false,
-  filters = false,
+  filters: boolean | 'indexed' = false,
 ): CompileResult {
   const warnings: string[] = [];
   const lineStarts = buildLineStarts(source);

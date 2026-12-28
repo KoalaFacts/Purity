@@ -283,6 +283,42 @@ SSR and hydration keep ordinary filtering. Small snapshots (under 64
 rows) and queries over 256 UTF-16 code units use native filtering.
 Use `purity({ incrementalFilter: false })` to disable this optimization.
 
+#### Index generated search data
+
+For repeated independent lookups on the same large snapshot, enable
+`purity({ incrementalFilter: 'indexed' })`. The compiler can then build a
+character index while generating the rows. Keep the default `true` for a
+page where startup matters more or most searches refine the previous one.
+Indexing spends extra time and memory during generation even if nobody
+searches. The [order demo measurements](../../examples/dashboard/README.md#generated-search-index)
+show both workloads.
+
+```ts
+const rows = Array.from({ length: 10_000 }, (_, i) => `order-${i}`);
+const matches = compute(() => {
+  const q = search();
+  return rows.filter((word) => word.includes(q));
+});
+```
+
+The existing snapshot and predicate checks still apply. Fusion requires
+a fixed `Array.from({ length: N }, mapper)` with a literal integer from
+4,096 through 32,768, an arrow mapper and a proven string result or field.
+The length must be the only property. Directly exported declarations,
+unknown iterables and overlapping template rewrites keep ordinary generation.
+As with the default search transform, this assumes unmodified built-ins.
+Each snapshot gets at most one private index. If any indexed string exceeds
+128 UTF-16 code units, generation drops the buffer and keeps producing rows.
+
+Each block of 32 rows uses 37 unsigned 32-bit words. Lowercase ASCII letters
+and digits have one word each. Other code units share a word. A single
+dedicated character without a category gives exact matches directly.
+For other searches the compiler intersects masks for up to six code units
+and runs the original predicate on candidates in source order. A narrower
+cached result can take precedence. Checking blocks still scales with the
+number of rows, and common characters or collisions can admit every row.
+SSR, hydration and non-strict builds use the original filter.
+
 ### Mount rows on demand
 
 For long, scrollable lists, enable `purity({ windowedEach: true })` in Vite

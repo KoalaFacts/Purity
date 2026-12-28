@@ -15,6 +15,13 @@ function view(data, search, service) {
   return { rows, matches };
 }`;
 const predicate = '(!tier || r.group === tier) && r.text.includes(q)';
+const generated = source.replace(
+  /Array\.from\(data,[^;]+\)\)/,
+  `Array.from({length: 10000}, (_, id) => {
+    const item = data[id];
+    return Object.freeze({ text: \`\${item.text}\`, group: item.group, id, item });
+  }))`,
+);
 type Input = { text: unknown; group: string };
 type Row = Input & { id: number; item: Input };
 const data = Array.from({ length: 10000 }, (_, id) => ({
@@ -29,12 +36,13 @@ function compile(code = source, options?: PurityPluginOptions, ssr = false) {
 function run<Result = Row[]>(
   code = source,
   inputs: Input[] = data,
-  enabled = true,
+  enabled: boolean | 'indexed' = true,
   visit?: () => void,
   group?: () => void,
 ) {
   const js = compile(code, { incrementalFilter: enabled });
-  expect(js.includes('_refine__')).toBe(enabled);
+  expect(js.includes('_refine__')).toBe(!!enabled);
+  if (enabled === 'indexed') expect(js).toContain('_collect__');
   // Count predicate evaluations after compilation, without changing the source
   // shape seen by the optimizer or instrumenting unrelated arrays.
   let body = visit ? js.replace(predicate, `(visit(), ${predicate})`) : js;
@@ -64,6 +72,8 @@ function view(data, search, service) {
   return { matches };
 }`;
 
+const indexed = { incrementalFilter: 'indexed' } as const;
+
 describe('incremental filters over stable snapshots', () => {
   it('recognizes the actual desk, keeps default-off windowing independent and skips server builds', () => {
     const desk = readFileSync(
@@ -71,6 +81,14 @@ describe('incremental filters over stable snapshots', () => {
       'utf8',
     );
     expect(compile(desk)).toContain('__purity_refine__');
+    expect(compile(desk)).not.toContain('__purity_collect__');
+    expect(compile(desk, { incrementalFilter: true })).not.toContain('__purity_collect__');
+    expect(compile(generated, { incrementalFilter: true })).toBe(compile(generated));
+    expect(compile(desk, indexed)).toContain('__purity_collect__');
+    expect(compile(desk, { ...indexed, execution: 'wasm' })).toContain('__purity_collect__');
+    expect(compile(desk, { ...indexed, hydratable: true })).not.toContain('_collect__');
+    expect(compile(desk, { ...indexed, strictAot: false })).not.toContain('_collect__');
+    expect(compile(desk, indexed, true)).not.toContain('_collect__');
     expect(compile(desk)).not.toContain('rows.every(check)');
     expect(compile(desk)).not.toContain('__purity_fixed__');
     expect(compile(desk, { windowedEach: true, execution: 'wasm' })).toContain('__purity_refine__');
@@ -78,6 +96,224 @@ describe('incremental filters over stable snapshots', () => {
       expect(compile(desk, option)).not.toContain('_refine__');
     expect(compile(desk, {}, true)).not.toContain('_refine__');
     expect(compile(source + '\n// \\u{110000} __purity_filter__')).toContain('__purity0_refine__');
+  });
+
+  it('fuses generation with a bounded character index and verifies only candidates', () => {
+    const js = compile(generated, indexed);
+    expect(js).toContain('Uint32Array(11581)');
+    expect(js).not.toContain('Array.from(');
+    let visits = 0,
+      groups = 0;
+    const { rows, matches, query, tier } = run(
+      generated,
+      data,
+      'indexed',
+      () => visits++,
+      () => groups++,
+    );
+    expect(Object.isFrozen(rows)).toBe(true);
+    expect(Object.isFrozen(rows[0])).toBe(true);
+    expect(Reflect.ownKeys(rows)).toHaveLength(10001);
+    expect(Reflect.ownKeys(rows[0])).toEqual(['text', 'group', 'id', 'item']);
+    expect(matches()).toBe(rows);
+    function search(q: string, t = '') {
+      visits = 0;
+      query(q);
+      tier(t);
+      const result = matches();
+      const expected = rows.filter((r) => (!t || r.group === t) && String(r.text).includes(q));
+      expect(result.length).toBe(expected.length);
+      expect(result.every((r, i) => r === expected[i])).toBe(true);
+      return visits;
+    }
+    expect(search('987')).toBe(204);
+    expect(search('9876')).toBe(20);
+    expect(search('987')).toBe(0);
+    expect(search('v')).toBe(0);
+    expect(search('z')).toBe(0);
+    expect(search('6')).toBe(0);
+    expect(search('245', 'express')).toBe(204);
+    expect(groups).toBe(0);
+    expect(search('', 'express')).toBe(0);
+    expect(groups).toBe(10000);
+    expect(search('v', 'express')).toBe(2500);
+    expect(search('v'.repeat(257))).toBe(10000);
+  });
+
+  it('retains exact substring order, duplicates, Unicode, tails and bit 31', () => {
+    const values = [
+      'xy',
+      'yx',
+      'x',
+      'y',
+      '\0',
+      'a\0b',
+      '🌙',
+      '\ud83c',
+      '\udf19',
+      '東京',
+      '東京駅',
+      'X',
+      'ää',
+      '',
+    ];
+    const inputs = data.slice(0, 4129).map((item, i) => ({
+      ...item,
+      text: i % 32 === 31 || i === 4128 ? 'end' : values[i % values.length],
+    }));
+    const { rows, matches, query, tier } = run(
+      generated.replace('10000', '4129'),
+      inputs,
+      'indexed',
+    );
+    for (const q of [
+      'e',
+      'end',
+      'x',
+      'xy',
+      'yx',
+      'xx',
+      'xxy',
+      'X',
+      '\0',
+      'a\0',
+      '🌙',
+      '\ud83c',
+      '\udf19',
+      '駅',
+      '京東',
+      'ää',
+      '東京',
+      '東京駅',
+      'x',
+      'end',
+    ]) {
+      for (const t of ['', 'constructor', '__proto__', 'express']) {
+        query(q);
+        tier(t);
+        const result = matches();
+        const expected = rows.filter((r) => (!t || r.group === t) && String(r.text).includes(q));
+        expect(result.length).toBe(expected.length);
+        expect(result.every((r, i) => r === expected[i])).toBe(true);
+        result.reverse().splice(0, 5);
+      }
+    }
+  });
+
+  it('drops a partial index for long text and still maps once in order', () => {
+    const input = data
+      .slice(0, 4096)
+      .map((item, i) => ({ ...item, text: i === 2048 ? 'h'.repeat(129) : i === 4095 ? 'h' : 'a' }));
+    let visits = 0,
+      reads = 0;
+    const { query, matches } = run(
+      generated.replace('10000', '4096'),
+      input.map((item, i) => ({
+        group: item.group,
+        get text() {
+          if (reads++ !== i) throw Error('out of order');
+          return item.text;
+        },
+      })),
+      'indexed',
+      () => visits++,
+    );
+    expect(reads).toBe(4096);
+    query('h');
+    expect(matches().map((r) => r.id)).toEqual([2048, 4095]);
+    expect(visits).toBe(4096);
+    expect(reads).toBe(4096);
+  });
+
+  it('shares an index only for the same field and isolates component instances', () => {
+    const code = generated.replace('id, item }', 'id, item, extra: `x${id}` }').replace(
+      'return { rows, matches };',
+      `
+        const same=memo(()=>{const q=search();return rows.filter(r=>r.text.includes(q));});
+        const other=memo(()=>{const q=search();return rows.filter(r=>r.extra.includes(q));});
+        return { rows, matches:()=>[matches(),same(),other()] };`,
+    );
+    expect(compile(code, indexed).match(/new globalThis.Uint32Array/g)).toHaveLength(1);
+    const a = run<Row[][]>(code, data, 'indexed');
+    const b = run<Row[][]>(
+      code,
+      data.map((r) => ({ ...r, text: 'x' })),
+      'indexed',
+    );
+    a.query('x');
+    b.query('x');
+    expect(a.matches().map((r) => r.length)).toEqual([0, 0, 10000]);
+    expect(b.matches().map((r) => r.length)).toEqual([10000, 10000, 10000]);
+  });
+
+  it('stops at the same throwing mapper and preserves lexical arguments and callback arity', () => {
+    const code = generated.replace(
+      'const item = data[id];',
+      `
+      const item = arguments[0][id];
+      const report = data.observe(_,id);
+    `,
+    );
+    const observed: number[] = [];
+    const input = Object.assign(data.slice(), {
+      observe(value: unknown, id: number) {
+        if (value !== undefined) throw Error('argument changed');
+        if (id === 3) throw Error('mapper stopped');
+        observed.push(id);
+      },
+    });
+    expect(() => run(code, input, 'indexed')).toThrow('mapper stopped');
+    expect(observed).toEqual([0, 1, 2]);
+  });
+
+  it('only changes eligible declarations, including nested template edits and local name collisions', () => {
+    const mixed = generated.replace(
+      'const item = data[id];',
+      'const item = data[id]; const node = html`<i>ok</i>`;',
+    );
+    const code = "import {html} from '@purityjs/core/jit';\n" + mixed;
+    expect(compile(code, indexed)).not.toContain('_collect__');
+    expect(compile(code, indexed)).toContain('__purity_refine__');
+    const shadow = generated.replace('const rows', 'const __purity_bits_0 = 42; const rows');
+    expect(compile(shadow, indexed)).toContain('__purity0_collect__');
+    expect(compile(generated.replace('10000', '32768'), indexed)).toContain('Uint32Array(37888)');
+    expect(compile(generated.replace(predicate, 'r.group === tier'), indexed)).not.toContain(
+      '_collect__',
+    );
+  });
+
+  it('supports private strings without exposing the index or evaluating input earlier', () => {
+    const code = `import {compute as memo} from '@purityjs/signals';
+      function view(data, search){
+        const matches = make();
+        const words = Array.from({length:4097}, (_,id) => \`row\${id}\`);
+        function make(){return memo(()=>{const q=search();return q ? words.filter(w=>w.includes(q)) : []})}
+        return {matches};
+      }`;
+    const { query, matches } = run<string[]>(code, data, 'indexed');
+    query('row4096');
+    expect(matches()).toEqual(['row4096']);
+    query('z');
+    expect(matches()).toEqual([]);
+  });
+
+  it.each([
+    generated.replace('10000', '4095'),
+    generated.replace('10000', '32769'),
+    generated.replace('10000', '4096.5'),
+    generated.replace('10000', 'data.length'),
+    generated.replace('10000', '10000, 0: 3'),
+    generated.replace('length: 10000', 'get length(){return 10000}'),
+    generated.replace('length: 10000', 'length: 10000, [Symbol.iterator]:custom'),
+    generated.replace('text: `${item.text}`', 'text:item.text'),
+    generated.replace('service) {', 'service, globalThis) {'),
+    generated.replace('const matches', 'eval("1"); const matches'),
+    generated
+      .replace('function view(data, search, service) {', 'export ')
+      .replace('return { rows, matches };\n}', ''),
+  ])('retains ordinary generation for unproven or unbounded case %#', (code) => {
+    expect(compile(code, indexed)).not.toContain('_collect__');
+    expect(compile(code, indexed)).toContain('Array.from(');
   });
 
   it('infers stable private records without freezing or copying projected arrays twice', () => {

@@ -8,7 +8,12 @@ const base = process.env.DEMO_BASE ?? '/Purity/dashboard/';
 
 export default defineConfig({
   base,
-  plugins: [purity({ windowedEach: true })],
+  plugins: [
+    purity({
+      windowedEach: true,
+      incrementalFilter: process.env.DEMO_INDEXED_SEARCH === '1' ? 'indexed' : true,
+    }),
+  ],
   resolve: {
     alias: [
       {

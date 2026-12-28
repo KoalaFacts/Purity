@@ -68,6 +68,48 @@ Each frame starts a synthetic click and checks the highlighted row and
 details. Timing includes the reactive flush and layout, excludes paint and
 has no pass threshold.
 
+#### Generated search index
+
+Parcelroom uses the default incremental filter. To exercise automatic
+indexing on exactly the same order model, run this from the repository root.
+
+```bash
+npx cross-env DEMO_INDEXED_SEARCH=1 npm run check:orders -w examples/dashboard
+```
+
+This enables [indexed filtering](../../packages/vite-plugin/README.md#index-generated-search-data)
+for the demo build. The compiler writes the index in the mapper loop.
+For 10,000 orders the buffer uses 46,324 bytes (313 blocks × 37 words ×
+4 bytes). There is no copy of the search strings.
+
+SV2-008 and SV2-015, local production builds in Chromium at 1280 × 800.
+Both builds mounted 15 rows. The default entry matched the `31d6a84`
+script byte for byte. The following values are medians from 11 alternating
+pairs after one warm-up pair.
+
+| Repeated order lookup                        |     Default |     Indexed |
+| -------------------------------------------- | ----------: | ----------: |
+| Mount through synchronous layout             |     57.6 ms |     65.8 ms |
+| First full order number                      |      7.4 ms |      8.1 ms |
+| First 12 lookups                             |     62.5 ms |     51.7 ms |
+| 108 lookups                                  |    471.7 ms |    408.5 ms |
+| Mount and 108 lookups, summed per page       |    531.5 ms |    474.2 ms |
+| Initial JS heap after forced GC              | 3,826,616 B | 3,831,188 B |
+| Initial backing storage, measured separately |    36,403 B |    83,357 B |
+| Initial scripts, gzip level 9 per file       |    12,692 B |    12,998 B |
+
+With scans paused, for `i` from 0 to 35, enter the order number
+`49999 - 127 * i`, the missing term `miss-` plus `i`, then `#` plus
+`44800 - 31 * i`. Each query replaces the previous text. Check all counts
+and matching IDs. Measurements include dispatch, a microtask and synchronous
+layout on separate frames, excluding paint and waits between inputs.
+
+A separate 15-pair run used the 18 edits below followed by `#499`, `50000`,
+`darwin` and `xxx`. The first `d` improved from 11.3 to 9.9 ms, but the
+22 edits together took 151.8 ms by default and 155.5 ms with the index.
+The default avoids the startup and storage costs. Consider indexing when
+users repeatedly jump between unrelated queries on one long-lived page.
+
 #### First search
 
 SV2-008 and SV2-015, local Chromium at 1280 × 800. Both production builds

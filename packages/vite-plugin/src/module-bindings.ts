@@ -64,7 +64,7 @@ export function analyzeBindings(
   keyedSelection: boolean,
   windowed: boolean,
   slots: readonly Expression[],
-  incrementalFilter = false,
+  incrementalFilter: boolean | 'indexed' = false,
 ) {
   const imports = importsOf(program);
   const helpers = new Set(imports.values());
@@ -138,6 +138,7 @@ export function analyzeBindings(
   // Only the declaration and one filter receiver may name a private array.
   // Count even shorthand references and same-spelled names in other scopes.
   const mentions = new Map<string, number>();
+  const declarations = incrementalFilter === 'indexed' ? new Map<Expression, number>() : undefined;
   let customBuiltins = false;
   let importedString = false;
   let unsupported = false;
@@ -251,6 +252,7 @@ export function analyzeBindings(
       const direct = scope.type === 'Program' || scope.type === 'BlockStatement';
       for (const { id, init } of node.declarations) {
         const value = direct && id.type === 'Identifier' && node.kind === 'const' ? init : null;
+        if (filters && value) declarations?.set(value, id.start);
         if (localState && value) safe.add(id.start);
         // Reject var collisions conservatively, including hoists from nested blocks.
         bind(id, node.kind === 'var' ? root : scope, value ?? undefined);
@@ -387,6 +389,12 @@ export function analyzeBindings(
     imports,
     computes: customBuiltins ? [] : computes,
     privateArray: (name: string) => !dynamic && mentions.get(name) === 2,
+    // A companion declarator must stay private and generated built-ins
+    // must resolve to the standard global, including inside nested views.
+    indexDeclaration: (name: string, init: Expression) =>
+      dynamic || mentions.get(name) === Infinity || mentions.has('globalThis')
+        ? undefined
+        : declarations?.get(init),
     shadowed,
     initializer,
     fromState,

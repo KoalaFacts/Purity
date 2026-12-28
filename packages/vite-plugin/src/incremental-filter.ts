@@ -50,6 +50,27 @@ function stringValue(expr: Expression, depth = 0): boolean {
 
 type Projection = { field: string } | 'count' | undefined;
 
+// Only a literal array-like with no iterator, getters or supplied elements
+// has a known size and the mapper arguments (undefined, index). Do not
+// speculate on .length or replace iteration of application-owned objects.
+function generation(array: Argument, input: Argument, map: ArrowFunctionExpression | undefined) {
+  if (!map || array.type !== 'CallExpression' || input.type !== 'ObjectExpression') return;
+  const [length] = input.properties;
+  if (
+    input.properties.length !== 1 ||
+    length.type !== 'Property' ||
+    length.computed ||
+    length.kind !== 'init' ||
+    length.key.type !== 'Identifier' ||
+    length.key.name !== 'length' ||
+    length.value.type !== 'Literal'
+  )
+    return;
+  const size = length.value.value;
+  if (typeof size !== 'number' || !Number.isInteger(size) || size < 4096 || size > 32768) return;
+  return { array, size, map };
+}
+
 // Array.from creates a fresh dense array. Without a freeze, require that
 // the only read is this filter. Fresh record literals can also skip freezing
 // when callers only see a count or one of their own fields.
@@ -62,12 +83,13 @@ function snapshot(init: Expression, name: string, projection: Projection, env: M
   if (!args || args[0].type === 'SpreadElement') return;
   const map = args[1];
   if (map && map.type !== 'ArrowFunctionExpression') return;
+  const build = generation(array, args[0], map);
   const row = map && returned(map);
   const record = row && builtin(row, 'Object', 'freeze', 1, env)?.[0];
   // A bare element is checked for primitive string type before caching.
   if (!record && row?.type !== 'ObjectExpression')
     return !projection || projection === 'count'
-      ? { strings: !!row && stringValue(row) }
+      ? { strings: !!row && stringValue(row), build }
       : undefined;
   const value = record ?? (privateRows && projection ? row : undefined);
   if (value?.type !== 'ObjectExpression') return;
@@ -85,7 +107,7 @@ function snapshot(init: Expression, name: string, projection: Projection, env: M
     fields.set(prop.key.name, prop.value);
   }
   if (projection && projection !== 'count' && !fields.has(projection.field)) return;
-  return { fields };
+  return { fields, build };
 }
 
 function fieldOf(expr: Argument, row: string) {
@@ -162,6 +184,7 @@ function plan(call: CallExpression, env: ModuleBindings) {
     tier = 'void 0',
     guard = 'null',
     category = 'null';
+  let readText: string | undefined;
   const both =
     test.body.type === 'LogicalExpression' && test.body.operator === '&&' ? test.body : undefined;
   const text = both?.right ?? test.body;
@@ -180,8 +203,9 @@ function plan(call: CallExpression, env: ModuleBindings) {
     )
       return;
     query = arg.name;
-    if (!(value ? stringValue(value) : info.strings))
-      guard = `r=>typeof ${direct ? 'r' : 'r.' + field}==="string"`;
+    const access = direct ? 'r' : 'r.' + field;
+    if (value ? stringValue(value) : info.strings) readText = 'r=>' + access;
+    else guard = `r=>typeof ${access}==="string"`;
   } else if (both) return;
   if (both || text.type !== 'CallExpression') {
     const condition = both?.left ?? test.body;
@@ -211,7 +235,20 @@ function plan(call: CallExpression, env: ModuleBindings) {
       tier += '||void 0';
     } else tier += '??null';
   }
-  return { fn, filter, source, test, query, tier, guard, category, projection };
+  return {
+    fn,
+    filter,
+    source,
+    test,
+    query,
+    tier,
+    guard,
+    category,
+    projection,
+    init,
+    readText,
+    build: info.build,
+  };
 }
 
 // A longer substring can refine a previous match only if it contains the
@@ -228,6 +265,9 @@ export function refineFilters(
 ) {
   const helper = prefix + '_refine__';
   const find = prefix + '_filter__';
+  const collect = prefix + '_collect__';
+  const bucket = prefix + '_bucket__';
+  const indexes = new Map<Expression, { readText: string; name: string }>();
   let used = false,
     checked = false,
     grouped = false,
@@ -240,15 +280,62 @@ export function refineFilters(
     grouped ||= category !== 'null';
     exposed ||= !p.projection;
     const read = (x: Expression) => code.slice(x.start, x.end);
+    const { init, readText, build } = p;
+    let index = '';
+    if (readText && build) {
+      const at = env.indexDeclaration(source.name, init);
+      const existing = indexes.get(init);
+      if (existing) {
+        if (existing.readText === readText) index = existing.name;
+      } else if (at !== undefined && !edits.some((e) => e.start < init.end && e.end > at)) {
+        // Share one bounded index per snapshot, never attach it to public
+        // records. Pass it at filter time to preserve lazy and guarded reads.
+        index = prefix + '_bits_' + indexes.size;
+        indexes.set(init, { readText, name: index });
+        const { array, size, map } = build;
+        edits.push(
+          {
+            start: at,
+            end: at,
+            out: `${index}={bits:new globalThis.Uint32Array(${Math.ceil(size / 32) * 37})},`,
+          },
+          {
+            start: array.start,
+            end: array.end,
+            out: `${collect}(${size},${read(map)},${readText},${index})`,
+          },
+        );
+      }
+    }
     edits.push({
       start: fn.start,
       end: fn.end,
       // The filter span can start at the '(' in return(rows).filter(...).
-      out: `${helper}(${guard},${category},${find}=>${code.slice(fn.start, filter.start)}(${find}(${read(source)},${query},${tier},${read(test)}))${code.slice(filter.end, fn.end)})`,
+      out: `${helper}(${guard},${category},${find}=>${code.slice(fn.start, filter.start)}(${find}(${read(source)},${query},${tier},${read(test)}${index ? ',' + index + '.bits' : ''}))${code.slice(filter.end, fn.end)})`,
     });
     used = true;
   }
   if (!used) return;
+  // Per block of 32 rows, one 32-bit word for each lowercase ASCII letter
+  // and digit, plus a shared word for all other UTF-16 code units. The
+  // mapper still runs once per row. Stop indexing long strings entirely.
+  const fused = indexes.size > 0;
+  if (fused)
+    hoists.push(`function ${bucket}(c){
+    return c>=97 && c<=122 ? c-97 : c>=48 && c<=57 ? c-22 : 36;
+  }
+  function ${collect}(n,map,text,index){
+    const rows=new globalThis.Array(n);
+    for(let i=0;i<n;i++){
+      const row=rows[i]=map(void 0,i),bits=index.bits;
+      if(bits){
+        const t=text(row),offset=(i>>>5)*37;
+        if(t.length>128)index.bits=null;
+        else for(let j=0;j<t.length;j++)bits[offset+${bucket}(t.charCodeAt(j))]|=1<<i;
+      }
+    }
+    return rows;
+  }`);
   // No consumer can mutate an intermediate array used only for a count or
   // field projection. A module with any exposed result needs private copies.
   const copy = exposed ? '.slice()' : '';
@@ -262,7 +349,7 @@ export function refineFilters(
   // already have supplied a smaller set for a combined filter.
   const group = grouped
     ? `if(tier!==void 0){
-        if(groups===void 0 && base===rows){
+        if(groups===void 0 && base===rows${fused ? ' && !indexed' : ''}){
           let size=0;
           groups={__proto__:null};
           for(let i=0;i<rows.length;i++){
@@ -281,10 +368,25 @@ export function refineFilters(
         }
       }`
     : '';
+  // Only a single dedicated character with no category proves a hit.
+  // Longer queries use a bounded prefilter and the original exact predicate.
+  const scan = fused
+    ? `if(indexed && base===rows){
+        const a=${bucket}(q.charCodeAt(0)),exact=q.length===1 && a<36 && tier===void 0;
+        for(let i=0,o=0;i<rows.length;i+=32,o+=37){
+          let mask=bits[o+a];
+          for(let j=1;mask && j<q.length && j<6;j++)mask &= bits[o+${bucket}(q.charCodeAt(j))];
+          for(;mask;mask&=mask-1){
+            const row=rows[i+31-globalThis.Math.clz32(mask&-mask)];
+            if(exact || test(row))out.push(row);
+          }
+        }
+      }else `
+    : '';
   hoists.push(`function ${helper}(check,key,make){
     const recent=[];
     ${grouped ? 'let groups;' : ''}
-    return make((rows,q,tier,test)=>{
+    return make((rows,q,tier,test${fused ? ',bits' : ''})=>{
       if(rows.length<64 || typeof q!=="string" || q.length>256 ${grouped ? '|| (tier!==void 0 && typeof tier!=="string")' : ''})
         return rows.filter(test);
       ${validate}
@@ -294,9 +396,10 @@ export function refineFilters(
         if(q===text${grouped ? ' && tier===group' : ''})return items${copy};
         if(items.length<base.length && q.includes(text))base=items;
       }
+      ${fused ? 'const indexed=bits && q;' : ''}
       ${group}
       const out=[];
-      for(let i=0;i<base.length;i++){
+      ${scan}for(let i=0;i<base.length;i++){
         const row=base[i];
         if(test(row))out.push(row);
       }

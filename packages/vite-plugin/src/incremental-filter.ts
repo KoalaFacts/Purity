@@ -466,15 +466,16 @@ export function refineFilters(
   const textOnly = shared && !grouped;
   const length = size ?? 'rows.length';
   const readText = (row: string) => (shared ? row + shared.textPath : `read(${row})`);
+  const project = shared && !exposed;
   const textTest = `${readText('row')}.includes(q)`;
-  // Select the predicate once per query. Keep the no-category loop free
-  // of per-row category checks, including while the bitmap is incomplete.
   const predicate =
-    shared && grouped
+    shared && grouped && !project
       ? `const test=tier ? row=>row${shared.categoryPath}===tier && ${textTest} : row=>${textTest};`
       : '';
-  const test = textOnly ? textTest : 'test(row)';
-  const nativeTest = textOnly ? 'row=>' + test : 'test';
+  const matchesTier =
+    project && grouped ? `(tier===void 0 || row${shared.categoryPath}===tier) && ` : '';
+  const test = textOnly || project ? matchesTier + textTest : 'test(row)';
+  const nativeTest = textOnly || project ? 'row=>' + test : 'test';
   if (adaptive)
     hoists.push(layoutHelper(bucket, choose, signature, shared?.textPath, textOnly ? 2 : 3));
   if (fused)
@@ -601,6 +602,16 @@ export function refineFilters(
   const params = shared ? (grouped ? ',tier' : '') : ',tier,test' + (fused ? ',bits' : '');
   const groupSlot = textOnly ? '' : ',group';
   const tierSlot = textOnly ? '' : ',tier';
+  // For counts and field projections the rows stay private. Reuse the
+  // base while it matches, materializing a subset only at the first miss.
+  // An indexed prefix needs its own output because it can skip rows.
+  const initResult = project
+    ? `let out;
+      if(!indexed && !(full && heat>=3)${grouped ? ' && !tier' : ''}){
+        while(start<base.length && base[start]${shared.textPath}.includes(q))start++;
+        out=start===base.length ? base : base.slice(0,start++);
+      }else out=[];`
+    : 'const out=[];';
   hoists.push(`function ${helper}(${args}){
     const recent=[];
     ${grouped ? 'let groups;' : ''}
@@ -609,6 +620,7 @@ export function refineFilters(
       ${predicate}
       if(${size ? '' : 'rows.length<64 || '}typeof q!=="string" || q.length>256 ${grouped ? '|| (tier!==void 0 && typeof tier!=="string")' : ''})
         return rows.filter(${nativeTest});
+      ${project ? `if(!q${grouped ? ' && !tier' : ''})return rows;` : ''}
       ${validate}
       let base=rows;
       ${demand}
@@ -620,7 +632,7 @@ export function refineFilters(
       ${adaptive ? 'full=full && base===rows;' : ''}
       ${bitmap ? 'const indexed=bits && q;' : ''}
       ${group}
-      const out=[];
+      ${initResult}
       ${scan}for(let i=${adaptive ? 'start' : '0'};i<base.length;i++){
         const row=base[i];
         ${inlineCheck ? 'if(check && !check(row))check=false;' : ''}

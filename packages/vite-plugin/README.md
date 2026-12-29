@@ -321,10 +321,19 @@ at most 32,768 rows. Mixed or unsuitable data keeps scanning.
 
 For substring searches, the compiler emits one shared helper per module.
 When all its callers use the same proven string field and optional
-category, the helper reads those fields directly. It selects the category
-test once per query. Text-only plans omit category state. For a common
+category, the helper reads those fields directly. Text-only plans omit
+category state. For a common
 literal `Array.from({ length: 10_000 }, ...)` size, the compiler also
 precomputes the block count and removes row count checks.
+
+When every caller of that helper reads only `.length` or maps a direct
+field such as `.map(row => row.item)`, the compiler inlines the test
+in the search loop. Without a category or an active index scan, an
+empty query reuses the snapshot and an all-match query reuses the
+current candidate rows. The first miss triggers a copy of the matching
+prefix so later queries can still narrow the result. A mapped array
+remains fresh and safe to edit. If a caller returns whole rows, the
+helper keeps private copies and selects the category test once per query.
 
 Dynamic sizes retain their bounds checks. Mixed field shapes share the
 general helper. An unrestricted first scan can validate unknown string

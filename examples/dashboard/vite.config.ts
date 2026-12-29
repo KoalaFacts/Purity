@@ -11,7 +11,12 @@ export default defineConfig({
   plugins: [
     purity({
       windowedEach: true,
-      incrementalFilter: process.env.DEMO_INDEXED_SEARCH === '1' ? 'indexed' : true,
+      incrementalFilter:
+        process.env.DEMO_INDEXED_SEARCH === 'adaptive'
+          ? 'adaptive'
+          : process.env.DEMO_INDEXED_SEARCH === '1'
+            ? 'indexed'
+            : true,
     }),
   ],
   resolve: {

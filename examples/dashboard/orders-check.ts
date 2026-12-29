@@ -203,6 +203,14 @@ try {
       assert.equal(await search.inputValue(), '');
       assert(await search.evaluate((el) => el === document.activeElement));
       await checkResults(10_000, 50000, 49999, 49998);
+      // Cross the adaptive promotion and partial-block boundaries in real builds.
+      for (let i = 0; i < 25; i++) {
+        const id = 49232 - i * 313;
+        await searchCase('#' + id, 1, id);
+      }
+      await searchCase('#40001', 1, 40001);
+      await search.clear();
+      await checkResults(10_000, 50000, 49999, 49998);
       await page.waitForFunction(
         (h) => document.querySelector('.viewport')!.scrollHeight === h,
         extent,

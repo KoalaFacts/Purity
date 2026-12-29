@@ -36,7 +36,7 @@ function compile(code = source, options?: PurityPluginOptions, ssr = false) {
 function run<Result = Row[]>(
   code = source,
   inputs: Input[] = data,
-  enabled: boolean | 'indexed' = true,
+  enabled: PurityPluginOptions['incrementalFilter'] = true,
   visit?: () => void,
   group?: () => void,
 ) {
@@ -47,16 +47,27 @@ function run<Result = Row[]>(
   // shape seen by the optimizer or instrumenting unrelated arrays.
   let body = visit ? js.replace(predicate, `(visit(), ${predicate})`) : js;
   if (group) body = body.replace('key(row)', '(groupVisit(),key(row))');
+  const allocations: number[] = [];
   const view = new Function(
     'memo',
     'visit',
     'groupVisit',
+    'globalThis',
     body.replace(/^import .+$/m, '') + '\nreturn view;',
-  )(compute, visit, group);
+  )(compute, visit, group, {
+    Array,
+    Math,
+    Uint32Array: class extends Uint32Array {
+      constructor(length: number) {
+        super(length);
+        allocations.push(this.byteLength);
+      }
+    },
+  });
   const query = state(''),
     tier = state('');
   const { rows, matches }: { rows: Row[]; matches: () => Result } = view(inputs, query, tier);
-  return { rows, matches, query, tier };
+  return { rows, matches, query, tier, allocations };
 }
 
 const local = `import { compute as memo } from '@purityjs/signals';
@@ -73,6 +84,7 @@ function view(data, search, service) {
 }`;
 
 const indexed = { incrementalFilter: 'indexed' } as const;
+const adaptive = { incrementalFilter: 'adaptive' } as const;
 
 describe('incremental filters over stable snapshots', () => {
   it('recognizes the actual desk, keeps default-off windowing independent and skips server builds', () => {
@@ -89,6 +101,12 @@ describe('incremental filters over stable snapshots', () => {
     expect(compile(desk, { ...indexed, hydratable: true })).not.toContain('_collect__');
     expect(compile(desk, { ...indexed, strictAot: false })).not.toContain('_collect__');
     expect(compile(desk, indexed, true)).not.toContain('_collect__');
+    expect(compile(desk, adaptive)).toContain('Uint32Array');
+    expect(compile(desk, adaptive)).not.toContain('_collect__');
+    expect(compile(desk, { ...adaptive, execution: 'wasm' })).toContain('Uint32Array');
+    expect(compile(desk, { ...adaptive, hydratable: true })).not.toContain('_refine__');
+    expect(compile(desk, { ...adaptive, strictAot: false })).not.toContain('_refine__');
+    expect(compile(desk, adaptive, true)).not.toContain('_refine__');
     expect(compile(desk)).not.toContain('rows.every(check)');
     expect(compile(desk)).not.toContain('__purity_fixed__');
     expect(compile(desk, { windowedEach: true, execution: 'wasm' })).toContain('__purity_refine__');
@@ -96,6 +114,168 @@ describe('incremental filters over stable snapshots', () => {
       expect(compile(desk, option)).not.toContain('_refine__');
     expect(compile(desk, {}, true)).not.toContain('_refine__');
     expect(compile(source + '\n// \\u{110000} __purity_filter__')).toContain('__purity0_refine__');
+  });
+
+  it('does not index idle, typing, broad, grouped or infrequent searches', () => {
+    const { rows, matches, query, tier, allocations } = run(generated, data, 'adaptive');
+    expect(matches()).toBe(rows);
+    for (const t of ['express', 'normal', 'constructor', '__proto__', '']) {
+      tier(t);
+      for (const q of [
+        'd',
+        'de',
+        'del',
+        'deli',
+        'deliv',
+        'delivery',
+        'delivery 9',
+        'delivery 98',
+        'delivery 987',
+        'delivery 98',
+        'delivery 9',
+        'delivery',
+        'del',
+        'd',
+        '',
+      ]) {
+        query(q);
+        expect(matches()).toHaveLength(
+          data.filter((r) => (!t || r.group === t) && r.text.includes(q)).length,
+        );
+      }
+    }
+    for (let i = 0; i < 6; i++) {
+      for (const q of ['rare' + i, 'del', 'eli', 'liv', 'ive', 'ver', 'ery', 'ry ', 'y 0']) {
+        query(q);
+        matches();
+      }
+    }
+    expect(allocations).toEqual([]);
+  });
+
+  it('learns from recent selective searches and grows only on independent full scans', () => {
+    let visits = 0;
+    const { rows, matches, query, tier, allocations } = run(
+      source,
+      data,
+      'adaptive',
+      () => visits++,
+    );
+    function search(q: string, t = '') {
+      visits = 0;
+      query(q);
+      tier(t);
+      const results = matches();
+      const expected = rows.filter((r) => (!t || r.group === t) && String(r.text).includes(q));
+      expect(results.length).toBe(expected.length);
+      expect(results.every((r, i) => r === expected[i])).toBe(true);
+      results.reverse().splice(0, 3);
+      return visits;
+    }
+    for (const q of ['998', '123', '987', '9876', '987']) search(q);
+    expect(allocations).toEqual([]);
+    expect(search('zzz')).toBe(10000);
+    expect(allocations).toEqual([46324]);
+    expect(search('zzz1')).toBe(0);
+    expect(search('987')).toBe(0);
+    expect(search('kkk', 'normal')).toBe(9488);
+    expect(search('xxx')).toBe(9488);
+    expect(search('www')).toBe(8976);
+    for (let i = 0; i < 25; i++) search(String(4560 + i));
+    expect(search('987')).toBe(204);
+    expect(search('v')).toBe(0);
+    for (const q of ['🚲', '配送', '\0', '\ud83d', '\udeb2', '31', '9999', '9'.repeat(257)]) {
+      search(q);
+      search(q, 'constructor');
+    }
+    expect(allocations).toEqual([46324]);
+  });
+
+  it('ignores the initial empty term on ungrouped private strings and isolates readers', () => {
+    const code = `import {compute as memo} from '@purityjs/signals';
+      function view(data, search) {
+        const words = Array.from(data, item => item.text);
+        const matches = memo(() => {
+          const q = search();
+          return words.filter(word => word.includes(q)).length;
+        });
+        return { matches };
+      }`;
+    const first = run<number>(code, data, 'adaptive');
+    const second = run<number>(code, data, 'adaptive');
+    expect(first.matches()).toBe(10000);
+    for (const q of ['111', '222', '333', '444', 'zzz', 'v']) {
+      first.query(q);
+      expect(first.matches()).toBe(data.filter((row) => row.text.includes(q)).length);
+    }
+    second.query('987');
+    expect(second.matches()).toBe(20);
+    expect(first.allocations).toEqual([46324]);
+    expect(second.allocations).toEqual([]);
+  });
+
+  it('retires unselective masks and resumes at the first overlong row without losing matches', () => {
+    for (const long of [true, false]) {
+      const inputs = data.slice(0, 4129).map((item, i) => ({
+        ...item,
+        text: long && i === 1023 ? 'h'.repeat(129) : 'abcde',
+      }));
+      let visits = 0;
+      const { matches, query, allocations } = run(source, inputs, 'adaptive', () => visits++);
+      for (const q of ['111', '222', '333', '444', ...(long ? ['hhh'] : ['cea', 'bad', 'dad'])]) {
+        query(q);
+        expect(matches().map((r) => r.id)).toEqual(q === 'hhh' ? [1023] : []);
+      }
+      expect(allocations).toHaveLength(1);
+      for (const q of ['666', '777', '888', '999']) {
+        visits = 0;
+        query(q);
+        expect(matches()).toEqual([]);
+        expect(visits).toBe(4129);
+      }
+      expect(allocations).toHaveLength(1);
+    }
+  });
+
+  it('bounds dynamic snapshots and leaves unproven receivers on the native path', () => {
+    for (const size of [4095, 4096, 32768, 32769]) {
+      const { query, matches, allocations } = run(
+        source,
+        Array<Input>(size).fill(data[0]),
+        'adaptive',
+      );
+      for (const q of ['123', '456', '789', 'abc']) {
+        query(q);
+        matches();
+      }
+      expect(allocations).toHaveLength(size === 4096 || size === 32768 ? 1 : 0);
+    }
+    let calls = 0;
+    const special = {
+      text: {
+        includes() {
+          calls++;
+          return true;
+        },
+      },
+      group: 'normal',
+    };
+    const { query, matches, allocations } = run(source, [...data, special], 'adaptive');
+    for (const q of ['abc', 'xyz', 'uvw', 'zzz', 'xyz']) {
+      query(q);
+      expect(matches().at(-1)?.item).toBe(special);
+    }
+    expect(calls).toBe(5);
+    expect(allocations).toEqual([]);
+    for (const code of [
+      generated.replace(predicate, 'r.group === tier'),
+      generated.replace(predicate, 'r.group === tier && r.text.includes(q)'),
+      generated.replace('10000', '4095'),
+      generated.replace('10000', '32769'),
+      generated.replace('service) {', 'service, globalThis) {'),
+      generated.replace('const matches', 'eval("1"); const matches'),
+    ])
+      expect(compile(code, adaptive)).toBe(compile(code));
   });
 
   it('fuses generation with a bounded character index and verifies only candidates', () => {

@@ -283,9 +283,36 @@ SSR and hydration keep ordinary filtering. Small snapshots (under 64
 rows) and queries over 256 UTF-16 code units use native filtering.
 Use `purity({ incrementalFilter: false })` to disable this optimization.
 
+#### Index on demand
+
+Use `purity({ incrementalFilter: 'adaptive' })` when a large list sometimes
+receives many independent searches. Keep writing `compute` and `filter` as
+above. The compiler leaves data generation alone. It emits the decision
+and bitmap code only for eligible client searches. The default `true`
+keeps the smaller refinement helper.
+
+Each computation watches its last eight cached results on a stable
+snapshot of 4,096 through 32,768 rows. An independent text lookup must
+use at least three UTF-16 code units, have no category and neither extend
+nor shorten a cached term by substring. After three such searches each
+match at most one eighth of the rows, the next independent lookup
+allocates a bitmap. This measures demand in recent searches, without a
+timer. Idle pages, ordinary typing and exact cache hits need no bitmap.
+
+While that threshold holds, each independent lookup indexes up to 512
+more rows during its scan. Indexed candidates come first, followed by
+the remaining rows in source order. There is no separate indexing pass.
+The first allocation covers the full capacity (46,324 bytes for 10,000
+rows). If an indexed string exceeds 128 code units or the masks admit at
+least 75% of the indexed prefix on three consecutive independent lookups,
+the computation releases the buffer and stops building. Normal refinement
+continues. Ineligible predicates, SSR and hydration retain their existing
+behavior. See the [order demo measurements](../../examples/dashboard/README.md#adaptive-search-index)
+for startup, typing, independent lookups and script size.
+
 #### Index generated search data
 
-For repeated independent lookups on the same large snapshot, enable
+For known high demand from the first lookup on a generated snapshot, enable
 `purity({ incrementalFilter: 'indexed' })`. The compiler can then build a
 character index while generating the rows. Keep the default `true` for a
 page where startup matters more or most searches refine the previous one.

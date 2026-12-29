@@ -68,6 +68,50 @@ Each frame starts a synthetic click and checks the highlighted row and
 details. Timing includes the reactive flush and layout, excludes paint and
 has no pass threshold.
 
+#### Adaptive search index
+
+Parcelroom keeps the default incremental filter. Try [adaptive indexing](../../packages/vite-plugin/README.md#index-on-demand)
+on the same 10,000 orders when search activity varies by session.
+After building the workspace packages and installing the browser engines,
+run these commands from the repository root.
+
+```bash
+npx cross-env DEMO_INDEXED_SEARCH=adaptive npm run check:orders -w examples/dashboard
+npm run bench:orders -w examples/dashboard -- 9
+```
+
+SV2-008 and SV2-015, local production builds in Chromium 159 at 1280 × 800.
+The benchmark rotates three builds, with a warm-up for each before nine
+measured rounds. Each workload starts on a fresh page with 15 mounted
+rows and the feed paused. Values are medians across pages. Mount measures
+entry execution through synchronous layout. Each input includes dispatch,
+the reactive flush and layout, excluding paint and waits between frames.
+
+| Workload or cost                         |     Default |    Adaptive |     Indexed |
+| ---------------------------------------- | ----------: | ----------: | ----------: |
+| Type `darwin` and erase it, 12 inputs    |     37.3 ms |     37.7 ms |     36.1 ms |
+| Mount on lookup pages                    |    111.6 ms |     96.2 ms |    100.6 ms |
+| First lookup                             |      5.3 ms |      5.8 ms |      5.9 ms |
+| First 12 lookups                         |     47.6 ms |     53.2 ms |     38.7 ms |
+| All 108 lookups                          |    337.7 ms |    255.7 ms |    262.7 ms |
+| Per-page p95 across 108 lookups          |      4.4 ms |      4.2 ms |      3.2 ms |
+| Mount and 108 lookups, summed per page   |    452.0 ms |    347.7 ms |    356.0 ms |
+| JS heap before input, after forced GC    | 3,384,824 B | 3,385,208 B | 3,389,552 B |
+| Backing storage before input             |    36,397 B |    37,249 B |    83,351 B |
+| Backing storage after typing and erasing |    36,557 B |    37,409 B |    83,511 B |
+| Backing storage after 108 lookups        |    37,311 B |    84,487 B |    84,265 B |
+| Initial scripts, gzip level 9 per file   |    12,692 B |    13,105 B |    12,998 B |
+
+The lookup sequence below alternates two order numbers and a missing
+term. Adaptive indexing cut the total lookup time by 24% here, with a
+5.6 ms cost over the first 12 lookups and 413 extra compressed bytes.
+Mount timings varied between runs. The adaptive build keeps the original
+generator and allocates no bitmap at mount or during this typing sequence.
+Once promoted, it reserves all 46,324 bytes and fills at most 512 rows per
+qualifying input. Backing storage is a separate browser measurement after
+forced GC and includes other allocations. The default entry is byte-for-byte
+unchanged. These results cover this workload only.
+
 #### Generated search index
 
 Parcelroom uses the default incremental filter. To exercise automatic

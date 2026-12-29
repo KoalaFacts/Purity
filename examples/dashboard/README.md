@@ -81,8 +81,41 @@ npm run bench:orders -w examples/dashboard -- 11
 ```
 
 The command compares current default, adaptive and generation-time builds.
+
+##### Compiled query plans
+
+For SV2-008 and SV2-015, compare the adaptive build at `33763e0` with
+the compiler that specializes shared filters. The order search uses
+`includes` on a combined field. The compiler knows the 10,000-row
+snapshot and the field names, but the first search still scans the rows.
+We used the same Chromium protocol described below.
+
+| Order search, 11 alternating pairs     | `33763e0` | Compiled plan |
+| -------------------------------------- | --------: | ------------: |
+| Initial scripts, gzip level 9 per file |  13,302 B |      13,259 B |
+| First letter of `darwin`               |    7.2 ms |        8.0 ms |
+| Type `darwin` and erase it, 12 inputs  |   36.0 ms |       35.3 ms |
+| First numeric lookup                   |    7.3 ms |        7.2 ms |
+| All 108 numeric lookups                |  298.0 ms |      313.0 ms |
+| First mixed lookup                     |    7.7 ms |        7.7 ms |
+| All 108 mixed lookups                  |  352.2 ms |      358.9 ms |
+
+The adaptive scripts saved 43 B. First-input times showed no consistent
+improvement. Both 108-input sequences took longer in this run. The
+default orders entry stayed byte-for-byte identical.
+
+The strict equality case can skip that scan. In a separate fixture,
+each frozen record had an `id` of `` `sku-${50000 - i}` ``. The compiler
+checked at most one candidate and allocated no index. Using the Node
+protocol below, the median first query fell from 0.673 to 0.022 ms,
+and 108 queries from 1.654 to 0.145 ms. The minified fixture including
+its query helper fell from 605 to 250 B at gzip level 9. These timings
+exclude data generation and DOM work.
+
+##### Automatic layout selection
+
 For SV2-008 and SV2-015 we also ran the same workloads alternating the
-adaptive plugin at `f258bc1` and the new adaptive plugin. Local production
+adaptive plugins at `f258bc1` and `33763e0`. Local production
 builds in Chromium 159 at 1280 × 800, one warm-up pair then 11 measured
 pairs. Each workload starts on a fresh page with 15 mounted rows and the
 feed paused. Values are medians across pages. Input includes dispatch, the

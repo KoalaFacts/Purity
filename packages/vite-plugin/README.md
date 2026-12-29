@@ -285,25 +285,62 @@ Use `purity({ incrementalFilter: false })` to disable this optimization.
 
 #### Index on demand
 
-Use `purity({ incrementalFilter: 'adaptive' })` when a large list sometimes
-receives many independent searches. Keep writing `compute` and `filter` as
-above. The compiler leaves data generation alone. It emits the decision
-and bitmap code only for eligible client searches. The default `true`
-keeps the smaller refinement helper.
+Use `purity({ incrementalFilter: 'adaptive' })` for stable lists with
+independent queries. The compiler keeps data generation unchanged and
+chooses a strategy for each eligible client filter. The default `true`
+continues to use the original refinement helper.
+
+For strict equality on a record field, use an ordinary local query.
+
+```ts
+const rows = Object.freeze(
+  Array.from({ length: 10_000 }, (_, i) => Object.freeze({ id: 50000 - i })),
+);
+const matches = compute(() => {
+  const id = selectedId();
+  return rows.filter((row) => row.id === id);
+});
+```
+
+Here the compiler derives the position from the mapper index. It checks
+at most one record even on the first search. This requires a proven
+position or safe integer offset captured before any other mapper work.
+For other eligible strict equality filters on at least 64 rows, the first
+scan checks key type and ordering while collecting matches. Sorted
+numbers and strings support binary search for both ends of a matching
+range, including duplicates in either sort direction, with no index
+buffer. Unordered strings can form up to eight groups on a later scan of
+at most 32,768 rows. Mixed or unsuitable data keeps scanning.
+
+For substring searches, an unrestricted first scan can validate unknown
+string fields as it goes. A custom `includes` receiver disables caching.
+A category that would skip rows still requires prior validation.
 
 Each computation watches its last eight cached results on a stable
 snapshot of 4,096 through 32,768 rows. An independent text lookup must
 use at least three UTF-16 code units, have no category and neither extend
 nor shorten a cached term by substring. After three such searches each
 match at most one eighth of the rows, the next independent lookup
-allocates a bitmap. This measures demand in recent searches, without a
+samples 16 rows to estimate how many candidates each bitmap would admit.
+This measures demand in recent searches, without a
 timer. Idle pages, ordinary typing and exact cache hits need no bitmap.
+
+| Layout                       | Words per 32 rows | Buffer for 10,000 rows |
+| ---------------------------- | ----------------: | ---------------------: |
+| Digits and one shared bucket |                11 |               13,772 B |
+| Digits and 17 shared buckets |                27 |               33,804 B |
+| Hashed UTF-16 code units     |                32 |               40,064 B |
+
+The selector balances sampled candidate counts against buffer size. It
+skips allocation if every layout admits at least 75% of sampled pairs.
+Sampling never rules out a row. Every candidate passes through the
+original predicate, including single characters and partial blocks.
 
 While that threshold holds, each independent lookup indexes up to 512
 more rows during its scan. Indexed candidates come first, followed by
 the remaining rows in source order. There is no separate indexing pass.
-The first allocation covers the full capacity (46,324 bytes for 10,000
-rows). If an indexed string exceeds 128 code units or the masks admit at
+The first allocation covers the selected layout's full capacity.
+If an indexed string exceeds 128 code units or the masks admit at
 least 75% of the indexed prefix on three consecutive independent lookups,
 the computation releases the buffer and stops building. Normal refinement
 continues. Ineligible predicates, SSR and hydration retain their existing

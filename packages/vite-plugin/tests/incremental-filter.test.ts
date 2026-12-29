@@ -175,20 +175,21 @@ describe('incremental filters over stable snapshots', () => {
     for (const q of ['998', '123', '987', '9876', '987']) search(q);
     expect(allocations).toEqual([]);
     expect(search('zzz')).toBe(10000);
-    expect(allocations).toEqual([46324]);
+    expect(allocations).toEqual([40064]);
     expect(search('zzz1')).toBe(0);
     expect(search('987')).toBe(0);
     expect(search('kkk', 'normal')).toBe(9488);
     expect(search('xxx')).toBe(9488);
-    expect(search('www')).toBe(8976);
+    expect(search('fff')).toBe(8976);
     for (let i = 0; i < 25; i++) search(String(4560 + i));
     expect(search('987')).toBe(204);
-    expect(search('v')).toBe(0);
+    // Hashed masks can collide even when the term has a single code unit.
+    expect(search('v')).toBe(10000);
     for (const q of ['🚲', '配送', '\0', '\ud83d', '\udeb2', '31', '9999', '9'.repeat(257)]) {
       search(q);
       search(q, 'constructor');
     }
-    expect(allocations).toEqual([46324]);
+    expect(allocations).toEqual([40064]);
   });
 
   it('ignores the initial empty term on ungrouped private strings and isolates readers', () => {
@@ -210,8 +211,84 @@ describe('incremental filters over stable snapshots', () => {
     }
     second.query('987');
     expect(second.matches()).toBe(20);
-    expect(first.allocations).toEqual([46324]);
+    expect(first.allocations).toEqual([13772]);
     expect(second.allocations).toEqual([]);
+  });
+
+  it('selects a layout by sampled collisions, including no bitmap for saturated data', () => {
+    // The final unsampled row must survive collisions and block padding.
+    const inputs = data.slice(0, 4129).map((row, i) => ({
+      ...row,
+      text: i === 4128 ? '>|]999 配送' : row.text,
+    }));
+    for (const [terms, words] of [
+      [['111', '222', '333', '444'], 11],
+      [['aaa', 'bbb', 'ccc', 'ddd'], 27],
+      [['xxx', 'kkk', 'fff', 'mmm'], 32],
+    ] as const) {
+      const { rows, matches, query, allocations } = run(source, inputs, 'adaptive');
+      for (const term of [
+        ...terms,
+        ...Array.from({ length: 12 }, (_, i) => String(8765 + i)),
+        '>|]',
+        '|',
+        ']',
+        '配送',
+        '🚲',
+        '999',
+        '\ud83d',
+      ]) {
+        query(term);
+        const actual = matches();
+        const expected = rows.filter((r) => String(r.text).includes(term));
+        expect(actual.map((r) => r.id)).toEqual(expected.map((r) => r.id));
+      }
+      expect(allocations).toEqual([130 * 4 * words]);
+    }
+    for (const text of ['abcd1234', 'x'.repeat(129)]) {
+      const app = run(source, Array<Input>(4129).fill({ text, group: 'a' }), 'adaptive');
+      for (const term of ['111', '222', '333', '444', '1111', 'abc']) {
+        app.query(term);
+        expect(app.matches()).toHaveLength(text.includes(term) ? 4129 : 0);
+      }
+      expect(app.allocations).toEqual([]);
+    }
+  });
+
+  it('checks unknown text during the first search and never skips a custom receiver', () => {
+    const order: string[] = [];
+    const inputs: Input[] = data.slice(0, 4096);
+    for (const id of [64, 4095]) {
+      inputs[id] = {
+        ...inputs[id],
+        text: {
+          includes(q: string) {
+            order.push(q + id);
+            return true;
+          },
+        },
+      };
+    }
+    const js = compile(source, adaptive)
+      .replace(/^import .+$/m, '')
+      .replace('rows.every(check)', 'unexpected()');
+    const query = state('abc');
+    const view = new Function('memo', 'unexpected', js + '\nreturn view;')(compute, () => {
+      throw Error('separate validation pass');
+    });
+    const { matches } = view(inputs, query, () => '');
+    for (const q of ['abc', 'def', 'abc']) {
+      query(q);
+      expect(matches().map((r: Row) => r.id)).toEqual([64, 4095]);
+    }
+    expect(order).toEqual(['abc64', 'abc4095', 'def64', 'def4095', 'abc64', 'abc4095']);
+    const grouped = run(source, inputs, 'adaptive');
+    grouped.tier('normal');
+    grouped.query('abc');
+    expect(grouped.matches()).toHaveLength(0);
+    grouped.tier('express');
+    expect(grouped.matches().map((r) => r.id)).toEqual([64]);
+    expect(order.slice(6)).toEqual(['abc64']);
   });
 
   it('retires unselective masks and resumes at the first overlong row without losing matches', () => {
@@ -268,7 +345,6 @@ describe('incremental filters over stable snapshots', () => {
     expect(calls).toBe(5);
     expect(allocations).toEqual([]);
     for (const code of [
-      generated.replace(predicate, 'r.group === tier'),
       generated.replace(predicate, 'r.group === tier && r.text.includes(q)'),
       generated.replace('10000', '4095'),
       generated.replace('10000', '32769'),

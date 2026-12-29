@@ -57,6 +57,8 @@ function scalarCall(call: CallExpression) {
   );
 }
 
+export type FilterMode = boolean | 'indexed' | 'adaptive';
+
 // Lists and child expressions use one module walk. Resolve after traversal so even a
 // later declaration shadows a candidate.
 export function analyzeBindings(
@@ -64,7 +66,7 @@ export function analyzeBindings(
   keyedSelection: boolean,
   windowed: boolean,
   slots: readonly Expression[],
-  incrementalFilter: boolean | 'indexed' = false,
+  incrementalFilter: FilterMode = false,
 ) {
   const imports = importsOf(program);
   const helpers = new Set(imports.values());
@@ -389,6 +391,7 @@ export function analyzeBindings(
     imports,
     computes: customBuiltins ? [] : computes,
     privateArray: (name: string) => !dynamic && mentions.get(name) === 2,
+    adaptive: incrementalFilter === 'adaptive' && !dynamic && !mentions.has('globalThis'),
     // A companion declarator must stay private and generated built-ins
     // must resolve to the standard global, including inside nested views.
     indexDeclaration: (name: string, init: Expression) =>

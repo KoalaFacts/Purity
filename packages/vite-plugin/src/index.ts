@@ -33,7 +33,7 @@ import { devtoolsClientSource } from './devtools-client.ts';
 import { KernelLinker, planBindings } from './execution.ts';
 import { refineFilters } from './incremental-filter.ts';
 import { keyedSelections, type KeyedList, type KeyedRow, type WindowHost } from './keyed-class.ts';
-import { analyzeBindings, type ModuleBindings } from './module-bindings.ts';
+import { analyzeBindings, type FilterMode, type ModuleBindings } from './module-bindings.ts';
 import { bindingTarget, foldStaticBindings, getterKind } from './static-bindings.ts';
 
 import {
@@ -262,8 +262,8 @@ export interface RoutesOptions {
  * Configuration options for the Purity Vite plugin.
  */
 export interface PurityPluginOptions {
-  /** Refine searches on stable snapshots (default true). 'indexed' also indexes eligible generators. */
-  incrementalFilter?: boolean | 'indexed' | undefined;
+  /** Refine stable searches (default true). Index during generation ('indexed') or on demand ('adaptive'). */
+  incrementalFilter?: FilterMode | undefined;
   /** Reuse the row index for statically proven selection changes. Default true. */
   keyedSelection?: boolean | undefined;
   /** Window eligible keyed each() rows under data-purity-window in strict
@@ -509,7 +509,7 @@ export function purity(options?: PurityPluginOptions) {
 
 /** Options shared by every `transform` call of one plugin instance. */
 interface TransformSettings {
-  incrementalFilter: boolean | 'indexed';
+  incrementalFilter: FilterMode;
   keyedSelection: boolean;
   windowedEach: boolean;
   execution: PurityPluginOptions['execution'];
@@ -1936,7 +1936,7 @@ function compileTemplates(
   execution?: PurityPluginOptions['execution'],
   keyedSelection = false,
   windowedEach = false,
-  filters: boolean | 'indexed' = false,
+  filters: FilterMode = false,
 ): CompileResult {
   const warnings: string[] = [];
   const lineStarts = buildLineStarts(source);

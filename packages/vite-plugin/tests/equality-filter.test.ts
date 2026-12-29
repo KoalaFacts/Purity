@@ -42,6 +42,25 @@ function lookup(keys: unknown[]) {
 }
 
 describe('adaptive strict field equality', () => {
+  it('emits parsed names for escaped and parenthesized key lookups', () => {
+    for (const field of ['id', 'id:1000-i']) {
+      const input = source
+        .replace('{id, i}', '{' + field + ', i}')
+        .replace(
+          'rows.filter(r => r.id === value)',
+          '(r\\u006fws).filter(r => r.id === v\\u0061lue)',
+        );
+      const js = compile(input);
+      expect(js).not.toContain('r\\u006fws');
+      const view = new Function('compute', js.replace(/^import .+$/m, '') + '\nreturn view;')(
+        compute,
+      );
+      const keys = Array.from({ length: 100 }, (_, i) => 1000 - i);
+      const { matches, rows } = view(keys, () => 997);
+      expect(matches()).toEqual([rows[3]]);
+    }
+  });
+
   it('uses at most one row on the first lookup of a proven numeric position', () => {
     for (const expression of ['i', 'i+500', '10+i', '50000-i', 'i-1000']) {
       for (const mapper of [

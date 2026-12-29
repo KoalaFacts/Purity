@@ -333,11 +333,13 @@ export function refineFilters(
     const before = code.slice(fn.start, filter.start);
     const after = code.slice(filter.end, fn.end);
     if (env.adaptive && p.requiredKey && !p.readText) {
+      // Both operands are proven identifiers. Emit their parsed names,
+      // independent of source spelling, escapes or enclosing parentheses.
       if (p.offset) {
         edits.push({
           start: filter.start,
           end: filter.end,
-          out: `((rows,q)=>{const i=typeof q==="number"?${p.offset}:-1;return i>=0 && i<rows.length && i%1===0 && (${category})(rows[i])===q ? [rows[i]] : []})(${read(source)},${p.requiredKey})`,
+          out: `((rows,q)=>{const i=typeof q==="number"?${p.offset}:-1;return i>=0 && i<rows.length && i%1===0 && (${category})(rows[i])===q ? [rows[i]] : []})(${source.name},${p.requiredKey})`,
         });
         continue;
       }
@@ -346,7 +348,7 @@ export function refineFilters(
       edits.push({
         start: fn.start,
         end: fn.end,
-        out: `${equal}(${category},${find}=>${before}(${find}(${read(source)},${p.requiredKey},${read(test)}))${after})`,
+        out: `${equal}(${category},${find}=>${before}(${find}(${source.name},${p.requiredKey},${read(test)}))${after})`,
       });
       continue;
     }

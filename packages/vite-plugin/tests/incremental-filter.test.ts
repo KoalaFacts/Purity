@@ -165,6 +165,106 @@ describe('incremental filters over stable snapshots', () => {
     expect(() => matches()).toThrow(TypeError);
   });
 
+  it('keeps projected items and counts correct through refinement, collisions and tier changes', () => {
+    const inputs = data.slice(0, 4129);
+    for (const count of [true, false]) {
+      const code = count ? local.replace('.map(r => r.item)', '.length') : local;
+      const js = compile(code, adaptive);
+      expect(js).not.toContain('test(row)');
+      expect(js).not.toContain('const test=');
+      const { matches, query, tier, allocations } = run<number | Input[]>(code, inputs, 'adaptive');
+      function check(q: string, t = '') {
+        query(q);
+        tier(t);
+        const expected = inputs.filter((r) => (!t || r.group === t) && r.text.includes(q));
+        const actual = matches();
+        expect(typeof actual === 'number').toBe(count);
+        if (typeof actual === 'number') expect(actual).toBe(expected.length);
+        else {
+          expect(actual).toHaveLength(expected.length);
+          expect(actual.every((item, i) => item === expected[i])).toBe(true);
+          actual.reverse().splice(0, 3);
+        }
+      }
+      check('');
+      check('9');
+      check('98', 'normal');
+      check('9');
+      check('', '__proto__');
+      check('', 'constructor');
+      for (const term of ['111', '222', '333', '444', '555']) check(term);
+      expect(allocations).toHaveLength(1);
+      // Non-digits collide in the numeric bitmap. Check both the indexed prefix and tail.
+      check('z');
+      check('配送', 'express');
+      check('12', 'normal');
+      check('12');
+      check('12', 'normal');
+      check('');
+      let conversions = 0;
+      query({
+        toString() {
+          conversions++;
+          return '123';
+        },
+      } as unknown as string);
+      tier('normal');
+      matches();
+      expect(conversions).toBe(inputs.filter((r) => r.group === 'normal').length);
+    }
+  });
+
+  it('reuses all-match rows privately and copies just the prefix before the first miss', () => {
+    const inputs = data.slice(0, 128).map((r, i) => ({ ...r, text: i === 67 ? 'no' : 'note' }));
+    const js = compile(local, adaptive);
+    const copies: number[] = [];
+    const view = new Function(
+      'memo',
+      'record',
+      js
+        .replace(/^import .+$/m, '')
+        .replace('base.slice(0,start++)', 'base.slice(0,record(start++))') + '\nreturn view;',
+    )(compute, (length: number) => {
+      copies.push(length);
+      return length;
+    });
+    const query = state('');
+    const { matches } = view(inputs, query, () => '');
+    for (const q of ['', 'n', 'no', 'not', 'note', 'n', '']) {
+      query(q);
+      const result = matches();
+      expect(result).toEqual(inputs.filter((row) => row.text.includes(q)));
+      result.length = 0;
+    }
+    expect(copies).toEqual([67]);
+  });
+
+  it('keeps a shared adaptive loop isolated across exposed and counted results', () => {
+    const code =
+      generated +
+      local
+        .slice(local.indexOf('\n'))
+        .replace('function view(', 'function count(')
+        .replace('.map(r => r.item)', '.length');
+    const js = compile(code, adaptive);
+    expect(js.match(/function __purity_refine__/g)).toHaveLength(1);
+    const [view, count] = new Function(
+      'memo',
+      js.replace(/^import .+$/m, '') + '\nreturn [view, count];',
+    )(compute);
+    const query = state('987');
+    const rows = view(data, query, () => '').matches;
+    const total = count(data, query, () => '').matches;
+    for (const q of ['987', '9876', '987']) {
+      query(q);
+      const expected = data.filter((r) => r.text.includes(q)).length;
+      const result = rows();
+      expect(result).toHaveLength(expected);
+      result.splice(0);
+      expect(total()).toBe(expected);
+    }
+  });
+
   it('keeps text-only history compact and dynamic sizes guarded across shared callers', () => {
     const words = `import {compute as memo} from '@purityjs/signals';
       function view(data,search){

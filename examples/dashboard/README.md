@@ -82,6 +82,30 @@ npm run bench:orders -w examples/dashboard -- 11
 
 The command compares current default, adaptive and generation-time builds.
 
+##### Search loops for counts and field projections
+
+For SV2-008 and SV2-015 we compared the adaptive plugin at `7f87d04`
+with a loop specialized for private filter results. The standard orders
+page returns whole rows. Its compiled search code was unchanged.
+
+For the browser measurement we kept the same page and 10,000 orders
+and used a benchmark-only projection in both builds. The fixture
+wrapped each order in a frozen record with `item`, `service` and a
+string `search` field, then used `.filter(...).map(row => row.item)`.
+It returned the original orders when both filters were empty. Using the
+Chromium protocol below, 11 alternating pairs gave these medians.
+
+| Projected order search                 | `7f87d04` | Specialized loop |
+| -------------------------------------- | --------: | ---------------: |
+| First letter of `darwin`               |   10.3 ms |           9.4 ms |
+| Type and erase, 12 inputs              |   44.5 ms |          42.9 ms |
+| Mount through layout                   |  131.4 ms |         141.2 ms |
+| Initial scripts, gzip level 9 per file |  13,316 B |         13,371 B |
+
+Mount took longer in this run. The input improvement does not establish
+a speedup for the whole page. A nonempty first query can still visit
+every row, even when all rows match and no filtered array is needed.
+
 ##### Compiled query plans
 
 For SV2-008 and SV2-015, compare the adaptive build at `33763e0` with

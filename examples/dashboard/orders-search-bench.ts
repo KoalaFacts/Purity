@@ -56,6 +56,10 @@ const workloads = {
     if (!value) return [value, 10_000, 50000];
     return [value, value === 'd' ? 3971 : 909, 49999];
   }),
+  numbers: Array.from({ length: 108 }, (_, i): Query => {
+    const id = 40001 + ((9041 * i) % 10000);
+    return [String(id), 1, id];
+  }),
   lookups: Array.from({ length: 36 }, (_, i): Query[] => {
     const plain = 49999 - 127 * i;
     const tagged = 44800 - 31 * i;
@@ -137,6 +141,8 @@ async function measure(browser: Browser, { assets }: Build, queries: Query[]) {
       backingB: before.backingStorageSize,
       finalHeapB: after.usedSize,
       finalBackingB: after.backingStorageSize,
+      growthB:
+        after.usedSize + after.backingStorageSize - before.usedSize - before.backingStorageSize,
     };
   } finally {
     await page.close();

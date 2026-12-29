@@ -1,4 +1,5 @@
 import type { Argument, ArrowFunctionExpression, CallExpression, Expression } from 'oxc-parser';
+import { equalityHelper } from './equality-filter.ts';
 import type { ModuleBindings } from './module-bindings.ts';
 import type { Edit } from './text-edits.ts';
 
@@ -71,6 +72,38 @@ function generation(array: Argument, input: Argument, map: ArrowFunctionExpressi
   return { array, size, map, bounded: Number.isInteger(size) && size >= 4096 && size <= 32768 };
 }
 
+// Array.from passes the position as its second argument. Only trust that
+// argument before any mapper code can reassign it, or after an immediate
+// const capture. Restrict offsets to exact integers over every array index.
+function positionKey(map: ArrowFunctionExpression, value: Expression) {
+  const [item, index] = map.params;
+  if (map.params.length !== 2 || item.type !== 'Identifier' || index.type !== 'Identifier') return;
+  if (map.body.type === 'BlockStatement') {
+    const first = map.body.body[0];
+    if (first?.type !== 'VariableDeclaration' || first.kind !== 'const') return;
+    const { id, init } = first.declarations[0];
+    if (!init || id.type !== 'Identifier' || value.type !== 'Identifier' || value.name !== id.name)
+      return;
+    value = init;
+  }
+  const position = (x: Expression) => x.type === 'Identifier' && x.name === index.name;
+  if (position(value)) return 'q';
+  if (value.type !== 'BinaryExpression' || (value.operator !== '+' && value.operator !== '-'))
+    return;
+  const left = position(value.left);
+  if (!left && !position(value.right)) return;
+  const offset = left ? value.right : value.left;
+  if (
+    offset.type !== 'Literal' ||
+    typeof offset.value !== 'number' ||
+    !Number.isSafeInteger(offset.value) ||
+    offset.value > Number.MAX_SAFE_INTEGER - 0xffffffff
+  )
+    return;
+  if (value.operator === '+') return `q-${offset.value}`;
+  return left ? `q+${offset.value}` : `${offset.value}-q`;
+}
+
 // Array.from creates a fresh dense array. Without a freeze, require that
 // the only read is this filter. Fresh record literals can also skip freezing
 // when callers only see a count or one of their own fields.
@@ -107,7 +140,16 @@ function snapshot(init: Expression, name: string, projection: Projection, env: M
     fields.set(prop.key.name, prop.value);
   }
   if (projection && projection !== 'count' && !fields.has(projection.field)) return;
-  return { fields, build };
+  const first = value.properties[0];
+  const position =
+    env.adaptive &&
+    map &&
+    fields.size === value.properties.length &&
+    first?.type === 'Property' &&
+    first.key.type === 'Identifier'
+      ? { field: first.key.name, offset: positionKey(map, first.value) }
+      : undefined;
+  return { fields, build, position };
 }
 
 function fieldOf(expr: Argument, row: string) {
@@ -185,7 +227,8 @@ function plan(call: CallExpression, env: ModuleBindings) {
     guard = 'null',
     category = 'null';
   let readText: string | undefined;
-  let requiredCategory = false;
+  let requiredKey: string | undefined;
+  let offset: string | undefined;
   const both =
     test.body.type === 'LogicalExpression' && test.body.operator === '&&' ? test.body : undefined;
   const text = both?.right ?? test.body;
@@ -235,7 +278,8 @@ function plan(call: CallExpression, env: ModuleBindings) {
         return;
       tier += '||void 0';
     } else {
-      requiredCategory = true;
+      requiredKey = tier;
+      if (info.position?.field === field) offset = info.position.offset;
       tier += '??null';
     }
   }
@@ -248,7 +292,8 @@ function plan(call: CallExpression, env: ModuleBindings) {
     tier,
     guard,
     category,
-    requiredCategory,
+    requiredKey,
+    offset,
     projection,
     init,
     readText,
@@ -269,11 +314,13 @@ export function refineFilters(
   hoists: string[],
 ) {
   const helper = prefix + '_refine__';
+  const equal = prefix + '_equal__';
   const find = prefix + '_filter__';
   const collect = prefix + '_collect__';
   const bucket = prefix + '_bucket__';
   const indexes = new Map<Expression, { readText: string; name: string }>();
   let used = false,
+    equality = false,
     adaptive = false,
     checked = false,
     grouped = false,
@@ -282,15 +329,35 @@ export function refineFilters(
     const p = plan(call, env);
     if (!p || edits.some((e) => e.start < call.end && e.end > call.start)) continue;
     const { fn, filter, source, test, query, tier, guard, category } = p;
+    const read = (x: Expression) => code.slice(x.start, x.end);
+    const before = code.slice(fn.start, filter.start);
+    const after = code.slice(filter.end, fn.end);
+    if (env.adaptive && p.requiredKey && !p.readText) {
+      if (p.offset) {
+        edits.push({
+          start: filter.start,
+          end: filter.end,
+          out: `((rows,q)=>{const i=typeof q==="number"?${p.offset}:-1;return i>=0 && i<rows.length && i%1===0 && (${category})(rows[i])===q ? [rows[i]] : []})(${read(source)},${p.requiredKey})`,
+        });
+        continue;
+      }
+      if (!equality) hoists.push(equalityHelper(equal));
+      equality = true;
+      edits.push({
+        start: fn.start,
+        end: fn.end,
+        out: `${equal}(${category},${find}=>${before}(${find}(${read(source)},${p.requiredKey},${read(test)}))${after})`,
+      });
+      continue;
+    }
     checked ||= guard !== 'null';
     grouped ||= category !== 'null';
     exposed ||= !p.projection;
-    const read = (x: Expression) => code.slice(x.start, x.end);
     const { init, readText, build } = p;
     let index = '';
     // Required categories never perform an unrestricted text search.
     // Unknown lengths can still qualify after the snapshot is created.
-    const onDemand = env.adaptive && readText && !p.requiredCategory && (!build || build.bounded);
+    const onDemand = env.adaptive && readText && !p.requiredKey && (!build || build.bounded);
     adaptive ||= !!onDemand;
     if (readText && guard === 'null' && build?.bounded && !onDemand) {
       const at = env.indexDeclaration(source.name, init);
@@ -321,18 +388,22 @@ export function refineFilters(
       start: fn.start,
       end: fn.end,
       // The filter span can start at the '(' in return(rows).filter(...).
-      out: `${helper}(${guard},${category},${find}=>${code.slice(fn.start, filter.start)}(${find}(${read(source)},${query},${tier},${read(test)}${index ? ',' + index + '.bits' : ''}))${code.slice(filter.end, fn.end)}${onDemand ? ',' + readText : ''})`,
+      out: `${helper}(${guard},${category},${find}=>${before}(${find}(${read(source)},${query},${tier},${read(test)}${index ? ',' + index + '.bits' : ''}))${after}${onDemand ? ',' + readText : ''})`,
     });
     used = true;
   }
   if (!used) return;
-  // Per block of 32 rows, one 32-bit word for each lowercase ASCII letter
-  // and digit, plus a shared word for all other UTF-16 code units. The
-  // mapper still runs once per row. Stop indexing long strings entirely.
+  // Both modes use a word per bucket per block of 32 rows. Generation
+  // keeps its dedicated lowercase and digit buckets. Adaptive layouts
+  // share buckets, so all candidates must satisfy the original predicate.
   const fused = indexes.size > 0;
   const bitmap = fused || adaptive;
-  const write = `for(let j=0;j<t.length;j++)bits[offset+${bucket}(t.charCodeAt(j))]|=1<<i;`;
-  if (bitmap)
+  const width = adaptive ? 'width' : '37';
+  const write = `for(let j=0;j<t.length;j++)bits[offset+${bucket}(t.charCodeAt(j)${adaptive ? ',width' : ''})]|=1<<i;`;
+  const choose = prefix + '_layout__';
+  const signature = prefix + '_mask__';
+  if (adaptive) hoists.push(layoutHelper(bucket, choose, signature));
+  if (fused)
     hoists.push(`function ${bucket}(c){
     return c>=97 && c<=122 ? c-97 : c>=48 && c<=57 ? c-22 : 36;
   }`);
@@ -352,8 +423,12 @@ export function refineFilters(
   // No consumer can mutate an intermediate array used only for a count or
   // field projection. A module with any exposed result needs private copies.
   const copy = exposed ? '.slice()' : '';
+  // An unrestricted first search already visits every row. Check each
+  // receiver there and finish the pass without caching if any is custom.
+  // Grouping can skip rows, so validate before that shortcut as usual.
+  const inlineCheck = adaptive && checked;
   const validate = checked
-    ? `if(check!==null){
+    ? `if(check!==null${inlineCheck ? ' && (!check || tier!==void 0)' : ''}){
         check=check && rows.every(check) ? null : false;
         if(check===false)return rows.filter(test);
       }`
@@ -397,11 +472,14 @@ export function refineFilters(
   // this computation. A long string stays in the ordinary suffix.
   const grow = adaptive
     ? `if(full && heat>=3 && bits!==null && covered<rows.length){
-        bits??=new globalThis.Uint32Array(((rows.length+31)>>>5)*37);
+        if(!bits){
+          width=${choose}(rows,read,recent,q);
+          bits=width ? new globalThis.Uint32Array(((rows.length+31)>>>5)*width) : null;
+        }
         const end=globalThis.Math.min(covered+512,rows.length);
         let i=start;
-        for(;i<end;i++){
-          const row=rows[i],t=read(row),offset=(i>>>5)*37;
+        for(;bits && i<end;i++){
+          const row=rows[i],t=read(row),offset=(i>>>5)*width;
           if(t.length>128){bits=null;break}
           ${write}
           if(test(row))out.push(row);
@@ -416,19 +494,26 @@ export function refineFilters(
           if(poor>=3)bits=null;
         }`
     : '';
-  // Only a single dedicated character with no category proves a hit.
-  // Longer queries use a bounded prefilter and the original exact predicate.
+  // The adaptive layouts fit a query's distinct buckets in one word. Hash
+  // once per query, then intersect those buckets in each block. Only the
+  // generation-time layout can prove a single-character hit directly.
+  const queryMask = adaptive
+    ? `const sig=${signature}(q,6,width);let candidates=0;`
+    : `const a=${bucket}(q.charCodeAt(0)),exact=q.length===1 && a<36 && tier===void 0;`;
+  const intersect = adaptive
+    ? `let mask=-1;
+          for(let x=sig;mask && x;x&=x-1)mask &= bits[o+31-globalThis.Math.clz32(x&-x)];`
+    : `let mask=bits[o+a];
+          for(let j=1;mask && j<q.length && j<6;j++)mask &= bits[o+${bucket}(q.charCodeAt(j))];`;
   const scan = bitmap
     ? `if(indexed && base===rows){
-        const a=${bucket}(q.charCodeAt(0)),exact=q.length===1 && a<36 && tier===void 0;
-        ${adaptive ? 'let candidates=0;' : ''}
-        for(let i=0,o=0;i<${adaptive ? 'covered' : 'rows.length'};i+=32,o+=37){
-          let mask=bits[o+a];
-          for(let j=1;mask && j<q.length && j<6;j++)mask &= bits[o+${bucket}(q.charCodeAt(j))];
+        ${queryMask}
+        for(let i=0,o=0;i<${adaptive ? 'covered' : 'rows.length'};i+=32,o+=${width}){
+          ${intersect}
           for(;mask;mask&=mask-1){
             ${adaptive ? 'candidates++;' : ''}
             const row=rows[i+31-globalThis.Math.clz32(mask&-mask)];
-            if(exact || test(row))out.push(row);
+            if(${fused ? 'exact || ' : ''}test(row))out.push(row);
           }
         }
         ${feedback}
@@ -437,7 +522,7 @@ export function refineFilters(
   hoists.push(`function ${helper}(check,key,make${adaptive ? ',read' : ''}){
     const recent=[];
     ${grouped ? 'let groups;' : ''}
-    ${adaptive ? 'let bits,covered=0,poor=0;' : ''}
+    ${adaptive ? 'let bits,width,covered=0,poor=0;' : ''}
     return make((rows,q,tier,test${fused ? ',bits' : ''})=>{
       if(rows.length<64 || typeof q!=="string" || q.length>256 ${grouped ? '|| (tier!==void 0 && typeof tier!=="string")' : ''})
         return rows.filter(test);
@@ -456,11 +541,55 @@ export function refineFilters(
       const out=[];
       ${scan}for(let i=${adaptive ? 'start' : '0'};i<base.length;i++){
         const row=base[i];
+        ${inlineCheck ? 'if(check && !check(row))check=false;' : ''}
         if(test(row))out.push(row);
       }
+      ${inlineCheck ? 'if(check===false)return out; check=null;' : ''}
       if(recent.length===8)recent.shift();
       recent.push([q,tier,out.length===base.length?base:out${copy}${adaptive ? ',full && out.length*8<=rows.length' : ''}]);
       return out;
     })
   }`);
+}
+
+// Estimate collisions on 16 spread-out rows and the same selective
+// searches that justified promotion. One extra candidate must save at
+// least eight words per block. Samples choose the layout, never matches.
+function layoutHelper(bucket: string, choose: string, signature: string) {
+  return `function ${bucket}(c,w){
+    return w===32 ? (c^(c>>>5))&31 : c>=48 && c<=57 ? c-48 : w===11 ? 10 : 10+c%17;
+  }
+  function ${signature}(s,n,w){
+    let m=0;
+    for(let j=0;j<s.length && j<n;j++)m|=1<<${bucket}(s.charCodeAt(j),w);
+    return m;
+  }
+  function ${choose}(rows,read,recent,q){
+    const queries=[];
+    let best=0,score=1/0;
+    for(const w of [11,27,32]){
+      queries[0]=${signature}(q,6,w);
+      let count=1;
+      for(let j=0;j<recent.length;j++){
+        const e=recent[j];
+        if(e[3])queries[count++]=${signature}(e[0],6,w);
+      }
+      let hits=0;
+      for(let i=0;i<16;i++){
+        const t=read(rows[i*rows.length>>>4]);
+        if(t.length>128)return 0;
+        const m=${signature}(t,128,w);
+        for(let j=0;j<count;j++){
+          const x=queries[j];
+          if((m&x)===x)hits++;
+        }
+      }
+      if(hits<12*count && hits*8+w<score){
+        score=hits*8+w;
+        best=w;
+      }
+      if(!hits)break;
+    }
+    return best;
+  }`;
 }

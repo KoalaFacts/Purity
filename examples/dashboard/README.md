@@ -77,40 +77,57 @@ run these commands from the repository root.
 
 ```bash
 npx cross-env DEMO_INDEXED_SEARCH=adaptive npm run check:orders -w examples/dashboard
-npm run bench:orders -w examples/dashboard -- 9
+npm run bench:orders -w examples/dashboard -- 11
 ```
 
-SV2-008 and SV2-015, local production builds in Chromium 159 at 1280 × 800.
-The benchmark rotates three builds, with a warm-up for each before nine
-measured rounds. Each workload starts on a fresh page with 15 mounted
-rows and the feed paused. Values are medians across pages. Mount measures
-entry execution through synchronous layout. Each input includes dispatch,
-the reactive flush and layout, excluding paint and waits between frames.
+The command compares current default, adaptive and generation-time builds.
+For SV2-008 and SV2-015 we also ran the same workloads alternating the
+adaptive plugin at `f258bc1` and the new adaptive plugin. Local production
+builds in Chromium 159 at 1280 × 800, one warm-up pair then 11 measured
+pairs. Each workload starts on a fresh page with 15 mounted rows and the
+feed paused. Values are medians across pages. Input includes dispatch, the
+reactive flush and layout, excluding paint and waits between frames.
 
-| Workload or cost                         |     Default |    Adaptive |     Indexed |
-| ---------------------------------------- | ----------: | ----------: | ----------: |
-| Type `darwin` and erase it, 12 inputs    |     37.3 ms |     37.7 ms |     36.1 ms |
-| Mount on lookup pages                    |    111.6 ms |     96.2 ms |    100.6 ms |
-| First lookup                             |      5.3 ms |      5.8 ms |      5.9 ms |
-| First 12 lookups                         |     47.6 ms |     53.2 ms |     38.7 ms |
-| All 108 lookups                          |    337.7 ms |    255.7 ms |    262.7 ms |
-| Per-page p95 across 108 lookups          |      4.4 ms |      4.2 ms |      3.2 ms |
-| Mount and 108 lookups, summed per page   |    452.0 ms |    347.7 ms |    356.0 ms |
-| JS heap before input, after forced GC    | 3,384,824 B | 3,385,208 B | 3,389,552 B |
-| Backing storage before input             |    36,397 B |    37,249 B |    83,351 B |
-| Backing storage after typing and erasing |    36,557 B |    37,409 B |    83,511 B |
-| Backing storage after 108 lookups        |    37,311 B |    84,487 B |    84,265 B |
-| Initial scripts, gzip level 9 per file   |    12,692 B |    13,105 B |    12,998 B |
+| Workload or cost                       | Previous adaptive | Automatic layout |
+| -------------------------------------- | ----------------: | ---------------: |
+| Type `darwin` and erase it, 12 inputs  |           27.4 ms |          30.2 ms |
+| First numeric lookup                   |            4.9 ms |           6.0 ms |
+| All 108 numeric lookups                |          256.9 ms |         251.5 ms |
+| Numeric bitmap                         |          46,324 B |         13,772 B |
+| Numeric workload memory growth         |         175,934 B |        152,398 B |
+| First mixed lookup                     |            4.5 ms |           4.4 ms |
+| All 108 mixed lookups                  |          194.6 ms |         192.7 ms |
+| Mixed bitmap                           |          46,324 B |         33,804 B |
+| Mixed workload memory growth           |         155,086 B |        151,718 B |
+| Initial scripts, gzip level 9 per file |          13,105 B |         13,302 B |
 
-The lookup sequence below alternates two order numbers and a missing
-term. Adaptive indexing cut the total lookup time by 24% here, with a
-5.6 ms cost over the first 12 lookups and 413 extra compressed bytes.
-Mount timings varied between runs. The adaptive build keeps the original
-generator and allocates no bitmap at mount or during this typing sequence.
-Once promoted, it reserves all 46,324 bytes and fills at most 512 rows per
-qualifying input. Backing storage is a separate browser measurement after
-forced GC and includes other allocations. The default entry is byte-for-byte
-unchanged. These results cover this workload only.
+Numeric lookups use `40001 + (9041 * i) % 10000` for `i` from 0 to 107.
+Mixed lookups use the sequence below. Both search a combined text field
+with `includes`. Neither builds a bitmap at mount or during the typing
+sequence. Both start indexing on the fourth independent lookup. Memory
+growth sums changes in JS heap and backing storage after forced GC on
+each page. It includes the rest of the application and compiled code.
+The smaller buffer saved more than the overall reduction in memory.
+Timings varied between runs. These measurements show no consistent speedup
+for the first text input. The default entry remains byte-for-byte unchanged.
+
+Strict key equality follows a separate path. A Node 24.22.1 check on
+10,000 frozen records compared the same adaptive versions. The table
+shows the median of 25 alternating runs after four warm-ups, excluding
+data generation and DOM work. Each run made 108 queries for the record
+at `(9041 * i + 9801) % 10000`. The string keys repeat in pairs.
+
+| Field and predicate                       | First, previous | First, new | 108, previous | 108, new |
+| ----------------------------------------- | --------------: | ---------: | ------------: | -------: |
+| Generated `50000 - i`, equality           |        0.513 ms |   0.004 ms |      56.37 ms |  0.03 ms |
+| Supplied descending numbers, equality     |        0.518 ms |   0.126 ms |      60.16 ms |  0.25 ms |
+| Supplied sorted strings, equality         |        0.138 ms |   0.236 ms |      12.33 ms |  0.42 ms |
+| Supplied `parcel-` plus number, substring |        0.776 ms |   0.260 ms |       5.91 ms |  5.00 ms |
+
+Direct positions require at most one record check. Supplied keys require
+an initial scan to prove ordering. That costs extra on the sorted strings
+here. Subsequent binary searches found both ends of a duplicate run in at
+most 28 key reads. Neither strategy allocates a key index.
 
 #### Generated search index
 

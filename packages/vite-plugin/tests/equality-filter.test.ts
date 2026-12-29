@@ -73,7 +73,9 @@ describe('adaptive strict field equality', () => {
         expect(js).not.toContain('filter(');
         expect(compile(input, {})).toContain('_refine__');
         let reads = 0;
-        const body = js.replace(/^import .+$/m, '').replaceAll('r.id', '(visit(),r.id)');
+        const body = js
+          .replace(/^import .+$/m, '')
+          .replaceAll('rows[i].id', '(visit(),rows[i].id)');
         const query = state<{ value: unknown }>({ value: null });
         const { rows, matches }: { rows: Row[]; matches: () => Row[] } = new Function(
           'compute',
@@ -108,8 +110,74 @@ describe('adaptive strict field equality', () => {
           const result = matches();
           expect(result).toEqual(rows.filter((row) => row.id === value));
           expect(reads).toBeLessThanOrEqual(1);
-          if (result.length) expect(result[0]).toBe(rows[result[0].i]);
+          if (result.length) {
+            expect(reads).toBe(1);
+            expect(result[0]).toBe(rows[result[0].i]);
+          }
           result.splice(0);
+        }
+      }
+    }
+  });
+
+  it('checks generated string keys once and returns projected fields or counts directly', () => {
+    for (const expr of ['`sku-${50000-i}-🚲`', '`${i}`', '`\\u{1F4E6}${i-100}`', '`${20+i}x`']) {
+      for (const projection of ['', '.length', '.map(r=>r.i)']) {
+        const code = source
+          .replace('{id, i}', '{id:' + expr + ', i}')
+          .replace('=== value);', '=== value)' + projection + ';');
+        const js = compile(code);
+        expect(js).not.toContain('_equal__');
+        expect(js).not.toContain('filter(');
+        expect(js).not.toContain('.map(');
+        if (projection === '.length') expect(js).toContain('? 1 : 0');
+        let reads = 0;
+        const body = js
+          .replace(/^import .+$/m, '')
+          .replaceAll('rows[i].id', '(visit(),rows[i].id)');
+        const view = new Function('compute', 'visit', body + '\nreturn view;')(
+          compute,
+          () => reads++,
+        );
+        const q = state<{ value: unknown }>({ value: null });
+        const { rows, matches }: { rows: Row[]; matches: () => unknown } = view(
+          { length: 10000 },
+          () => q().value,
+        );
+        for (const value of [
+          rows[0].id,
+          rows.at(-1)!.id,
+          rows[201].id,
+          'SKU-50000-🚲',
+          'sku-050000-🚲',
+          'sku-50000-xx',
+          '0x42',
+          '1e2',
+          '001',
+          '-0',
+          '',
+          NaN,
+          22,
+          1n,
+          Symbol(),
+          {
+            toString() {
+              throw Error('coerced');
+            },
+          },
+        ]) {
+          q({ value });
+          reads = 0;
+          const expected = rows.filter((row) => row.id === value);
+          expect(matches()).toEqual(
+            !projection
+              ? expected
+              : projection === '.length'
+                ? expected.length
+                : expected.map((row) => row.i),
+          );
+          expect(reads).toBeLessThanOrEqual(1);
+          if (expected.length) expect(reads).toBe(1);
         }
       }
     }
@@ -122,6 +190,9 @@ describe('adaptive strict field equality', () => {
       '(_,i)=>Object.freeze({id:i,id:42})',
       '(_,i)=>Object.freeze({id:9007199254740991+i})',
       '(_,i)=>Object.freeze({id:i+i})',
+      '(_,i)=>Object.freeze({id:`a${i}${i}`})',
+      '(_,i)=>Object.freeze({id:`a${i%4}`})',
+      '(_,i)=>Object.freeze({id:`a${i}`.toLowerCase()})',
       '({x},i)=>Object.freeze({id:i})',
     ])
       expect(compile(source.replace('(id, i) => Object.freeze({id, i})', mapper))).toContain(

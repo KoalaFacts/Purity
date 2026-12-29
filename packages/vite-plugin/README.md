@@ -305,6 +305,13 @@ const matches = compute(() => {
 Here the compiler derives the position from the mapper index. It checks
 at most one record even on the first search. This requires a proven
 position or safe integer offset captured before any other mapper work.
+The same plan handles a string key such as `` `sku-${50000 - i}` ``
+with one numeric interpolation and fixed text on either side. The
+compiler uses the prefix and suffix lengths to locate a candidate, then
+checks the complete key with `===`. For example, `sku-050000` cannot
+match `sku-50000`. A following `.length` or `.map(row => row.id)`
+can return the count or field directly without an intermediate array.
+
 For other eligible strict equality filters on at least 64 rows, the first
 scan checks key type and ordering while collecting matches. Sorted
 numbers and strings support binary search for both ends of a matching
@@ -312,9 +319,18 @@ range, including duplicates in either sort direction, with no index
 buffer. Unordered strings can form up to eight groups on a later scan of
 at most 32,768 rows. Mixed or unsuitable data keeps scanning.
 
-For substring searches, an unrestricted first scan can validate unknown
-string fields as it goes. A custom `includes` receiver disables caching.
-A category that would skip rows still requires prior validation.
+For substring searches, the compiler emits one shared helper per module.
+When all its callers use the same proven string field and optional
+category, the helper reads those fields directly. It selects the category
+test once per query. Text-only plans omit category state. For a common
+literal `Array.from({ length: 10_000 }, ...)` size, the compiler also
+precomputes the block count and removes row count checks.
+
+Dynamic sizes retain their bounds checks. Mixed field shapes share the
+general helper. An unrestricted first scan can validate unknown string
+fields as it goes. A custom `includes` receiver disables caching. A
+category that would skip rows still requires prior validation. The first
+substring search can still visit every row.
 
 Each computation watches its last eight cached results on a stable
 snapshot of 4,096 through 32,768 rows. An independent text lookup must

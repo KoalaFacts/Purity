@@ -86,8 +86,21 @@ function positionKey(map: ArrowFunctionExpression, value: Expression) {
       return;
     value = init;
   }
+  // A single interpolation preserves an integer's decimal representation.
+  // Emit only the UTF-16 offsets. Comparing the original field rejects
+  // lookalikes, including alternate numeric spellings and wrong affixes.
+  let digits: string | undefined;
+  if (value.type === 'TemplateLiteral' && value.expressions.length === 1) {
+    const [prefix, suffix] = value.quasis;
+    const start = prefix.value.cooked?.length;
+    const end = suffix.value.cooked?.length;
+    const expr = value.expressions[0];
+    if (start === undefined || end === undefined) return;
+    digits = start || end ? `+q.slice(${start}${end ? ',-' + end : ''})` : '+q';
+    value = expr;
+  }
   const position = (x: Expression) => x.type === 'Identifier' && x.name === index.name;
-  if (position(value)) return 'q';
+  if (position(value)) return { index: digits ?? 'q', string: !!digits };
   if (value.type !== 'BinaryExpression' || (value.operator !== '+' && value.operator !== '-'))
     return;
   const left = position(value.left);
@@ -100,8 +113,14 @@ function positionKey(map: ArrowFunctionExpression, value: Expression) {
     offset.value > Number.MAX_SAFE_INTEGER - 0xffffffff
   )
     return;
-  if (value.operator === '+') return `q-${offset.value}`;
-  return left ? `q+${offset.value}` : `${offset.value}-q`;
+  const key = digits ?? 'q';
+  const at =
+    value.operator === '+'
+      ? `${key}-${offset.value}`
+      : left
+        ? `${key}+${offset.value}`
+        : `${offset.value}-${key}`;
+  return { index: at, string: !!digits };
 }
 
 // Array.from creates a fresh dense array. Without a freeze, require that
@@ -201,7 +220,7 @@ function plan(call: CallExpression, env: ModuleBindings) {
   const result = returned(fn, locals);
   const output = result?.type === 'ConditionalExpression' ? result.consequent : result;
   const selected = output && selectFilter(output);
-  if (!selected) return;
+  if (!output || !selected) return;
   const { filter, projection } = selected;
   if (filter.optional || filter.arguments.length !== 1) return;
   const source = member(filter.callee, 'filter');
@@ -227,8 +246,10 @@ function plan(call: CallExpression, env: ModuleBindings) {
     guard = 'null',
     category = 'null';
   let readText: string | undefined;
+  let textPath: string | undefined;
+  let categoryPath: string | undefined;
   let requiredKey: string | undefined;
-  let offset: string | undefined;
+  let offset: ReturnType<typeof positionKey>;
   const both =
     test.body.type === 'LogicalExpression' && test.body.operator === '&&' ? test.body : undefined;
   const text = both?.right ?? test.body;
@@ -247,7 +268,8 @@ function plan(call: CallExpression, env: ModuleBindings) {
     )
       return;
     query = arg.name;
-    const access = direct ? 'r' : 'r.' + field;
+    textPath = direct ? '' : '.' + field;
+    const access = 'r' + textPath;
     readText = 'r=>' + access;
     if (!(value ? stringValue(value) : info.strings)) guard = `r=>typeof ${access}==="string"`;
   } else if (both) return;
@@ -265,7 +287,8 @@ function plan(call: CallExpression, env: ModuleBindings) {
       return;
     const field = fieldOf(eq.left, row);
     if (!field || !fields?.has(field)) return;
-    category = `r=>r.${field}`;
+    categoryPath = '.' + field;
+    category = 'r=>r' + categoryPath;
     tier = eq.right.name;
     if (optional) {
       const left = optional.left;
@@ -286,19 +309,45 @@ function plan(call: CallExpression, env: ModuleBindings) {
   return {
     fn,
     filter,
+    output,
     source,
     test,
     query,
     tier,
     guard,
     category,
+    textPath,
+    categoryPath,
     requiredKey,
     offset,
     projection,
     init,
     readText,
+    onDemand: env.adaptive && !!readText && !requiredKey && (!info.build || info.build.bounded),
     build: info.build,
   };
+}
+
+type FilterPlan = NonNullable<ReturnType<typeof plan>>;
+
+// Keep a single helper per module. Only embed properties and remove
+// parameters when every caller proves the same shape. A mixed module
+// keeps the general reader and predicate protocol.
+function sharedSearch(plans: FilterPlan[]) {
+  const { textPath, categoryPath, build } = plans[0];
+  if (
+    textPath === undefined ||
+    !plans.every(
+      (p) =>
+        p.onDemand &&
+        p.guard === 'null' &&
+        p.textPath === textPath &&
+        p.categoryPath === categoryPath,
+    )
+  )
+    return;
+  const size = build && plans.every((p) => p.build?.size === build.size) ? build.size : undefined;
+  return { textPath, categoryPath, size };
 }
 
 // A longer substring can refine a previous match only if it contains the
@@ -319,8 +368,9 @@ export function refineFilters(
   const collect = prefix + '_collect__';
   const bucket = prefix + '_bucket__';
   const indexes = new Map<Expression, { readText: string; name: string }>();
-  let used = false,
-    equality = false,
+  const filters: (FilterPlan & { edit: Edit })[] = [];
+  const read = (x: Expression) => code.slice(x.start, x.end);
+  let equality = false,
     adaptive = false,
     checked = false,
     grouped = false,
@@ -328,23 +378,26 @@ export function refineFilters(
   for (const call of env.computes) {
     const p = plan(call, env);
     if (!p || edits.some((e) => e.start < call.end && e.end > call.start)) continue;
-    const { fn, filter, source, test, query, tier, guard, category } = p;
-    const read = (x: Expression) => code.slice(x.start, x.end);
-    const before = code.slice(fn.start, filter.start);
-    const after = code.slice(filter.end, fn.end);
+    const { fn, filter, source, test, category } = p;
     if (env.adaptive && p.requiredKey && !p.readText) {
       // Both operands are proven identifiers. Emit their parsed names,
       // independent of source spelling, escapes or enclosing parentheses.
       if (p.offset) {
+        const result =
+          p.projection === 'count'
+            ? '1 : 0'
+            : `[rows[i]${p.projection ? '.' + p.projection.field : ''}] : []`;
         edits.push({
-          start: filter.start,
-          end: filter.end,
-          out: `((rows,q)=>{const i=typeof q==="number"?${p.offset}:-1;return i>=0 && i<rows.length && i%1===0 && (${category})(rows[i])===q ? [rows[i]] : []})(${source.name},${p.requiredKey})`,
+          start: p.output.start,
+          end: p.output.end,
+          out: `((rows,q)=>{const i=typeof q==="${p.offset.string ? 'string' : 'number'}"?${p.offset.index}:-1;return i>=0 && i<rows.length && i%1===0 && rows[i]${p.categoryPath}===q ? ${result}})(${source.name},${p.requiredKey})`,
         });
         continue;
       }
       if (!equality) hoists.push(equalityHelper(equal));
       equality = true;
+      const before = code.slice(fn.start, filter.start);
+      const after = code.slice(filter.end, fn.end);
       edits.push({
         start: fn.start,
         end: fn.end,
@@ -352,15 +405,24 @@ export function refineFilters(
       });
       continue;
     }
+    // Reserve this span before examining nested computations. Emission
+    // waits until the shared helper's calling convention is known.
+    const edit = { start: fn.start, end: fn.end, out: '' };
+    edits.push(edit);
+    filters.push({ ...p, edit });
+  }
+  if (!filters.length) return;
+  const shared = env.adaptive ? sharedSearch(filters) : undefined;
+  for (const p of filters) {
+    const { fn, filter, source, test, query, tier, guard, category } = p;
+    const before = code.slice(fn.start, filter.start);
+    const after = code.slice(filter.end, fn.end);
     checked ||= guard !== 'null';
     grouped ||= category !== 'null';
     exposed ||= !p.projection;
-    const { init, readText, build } = p;
+    const { init, readText, build, onDemand } = p;
     let index = '';
-    // Required categories never perform an unrestricted text search.
-    // Unknown lengths can still qualify after the snapshot is created.
-    const onDemand = env.adaptive && readText && !p.requiredKey && (!build || build.bounded);
-    adaptive ||= !!onDemand;
+    adaptive ||= onDemand;
     if (readText && guard === 'null' && build?.bounded && !onDemand) {
       const at = env.indexDeclaration(source.name, init);
       const existing = indexes.get(init);
@@ -386,15 +448,11 @@ export function refineFilters(
         );
       }
     }
-    edits.push({
-      start: fn.start,
-      end: fn.end,
-      // The filter span can start at the '(' in return(rows).filter(...).
-      out: `${helper}(${guard},${category},${find}=>${before}(${find}(${read(source)},${query},${tier},${read(test)}${index ? ',' + index + '.bits' : ''}))${after}${onDemand ? ',' + readText : ''})`,
-    });
-    used = true;
+    // The filter span can start at the '(' in return(rows).filter(...).
+    p.edit.out = shared
+      ? `${helper}(${find}=>${before}(${find}(${source.name},${query}${shared.categoryPath ? ',' + tier : ''}))${after})`
+      : `${helper}(${guard},${category},${find}=>${before}(${find}(${read(source)},${query},${tier},${read(test)}${index ? ',' + index + '.bits' : ''}))${after}${onDemand ? ',' + readText : ''})`;
   }
-  if (!used) return;
   // Both modes use a word per bucket per block of 32 rows. Generation
   // keeps its dedicated lowercase and digit buckets. Adaptive layouts
   // share buckets, so all candidates must satisfy the original predicate.
@@ -404,7 +462,21 @@ export function refineFilters(
   const write = `for(let j=0;j<t.length;j++)bits[offset+${bucket}(t.charCodeAt(j)${adaptive ? ',width' : ''})]|=1<<i;`;
   const choose = prefix + '_layout__';
   const signature = prefix + '_mask__';
-  if (adaptive) hoists.push(layoutHelper(bucket, choose, signature));
+  const size = shared?.size;
+  const textOnly = shared && !grouped;
+  const length = size ?? 'rows.length';
+  const readText = (row: string) => (shared ? row + shared.textPath : `read(${row})`);
+  const textTest = `${readText('row')}.includes(q)`;
+  // Select the predicate once per query. Keep the no-category loop free
+  // of per-row category checks, including while the bitmap is incomplete.
+  const predicate =
+    shared && grouped
+      ? `const test=tier ? row=>row${shared.categoryPath}===tier && ${textTest} : row=>${textTest};`
+      : '';
+  const test = textOnly ? textTest : 'test(row)';
+  const nativeTest = textOnly ? 'row=>' + test : 'test';
+  if (adaptive)
+    hoists.push(layoutHelper(bucket, choose, signature, shared?.textPath, textOnly ? 2 : 3));
   if (fused)
     hoists.push(`function ${bucket}(c){
     return c>=97 && c<=122 ? c-97 : c>=48 && c<=57 ? c-22 : 36;
@@ -443,7 +515,7 @@ export function refineFilters(
           let size=0;
           groups={__proto__:null};
           for(let i=0;i<rows.length;i++){
-            const row=rows[i],k=key(row);
+            const row=rows[i],k=${shared ? 'row' + shared.categoryPath : 'key(row)'};
             if(typeof k!=="string"){groups=null;break}
             const bucket=groups[k];
             if(bucket)bucket.push(row);
@@ -461,30 +533,34 @@ export function refineFilters(
   // Count selective, independent searches in the existing result window.
   // A broad result can alias rows, so base identity alone cannot distinguish
   // typing or deleting characters from an independent lookup.
+  const bounds = size ? '' : 'rows.length>=4096 && rows.length<=32768 && ';
   const demand = adaptive
     ? `let heat=0,start=0;
-      let full=read && rows.length>=4096 && rows.length<=32768 && tier===void 0 && q.length>=3;`
+      let full=${shared ? '' : 'read && '}${bounds}${textOnly ? '' : 'tier===void 0 && '}q.length>=3;`
     : '';
   const history = adaptive
     ? `if(hot)heat++;
-        if(full && text && (text.includes(q) || q.includes(text)))full=false;`
-    : '';
+        if(q.includes(text)){
+          if(text)full=false;
+          if(items.length<base.length)base=items;
+        }else if(full && text.includes(q))full=false;`
+    : 'if(items.length<base.length && q.includes(text))base=items;';
   // Visit rows in order: indexed prefix, at most 16 new blocks, then the
   // untouched suffix. undefined bits can promote, null permanently retires
   // this computation. A long string stays in the ordinary suffix.
   const grow = adaptive
-    ? `if(full && heat>=3 && bits!==null && covered<rows.length){
+    ? `if(full && heat>=3 && bits!==null && covered<${length}){
         if(!bits){
-          width=${choose}(rows,read,recent,q);
-          bits=width ? new globalThis.Uint32Array(((rows.length+31)>>>5)*width) : null;
+          width=${choose}(rows,${shared ? '' : 'read,'}recent,q);
+          bits=width ? new globalThis.Uint32Array(${size ? Math.ceil(size / 32) : '((rows.length+31)>>>5)'}*width) : null;
         }
-        const end=globalThis.Math.min(covered+512,rows.length);
+        const end=globalThis.Math.min(covered+512,${length});
         let i=start;
         for(;bits && i<end;i++){
-          const row=rows[i],t=read(row),offset=(i>>>5)*width;
+          const row=rows[i],t=${readText('row')},offset=(i>>>5)*width;
           if(t.length>128){bits=null;break}
           ${write}
-          if(test(row))out.push(row);
+          if(${shared ? 't.includes(q)' : 'test(row)'})out.push(row);
         }
         start=covered=i;
       }`
@@ -515,27 +591,31 @@ export function refineFilters(
           for(;mask;mask&=mask-1){
             ${adaptive ? 'candidates++;' : ''}
             const row=rows[i+31-globalThis.Math.clz32(mask&-mask)];
-            if(${fused ? 'exact || ' : ''}test(row))out.push(row);
+            if(${fused ? 'exact || ' : ''}${test})out.push(row);
           }
         }
         ${feedback}
       }${adaptive ? grow : 'else '}`
     : '';
-  hoists.push(`function ${helper}(check,key,make${adaptive ? ',read' : ''}){
+  const args = shared ? 'make' : 'check,key,make' + (adaptive ? ',read' : '');
+  const params = shared ? (grouped ? ',tier' : '') : ',tier,test' + (fused ? ',bits' : '');
+  const groupSlot = textOnly ? '' : ',group';
+  const tierSlot = textOnly ? '' : ',tier';
+  hoists.push(`function ${helper}(${args}){
     const recent=[];
     ${grouped ? 'let groups;' : ''}
     ${adaptive ? 'let bits,width,covered=0,poor=0;' : ''}
-    return make((rows,q,tier,test${fused ? ',bits' : ''})=>{
-      if(rows.length<64 || typeof q!=="string" || q.length>256 ${grouped ? '|| (tier!==void 0 && typeof tier!=="string")' : ''})
-        return rows.filter(test);
+    return make((rows,q${params})=>{
+      ${predicate}
+      if(${size ? '' : 'rows.length<64 || '}typeof q!=="string" || q.length>256 ${grouped ? '|| (tier!==void 0 && typeof tier!=="string")' : ''})
+        return rows.filter(${nativeTest});
       ${validate}
       let base=rows;
       ${demand}
-      for(const [text,group,items${adaptive ? ',hot' : ''}] of recent){
+      for(const [text${groupSlot},items${adaptive ? ',hot' : ''}] of recent){
         ${grouped ? 'if(group!==void 0 && tier!==group)continue;' : ''}
         if(q===text${grouped ? ' && tier===group' : ''})return items${copy};
         ${history}
-        if(items.length<base.length && q.includes(text))base=items;
       }
       ${adaptive ? 'full=full && base===rows;' : ''}
       ${bitmap ? 'const indexed=bits && q;' : ''}
@@ -544,11 +624,11 @@ export function refineFilters(
       ${scan}for(let i=${adaptive ? 'start' : '0'};i<base.length;i++){
         const row=base[i];
         ${inlineCheck ? 'if(check && !check(row))check=false;' : ''}
-        if(test(row))out.push(row);
+        if(${test})out.push(row);
       }
       ${inlineCheck ? 'if(check===false)return out; check=null;' : ''}
       if(recent.length===8)recent.shift();
-      recent.push([q,tier,out.length===base.length?base:out${copy}${adaptive ? ',full && out.length*8<=rows.length' : ''}]);
+      recent.push([q${tierSlot},out.length===base.length?base:out${copy}${adaptive ? `,full && out.length*8<=${length}` : ''}]);
       return out;
     })
   }`);
@@ -557,7 +637,14 @@ export function refineFilters(
 // Estimate collisions on 16 spread-out rows and the same selective
 // searches that justified promotion. One extra candidate must save at
 // least eight words per block. Samples choose the layout, never matches.
-function layoutHelper(bucket: string, choose: string, signature: string) {
+function layoutHelper(
+  bucket: string,
+  choose: string,
+  signature: string,
+  path: string | undefined,
+  hot: number,
+) {
+  const sample = 'rows[i*rows.length>>>4]';
   return `function ${bucket}(c,w){
     return w===32 ? (c^(c>>>5))&31 : c>=48 && c<=57 ? c-48 : w===11 ? 10 : 10+c%17;
   }
@@ -566,19 +653,18 @@ function layoutHelper(bucket: string, choose: string, signature: string) {
     for(let j=0;j<s.length && j<n;j++)m|=1<<${bucket}(s.charCodeAt(j),w);
     return m;
   }
-  function ${choose}(rows,read,recent,q){
+  function ${choose}(rows,${path === undefined ? 'read,' : ''}recent,q){
     const queries=[];
     let best=0,score=1/0;
     for(const w of [11,27,32]){
       queries[0]=${signature}(q,6,w);
       let count=1;
-      for(let j=0;j<recent.length;j++){
-        const e=recent[j];
-        if(e[3])queries[count++]=${signature}(e[0],6,w);
+      for(const e of recent){
+        if(e[${hot}])queries[count++]=${signature}(e[0],6,w);
       }
       let hits=0;
       for(let i=0;i<16;i++){
-        const t=read(rows[i*rows.length>>>4]);
+        const t=${path === undefined ? `read(${sample})` : sample + path};
         if(t.length>128)return 0;
         const m=${signature}(t,128,w);
         for(let j=0;j<count;j++){

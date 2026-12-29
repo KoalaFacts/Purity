@@ -116,6 +116,100 @@ describe('incremental filters over stable snapshots', () => {
     expect(compile(source + '\n// \\u{110000} __purity_filter__')).toContain('__purity0_refine__');
   });
 
+  it('compiles field access, size and optional category selection into an adaptive plan', () => {
+    const js = compile(generated, adaptive);
+    for (const branch of [
+      'rows.length<64',
+      'rows.length>=4096',
+      'rows.length<=32768',
+      'key(row)',
+      'read(row)',
+      'rows.every',
+      '!tier ||',
+    ])
+      expect(js).not.toContain(branch);
+    expect(js).toContain('Uint32Array(313*width)');
+    expect(js).toContain('row.text.includes(q)');
+    const { rows, matches, query, tier, allocations } = run(generated, data, 'adaptive');
+    const terms = Array.from({ length: 28 }, (_, i) => String(8321 + i));
+    for (const [q, t] of [
+      ...terms.map((q) => [q, '']),
+      ['9', 'normal'],
+      ['98', 'normal'],
+      ['9', ''],
+      ['zz', '__proto__'],
+      ['', 'constructor'],
+      ['配送', 'express'],
+      ['a'.repeat(257), ''],
+      ['🚲', ''],
+      ['9999', '__proto__'],
+      ['99', 'normal'],
+    ]) {
+      query(q);
+      tier(t);
+      const actual = matches();
+      expect(actual.map((r) => r.id)).toEqual(
+        rows.filter((r) => (!t || r.group === t) && String(r.text).includes(q)).map((r) => r.id),
+      );
+      actual.reverse().splice(0, 3);
+    }
+    expect(allocations).toHaveLength(1);
+    query(123 as unknown as string);
+    tier('');
+    expect(matches()).toEqual(rows.filter((r) => String(r.text).includes('123')));
+    query('123');
+    tier({} as unknown as string);
+    expect(matches()).toHaveLength(0);
+    query(Symbol() as unknown as string);
+    tier('');
+    expect(() => matches()).toThrow(TypeError);
+  });
+
+  it('keeps text-only history compact and dynamic sizes guarded across shared callers', () => {
+    const words = `import {compute as memo} from '@purityjs/signals';
+      function view(data,search){
+        const rows=Object.freeze(Array.from(data, item=>\`\${item.text}\`));
+        const matches=memo(()=>{const q=search();return rows.filter(x=>x.includes(q));});
+        return {rows,matches};
+      }`;
+    const js = compile(words, adaptive);
+    expect(js).not.toContain('tier');
+    expect(js).not.toContain('groups');
+    expect(js).toContain('rows.length>=4096');
+    for (const size of [33, 4097]) {
+      const { matches, query, allocations } = run<string[]>(words, data.slice(0, size), 'adaptive');
+      for (const term of [
+        ...Array.from({ length: 16 }, (_, i) => String(1110 + i)),
+        '9',
+        '98',
+        '987',
+        '98',
+        '配送',
+        '🚲',
+        '4096',
+      ]) {
+        query(term);
+        expect(matches()).toEqual(
+          data
+            .slice(0, size)
+            .filter((r) => r.text.includes(term))
+            .map((r) => r.text),
+        );
+      }
+      expect(allocations).toHaveLength(size === 33 ? 0 : 1);
+    }
+    const another = generated
+      .slice(generated.indexOf('\n'))
+      .replace('function view(', 'function other(');
+    const mixed = compile(words + another, adaptive);
+    expect(mixed.match(/function __purity_refine__/g)).toHaveLength(1);
+    expect(mixed).toContain('read(row)');
+    const together = compile(generated + another.replace('10000', '4100'), adaptive);
+    expect(together.match(/function __purity_refine__/g)).toHaveLength(1);
+    expect(together).toContain('rows.length>=4096');
+    expect(together).not.toContain('read(row)');
+  });
+
   it('does not index idle, typing, broad, grouped or infrequent searches', () => {
     const { rows, matches, query, tier, allocations } = run(generated, data, 'adaptive');
     expect(matches()).toBe(rows);

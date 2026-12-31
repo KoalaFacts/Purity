@@ -81,24 +81,35 @@ function size(value: string) {
   const calc = /^calc\((\d{1,3})d?vh\s+-\s+(\d{1,5})px\)$/.exec(term);
   const ratio = calc ?? /^(\d{1,3})d?vh$/.exec(term);
   if (!ratio || !Number(ratio[1])) return;
-  let expr = Number(ratio[1]) === 100 ? 'h' : `h*${Number(ratio[1])}/100`;
-  if (calc) expr += `-${Number(calc[2])}`;
-  if (clamp) expr = `m.min(${Number(clamp[3])},${expr})`;
-  if (!min) return { value: expr, floor: 0 };
-  const floor = Number(min[1]);
-  return { value: `m.max(${floor},${expr})`, floor };
+  const percent = Number(ratio[1]);
+  const subtract = calc ? Number(calc[2]) : 0;
+  const floor = min ? Number(min[1]) : 0;
+  const ceiling = clamp ? Number(clamp[3]) : Infinity;
+  if (ceiling <= floor) return { value: floor, floor };
+  let expr = percent === 100 ? 'h' : `h*${percent}/100`;
+  if (subtract) expr += `-${subtract}`;
+  if (clamp) expr = `m.min(${ceiling},${expr})`;
+  // An earlier media branch can already exclude every height below the clamp.
+  const render = (minHeight: number) =>
+    min && minHeight * percent < (floor + subtract) * 100 ? `m.max(${floor},${expr})` : expr;
+  return { value: render, floor };
 }
 
 function media(params: string) {
-  const tests: string[] = [];
+  const tests = [];
   for (const term of params.split(/\s+and\s+/)) {
     const parts = /^\((min|max)-(width|height):\s*(\d{1,5})px\)$/.exec(term);
     if (!parts || tests.length >= 2) return;
-    tests.push(
-      (parts[2] === 'width' ? 'w' : 'h') + (parts[1] === 'min' ? '>=' : '<=') + Number(parts[3]),
-    );
+    const axis = parts[2] === 'width' ? 'w' : 'h';
+    const min = parts[1] === 'min';
+    const bound = Number(parts[3]);
+    tests.push({
+      test: axis + (min ? '>=' : '<=') + bound,
+      inverse: axis + (min ? '<=' : '>=') + (min ? bound - 1 : bound + 1),
+      minAfter: axis === 'h' && !min ? bound + 1 : 0,
+    });
   }
-  return tests.join('&&');
+  return tests;
 }
 
 function plain(node: ElementNode) {
@@ -119,6 +130,59 @@ function mayMatch(rule: Rule, tags: readonly string[], cls?: string) {
     if (first[1]) return first[1] === '.' && first[2] === cls;
     return tags.includes(first[2].toLowerCase());
   });
+}
+
+// Infer the declared vertical stride only. Even a pixel table-cell height
+// can grow with its content, so inferred rows always retain measurement.
+export function rowStride(row: ElementNode, styles?: WindowStyles) {
+  if (row.attributes.some((a) => /^(?:is|id|height|hidden)$/i.test(a.name))) return;
+  const attrs = row.attributes.filter((a) => a.name.toLowerCase() === 'style');
+  let height: number | undefined;
+  if (attrs.length) {
+    const [style] = attrs;
+    if (row.tag === 'tr' || attrs.length !== 1 || style.kind !== 'static') return;
+    const match = /^\s*height\s*:\s*([1-9]\d{0,4})px\s*;?\s*$/i.exec(style.value);
+    if (!match) return;
+    height = Number(match[1]);
+  }
+  if (!styles) return height;
+  const table = row.tag === 'tr';
+  const classes = row.attributes.filter((a) => a.name.toLowerCase() === 'class');
+  const [cls] = classes;
+  if (table) {
+    if (
+      !row.children.length ||
+      !row.children.every((c) => c.type === 'element' && c.tag === 'td' && plain(c))
+    )
+      return;
+  } else if (
+    classes.length &&
+    (classes.length !== 1 || cls.kind !== 'static' || !/^[a-zA-Z_][\w-]*$/.test(cls.value))
+  )
+    return;
+  const name = !table && cls?.kind === 'static' ? cls.value : undefined;
+  for (const rule of styles) {
+    if (!mayMatch(rule, table ? ['tr', 'td'] : [row.tag], name)) continue;
+    for (const decl of rule.nodes) {
+      if (
+        decl.type !== 'decl' ||
+        !/^(?:all|(?:min-|max-)?(?:height|block-size)|margin.*|row-gap|gap)$/i.test(decl.prop)
+      )
+        continue;
+      if (
+        decl.prop !== 'height' ||
+        height ||
+        decl.important ||
+        rule.parent?.type !== 'root' ||
+        (table ? !/^(?:tbody )?td$/.test(rule.selector) : !name || rule.selector !== '.' + name)
+      )
+        return;
+      const px = pixels(decl.value);
+      if (!px) return;
+      height = px;
+    }
+  }
+  return height;
 }
 
 // A single static header is the only supported offset above a tbody.
@@ -205,9 +269,11 @@ export function windowCapacity(
   let scroll = false,
     property: string | undefined,
     floor = Infinity,
-    minimum = 0,
-    branches = 0,
-    result: number | string | undefined;
+    minimum = 0;
+  const branches: {
+    tests: NonNullable<ReturnType<typeof media>>;
+    value: number | ((minHeight: number) => string);
+  }[] = [];
   for (const rule of styles) {
     if (!mayMatch(rule, [port.tag], cls.value)) continue;
     const query = rule.parent?.type === 'atrule' ? media(rule.parent.params) : undefined;
@@ -215,7 +281,7 @@ export function windowCapacity(
     for (const d of rule.nodes) {
       if (
         d.type !== 'decl' ||
-        !/^(?:all|(?:min-|max-)?(?:height|block-size)|overflow(?:-[xy])?|padding.*|border(?:-(?:top|bottom|block|width).*)?)$/i.test(
+        !/^(?:all|(?:min-|max-)?(?:height|block-size)|gap|row-gap|overflow(?:-[xy])?|padding.*|border(?:-(?:top|bottom|block|width).*)?)$/i.test(
           d.prop,
         )
       )
@@ -226,7 +292,7 @@ export function windowCapacity(
         if (
           height !== undefined ||
           (property && d.prop !== property) ||
-          !!query !== (result !== undefined)
+          !!query !== !!branches.length
         )
           return;
         property = d.prop;
@@ -246,20 +312,48 @@ export function windowCapacity(
     }
     if (min && height === undefined) return;
     if (height === undefined) continue;
-    if (++branches > 8) return;
+    if (branches.length >= 8) return;
     // A minimum can persist across media rules. Only elide it if even
     // the smallest possible scrollport in any branch satisfies it.
     floor = Math.min(floor, height.floor);
     minimum = Math.max(minimum, min || 0);
-    result = query ? `${query}?${height.value}:${result}` : height.value;
+    // Last declaration wins. With integer dimensions (!A && B), A can
+    // instead test A, B. Insert the disjoint case just after A.
+    const previous = branches[0]?.tests;
+    const tests = query ?? [];
+    const inverse =
+      tests.length === 2 && previous?.length === 1
+        ? tests.findIndex((t) => t.inverse === previous[0].test)
+        : -1;
+    if (inverse >= 0) tests.splice(inverse, 1);
+    branches.splice(inverse >= 0 ? 1 : 0, 0, { tests, value: height.value });
   }
-  if (!scroll || result === undefined || minimum > floor) return;
-  if (typeof result === 'number')
-    return result > offset ? Math.ceil((result - offset) / stride) : undefined;
+  if (!scroll || !branches.length || minimum > floor) return;
+  const first = branches[0].value;
+  if (branches.length === 1 && typeof first === 'number')
+    return first > offset ? Math.ceil((first - offset) / stride) : undefined;
   if (!allowGlobal) return;
-  const rows = `m.ceil((m.round(${result})-${offset})/${stride})`;
-  const estimate = floor > offset ? rows : `m.max(0,${rows})`;
+  const pixelsOnly = branches.every((branch) => typeof branch.value === 'number');
+  let result = '',
+    minHeight = 0;
+  for (const { tests, value } of branches) {
+    if (tests.length) result += tests.map((t) => t.test).join('&&') + '?';
+    if (typeof value === 'number')
+      result += pixelsOnly ? Math.max(0, Math.ceil((value - offset) / stride)) : value;
+    else result += value(minHeight);
+    if (tests.length === 1) minHeight = Math.max(minHeight, tests[0].minAfter);
+    if (tests.length) result += ':';
+  }
+  if (!pixelsOnly) {
+    // ceil((round(x) - offset) / stride) with integer offset and stride.
+    const bias = stride - offset - 0.5;
+    const height = branches.length === 1 ? result : `(${result})`;
+    const rows = `m.floor((${height}${bias > 0 ? '+' : ''}${bias})/${stride})`;
+    result = floor > offset ? rows : `m.max(0,${rows})`;
+  }
+  const globals = { w: 'innerWidth', h: 'innerHeight', m: 'Math' };
+  const args = Object.entries(globals).filter(([key]) => result.includes(key));
   return {
-    expression: `((w,h,m)=>${estimate})(globalThis.innerWidth,globalThis.innerHeight,globalThis.Math)`,
+    expression: `((${args.map(([key]) => key)})=>${result})(${args.map(([, name]) => 'globalThis.' + name)})`,
   };
 }

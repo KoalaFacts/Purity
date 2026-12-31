@@ -443,7 +443,33 @@ The runtime adds two spacers and disposes rows outside the buffered viewport.
 Keep durable state in your data. A row can mount again with a new DOM node.
 Use full rendering when browser search, printing, assistive technology,
 keyboard focus or native forms need every row to stay present. Indexing keys
-still visits the entire source array when it changes in measured mode.
+visits the entire array on replacement unless the compiler can prove
+uniqueness or you supply a fixed-row contract.
+
+#### Let the compiler infer the initial window
+
+The same template can skip the full key scan without a row-height attribute.
+For example, use this declaration when the list structure is immutable.
+
+```ts
+const rows = Object.freeze(Array.from({ length: 10_000 }, (_, id) => Object.freeze({ id })));
+```
+
+The compiler recognizes a frozen, dense `Array.from` with a literal length
+and fresh records. Object identity is unique even if fields can change.
+A field key needs a frozen record and a first field derived directly from
+the index, such as `id` or `id: 50000 - i`. A `compute` can return a frozen
+`filter` result or switch between that subset and its original snapshot.
+Use standard collection built-ins. Unknown sources and keys retain the
+duplicate check.
+
+For the initial range, give the row a single inline `height:32px` or use a
+static class with a matching pixel height in the imported stylesheet below.
+For a zero-spacing table with one static header, use `tbody td { height: 60px }`.
+The compiler also needs a known scrollport. The 320 px example starts
+with ten visible rows and eight buffered rows. The browser still observes
+the mounted rows so changes to fonts, content and styles can correct the
+estimate. Variable heights can require a full height index.
 
 #### Skip the initial key scan for fixed rows
 
@@ -458,7 +484,7 @@ The compiler can then omit the height index and per-row measurements.
 Only the visible and buffered slice needs keys when scrolling. Offscreen
 duplicates cannot be detected without a full scan. Omit the height when
 content can wrap or expand, or when global duplicate handling matters.
-Missing, dynamic, repeated or invalid heights use measured windowing.
+Dynamic, repeated or invalid heights use measured windowing.
 The accepted form is a static integer from 1 to 99999 without units or
 leading zeros. A height alone never enables windowing.
 
@@ -474,8 +500,8 @@ In production builds you can put those constraints in a normal stylesheet.
 Import one local file alongside the template, using `import './rows.css'`.
 For example, `.rows { height: 320px; overflow: auto }` on a marked
 `<div class="rows" data-purity-window data-purity-row-height="32">`
-produces the same ten-row constant. Keep the fixed stride explicit. CSS
-alone cannot establish the list's key and data guarantees.
+produces the same ten-row constant. Only declare the fixed stride when
+you can also guarantee the data and geometry constraints above.
 
 The [orders demo](../../examples/dashboard/src/orders/desk.css) uses
 `max-height`, viewport units, `clamp()` and width and height media queries.

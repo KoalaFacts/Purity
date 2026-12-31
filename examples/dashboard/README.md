@@ -12,8 +12,8 @@ Orders and simulated scans are local. The simulation runs once every 2.5
 seconds while the tab is visible and there are matches. Pause it to inspect
 a shipment. Saving updates the order in memory. Reloading resets everything.
 
-- The Vite plugin enables `windowedEach` for the marked table body. Rows have
-  a fixed 60 px stride. Only a window of rows is mounted, so use the search
+- The Vite plugin enables `windowedEach` for the marked table body. CSS sets
+  a 60 px row height. Only a window of rows is mounted, so use the search
   field to find offscreen orders. Ordinary lists keep their default behavior.
 - Search uses [incremental filtering](../../packages/vite-plugin/README.md#search-and-filter-a-stable-snapshot)
   on a frozen snapshot. Try typing `darwin`, pressing Backspace and switching
@@ -68,13 +68,36 @@ Each frame starts a synthetic click and checks the highlighted row and
 details. Timing includes the reactive flush and layout, excludes paint and
 has no pass threshold.
 
-#### First layout of the fixed window
+#### Inferring the window from data and CSS
 
 The desk imports [desk.css](src/orders/desk.css) directly. Strict client
 AOT reads the scrollport constraints, media queries and table header size
 at build time. At 1280 × 800 the 455 px viewport has 414 px left below
 the header. Seven visible rows plus eight buffered rows give the measured
-window immediately. Only the 60 px fixed stride remains explicit.
+window immediately. The compiler takes the 60 px stride from `tbody td`
+and proves that each frozen subset contains distinct order references.
+There is no row-height attribute. Shipment progress and notes remain live.
+
+For SV2-008 and SV2-015, a Chromium 159 production comparison kept the same
+desk and search code and swapped only the generated window renderer. At
+1280 × 800, measuring from scratch created 40 rows and kept 15. Inference
+created 15 and kept all 15. The median layout count through two animation
+frames fell from three to two over 11 alternating pairs after one warm-up.
+The isolated 320 px list went from two layouts to one.
+
+| Generated renderer                            | Desk and shared runtime, gzip level 9 |
+| --------------------------------------------- | ------------------------------------: |
+| Full key scan and row measurement             |                              13,521 B |
+| Inferred stride and visible-row measurement   |                              13,531 B |
+| Explicit fixed stride with no row measurement |                              12,750 B |
+
+The responsive expression shrank from 195 to 172 minified bytes compared
+with `c6194e0` (158 to 145 bytes gzipped separately). The complete desk
+loads 705 more compressed JS bytes than that manual build because it now
+corrects variable heights. All ten viewport sizes kept the initial 13–22
+rows, column widths, 600,041 px scroll extent and both endpoint IDs.
+
+#### Earlier fixed window with a compiled viewport
 
 Compared with `106be84` on the same Vite+ build, the desk reads the root
 style zero times at startup, down from once. The two scripts went from

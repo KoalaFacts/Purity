@@ -249,7 +249,7 @@ th:nth-child(4) {
 th:last-child {
   width: 20%;
 }
-tr[data-order] td {
+tbody td {
   height: 60px;
   overflow: hidden;
   text-overflow: ellipsis;

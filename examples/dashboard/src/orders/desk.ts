@@ -171,4 +171,10 @@ function Desk() {
   `;
 }
 
-mount(Desk, document.querySelector('main')!);
+// WebKit can run the entry before the linked stylesheet establishes the
+// scrollport. The page load event also covers a failed stylesheet request.
+const start = () => mount(Desk, document.querySelector('main')!);
+const style = document.querySelector<HTMLLinkElement>('link[rel="stylesheet"]');
+if (style && !style.sheet && document.readyState !== 'complete')
+  window.addEventListener('load', start, { once: true });
+else start();

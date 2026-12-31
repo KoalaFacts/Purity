@@ -63,6 +63,9 @@ describe('stylesheet window sizing', () => {
     '.rows { height: 320px; overflow: auto',
     `${fixed} .rows.active { height: 100px }`,
     `${fixed} main > div { block-size: 12rem }`,
+    `${fixed} [data-purity-row-height = "32"] { height: 64px }`,
+    `${fixed} :is([data-purity-window], .alt) { height: 64px }`,
+    `${fixed} div:not(.foo, .bar) { height: 64px }`,
     `${fixed} .rows { padding-block: 16px }`,
     `${fixed} @media (max-width: 600px) { .rows { max-height: 100px } }`,
     `${fixed} @media (max-width: 600px) { .rows { height: 100px; min-height: 200px } }`,
@@ -95,6 +98,7 @@ describe('stylesheet window sizing', () => {
       expect(compile(changed)).toContain(fallback);
     expect(fixture(css.replace('spacing:0', 'spacing:1px')).compile(table)).toContain(fallback);
     expect(fixture(css + 'th:first-child {height:64px}').compile(table)).toContain(fallback);
+    expect(fixture(css + 'th:not(.foo, .bar) {height:64px}').compile(table)).toContain(fallback);
   });
 
   it('never copies unknown CSS terms or conditions into emitted JavaScript', () => {

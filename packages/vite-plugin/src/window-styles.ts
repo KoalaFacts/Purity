@@ -105,6 +105,22 @@ function plain(node: ElementNode) {
   return !node.attributes.some((a) => /^(?:is|style|class|id|height|rowspan)$/i.test(a.name));
 }
 
+// Only discard a rule when a simple subject cannot match. Splitting a
+// selector at whitespace inside an attribute or :is() would lose overrides.
+function mayMatch(rule: Rule, tags: readonly string[], cls?: string) {
+  return rule.selectors.some((selector) => {
+    if (/[()[\]|\\]/.test(selector.replace(/\[[\w-]+\]/g, ''))) return true;
+    const subject = selector
+      .trim()
+      .split(/[\s>+~]+/)
+      .pop()!;
+    const first = /^([.#]?)([\w-]+)/.exec(subject);
+    if (!first) return true;
+    if (first[1]) return first[1] === '.' && first[2] === cls;
+    return tags.includes(first[2].toLowerCase());
+  });
+}
+
 // A single static header is the only supported offset above a tbody.
 function headerOffset(styles: WindowStyles, table: ElementNode, body: ElementNode) {
   const [head, rows] = table.children;
@@ -138,8 +154,7 @@ function headerOffset(styles: WindowStyles, table: ElementNode, body: ElementNod
   let height,
     zeroSpacing = false;
   for (const rule of styles) {
-    if (!rule.selectors.some((s) => /(?:^|[\s>+~])(?:(?:table|thead|tr|th)\b|[*[:])\S*$/i.test(s)))
-      continue;
+    if (!mayMatch(rule, ['table', 'thead', 'tbody', 'tr', 'th'])) continue;
     for (const d of rule.nodes) {
       if (
         d.type !== 'decl' ||
@@ -194,11 +209,7 @@ export function windowCapacity(
     branches = 0,
     result: number | string | undefined;
   for (const rule of styles) {
-    if (
-      !rule.selector.includes(selector) &&
-      !rule.selectors.some((s) => /(?:^|[\s>+~])(?:(?:div|ul)\b|[*[:])\S*$/i.test(s))
-    )
-      continue;
+    if (!mayMatch(rule, [port.tag], cls.value)) continue;
     const query = rule.parent?.type === 'atrule' ? media(rule.parent.params) : undefined;
     let height, min;
     for (const d of rule.nodes) {

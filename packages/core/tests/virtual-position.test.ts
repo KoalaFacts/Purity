@@ -235,6 +235,62 @@ describe('virtualEach() current position (SV2-008 slice 2)', () => {
 });
 
 describe('fixed-height windows (SV2-008, SV2-015)', () => {
+  it.each([
+    [24, 40, 16],
+    [32, 40, 14],
+    [60, 22, 12],
+    [2000, 8, 9],
+  ])(
+    'bounds provisional row creation at %i px and then fills the viewport',
+    async (height, initial, measured) => {
+      const host = document.createElement('ul');
+      host.style.cssText = 'height:192px;overflow-y:auto';
+      let heightReads = 0;
+      Object.defineProperty(host, 'clientHeight', {
+        get() {
+          heightReads++;
+          return 192;
+        },
+      });
+      document.body.append(host);
+      onTestFinished(() => host.remove());
+      const rows = state(Array.from({ length: 100 }, (_, i) => i));
+      let created = 0;
+      let disposed = 0;
+      const app = mount(
+        () =>
+          fixedEach(height)(
+            rows,
+            (item) => {
+              created++;
+              onDispose(() => disposed++);
+              const li = document.createElement('li');
+              li.dataset.id = String(item());
+              return li;
+            },
+            (id) => id,
+          ),
+        host,
+      );
+      try {
+        expect(created).toBe(initial);
+        expect(heightReads).toBe(0);
+        const bottom = () =>
+          host.querySelectorAll<HTMLElement>('[data-purity-window-spacer]')[1].style.height;
+        expect(bottom()).toBe(`${(100 - initial) * height}px`);
+        await tick();
+        await tick();
+        expect(created - disposed).toBe(measured);
+        expect(heightReads).toBe(1);
+        expect(host.querySelectorAll('[data-id]')).toHaveLength(measured);
+        expect(bottom()).toBe(`${(100 - measured) * height}px`);
+      } finally {
+        app.unmount();
+      }
+      expect(disposed).toBe(created);
+    },
+  );
+
   it('keeps the bottom spacer when the first measurement leaves 40 rows mounted', async () => {
     const host = document.createElement('ul');
     host.style.cssText = 'height:768px;overflow-y:auto';

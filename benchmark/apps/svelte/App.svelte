@@ -114,36 +114,105 @@ function handleClick(e: MouseEvent) {
 }
 </script>
 
-<div id="main"><div class="container">
-  <div class="jumbotron"><div class="row">
-    <div class="col-md-6"><h1>Svelte</h1></div>
-    <div class="col-md-6"><div class="row">
-      <div class="col-sm-6 smallpad"><button type="button" class="btn btn-primary btn-block" id="run" onclick={() => run(1000)}>Create 1,000 rows</button></div>
-      <div class="col-sm-6 smallpad"><button type="button" class="btn btn-primary btn-block" id="runlots" onclick={() => run(10000)}>Create 10,000 rows</button></div>
-      <div class="col-sm-6 smallpad"><button type="button" class="btn btn-primary btn-block" id="add" onclick={() => add()}>Append 1,000 rows</button></div>
-      <div class="col-sm-6 smallpad"><button type="button" class="btn btn-primary btn-block" id="update" onclick={update}>Update every 10th row</button></div>
-      <div class="col-sm-6 smallpad"><button type="button" class="btn btn-primary btn-block" id="clear" onclick={clear}>Clear</button></div>
-      <div class="col-sm-6 smallpad"><button type="button" class="btn btn-primary btn-block" id="swaprows" onclick={swapRows}>Swap Rows</button></div>
-      <button type="button" id="run-10" style="display:none" onclick={() => run(10)}>Create 10</button>
-      <button type="button" id="run-100" style="display:none" onclick={() => run(100)}>Create 100</button>
-      <button type="button" id="add-10" style="display:none" onclick={() => add(10)}>Append 10</button>
-      <button type="button" id="add-100" style="display:none" onclick={() => add(100)}>Append 100</button>
-      <button type="button" id="add-10k" style="display:none" onclick={() => add(10000)}>Append 10000</button>
-    </div></div>
-  </div></div>
-  <table class="table table-hover table-striped test-data">
-    <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-    <tbody onclick={handleClick} onkeydown={(e) => { if (e.key === 'Enter') handleClick(e as unknown as MouseEvent); }}>
-      {#each data as row (row.id)}
-        <tr class:danger={row.id === selectedId}>
-          <td class="col-md-1">{row.id}</td>
-          <!-- svelte-ignore a11y_invalid_attribute -->
-          <td class="col-md-4"><a href="#" class="lbl">{row.label}</a></td>
-          <!-- svelte-ignore a11y_invalid_attribute -->
-          <td class="col-md-1"><a href="#" class="remove" aria-label="Remove"><span class="remove glyphicon glyphicon-remove" aria-hidden="true"></span></a></td>
-          <td class="col-md-6"></td>
-        </tr>
-      {/each}
-    </tbody>
-  </table>
-</div></div>
+<div id="main">
+  <div class="container">
+    <div class="jumbotron">
+      <div class="row">
+        <div class="col-md-6"><h1>Svelte</h1></div>
+        <div class="col-md-6">
+          <div class="row">
+            <div class="col-sm-6 smallpad">
+              <button
+                type="button"
+                class="btn btn-primary btn-block"
+                id="run"
+                onclick={() => run(1000)}
+              >
+                Create 1,000 rows
+              </button>
+            </div>
+            <div class="col-sm-6 smallpad">
+              <button
+                type="button"
+                class="btn btn-primary btn-block"
+                id="runlots"
+                onclick={() => run(10000)}
+              >
+                Create 10,000 rows
+              </button>
+            </div>
+            <div class="col-sm-6 smallpad">
+              <button
+                type="button"
+                class="btn btn-primary btn-block"
+                id="add"
+                onclick={() => add()}
+              >
+                Append 1,000 rows
+              </button>
+            </div>
+            <div class="col-sm-6 smallpad">
+              <button type="button" class="btn btn-primary btn-block" id="update" onclick={update}>
+                Update every 10th row
+              </button>
+            </div>
+            <div class="col-sm-6 smallpad">
+              <button type="button" class="btn btn-primary btn-block" id="clear" onclick={clear}>
+                Clear
+              </button>
+            </div>
+            <div class="col-sm-6 smallpad">
+              <button
+                type="button"
+                class="btn btn-primary btn-block"
+                id="swaprows"
+                onclick={swapRows}
+              >
+                Swap Rows
+              </button>
+            </div>
+            <button type="button" id="run-10" style="display:none" onclick={() => run(10)}>
+              Create 10
+            </button>
+            <button type="button" id="run-100" style="display:none" onclick={() => run(100)}>
+              Create 100
+            </button>
+            <button type="button" id="add-10" style="display:none" onclick={() => add(10)}>
+              Append 10
+            </button>
+            <button type="button" id="add-100" style="display:none" onclick={() => add(100)}>
+              Append 100
+            </button>
+            <button type="button" id="add-10k" style="display:none" onclick={() => add(10000)}>
+              Append 10000
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <table class="table table-hover table-striped test-data">
+      <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+      <tbody
+        onclick={handleClick}
+        onkeydown={(e) => {
+          if (e.key === 'Enter') handleClick(e as unknown as MouseEvent);
+        }}
+      >
+        {#each data as row (row.id)}
+          <tr class:danger={row.id === selectedId}>
+            <td class="col-md-1">{row.id}</td>
+            <!-- svelte-ignore a11y_invalid_attribute -->
+            <td class="col-md-4"><a href="#" class="lbl">{row.label}</a></td>
+            <!-- svelte-ignore a11y_invalid_attribute -->
+            <td class="col-md-1">
+              <a href="#" class="remove" aria-label="Remove">
+                <span class="remove glyphicon glyphicon-remove" aria-hidden="true"></span>
+              </a>
+            </td>
+            <td class="col-md-6"></td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+  </div>
+</div>

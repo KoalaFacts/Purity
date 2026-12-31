@@ -537,21 +537,10 @@ describe('@purityjs/vite-plugin source maps', () => {
     const lines = result.map!.mappings.split(';');
     const segs = vlqDecodeLine(lines[compiledLineIdx]);
     expect(segs.length).toBeGreaterThan(0);
-    // First segment of a line: [genCol, srcIdx, srcLine, srcCol] — but
-    // srcLine/srcCol are *deltas* from the running totals across the whole
-    // mappings string, so re-walk from the top.
+    // Source lines use deltas across the entire map.
     let srcLine = 0;
-    let srcCol = 0;
     for (let li = 0; li <= compiledLineIdx; li++) {
-      const ls = vlqDecodeLine(lines[li]);
-      for (const seg of ls) {
-        srcLine += seg[2] ?? 0;
-        srcCol += seg[3] ?? 0;
-      }
-      if (li < compiledLineIdx) {
-        // Reset deltas tracker — segments encode deltas from prev segment
-        // *across* the whole map, but we already walked them. Continue.
-      }
+      for (const seg of vlqDecodeLine(lines[li])) srcLine += seg[2] ?? 0;
     }
     // After consuming through `compiledLineIdx`, srcLine should be the line
     // of the html`` template (line index 1 in the source).

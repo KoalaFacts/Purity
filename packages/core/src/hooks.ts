@@ -123,7 +123,8 @@ export function setIsHydratingHook(fn: (() => boolean) | null): void {
 
 /** @internal True only while a DOM hydration walk is active. */
 export function isHydratingPassive(): boolean {
-  return isHydratingHook !== null && isHydratingHook();
+  // A falsy hook lets client-only bundles drop the hydration branch.
+  return !!isHydratingHook && isHydratingHook();
 }
 
 export type WithHydrationFn = <T>(fn: () => T, active?: boolean) => T;

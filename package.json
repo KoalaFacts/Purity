@@ -46,16 +46,16 @@
   },
   "devDependencies": {
     "@types/node": "^26.6.11",
-    "@vitest/coverage-v8": "5.1.1",
+    "@vitest/coverage-v8": "5.1.2",
     "cross-env": "10.1.0",
     "fast-check": "4.11.0",
     "jsdom": "^31.0.1",
     "playwright": "^1.65.1",
     "source-map-js": "1.2.4",
     "typescript": "^7.0.2",
-    "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001",
-    "vite-plus": "1.8.0",
-    "vitest": "5.1.1",
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.5000",
+    "vite-plus": "1.12.0",
+    "vitest": "5.1.2",
     "yaml": "2.9.1"
   },
   "overrides": {
@@ -64,6 +64,8 @@
     "cross-spawn": "^7.1.2",
     "deepmerge": "npm:@stackline/deepmerge@1.1.0",
     "fast-uri": "^3.1.9",
+    "glob": "^15.0.14",
+    "js-yaml": "^4.3.3",
     "minimatch": "^11.0.4",
     "path-to-regexp": "^8.4.2",
     "semver": "^7.8.6",
@@ -71,11 +73,11 @@
     "seroval-plugins": "1.7.0",
     "smol-toml": "^1.6.1",
     "srvx": "^0.11.16",
-    "tar": "^8.1.0",
+    "tar": "^8.2.3",
     "undici": "^7.30.1",
-    "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001",
-    "vitest": "5.1.1",
-    "ws": "^8.23.1"
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.5000",
+    "vitest": "5.1.2",
+    "ws": "^8.23.4"
   },
   "devEngines": {
     "packageManager": {

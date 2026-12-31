@@ -39,13 +39,12 @@ interface EachWindowRange {
 const EACH_WINDOW_INITIAL_ROWS = 40;
 const EACH_WINDOW_OVERSCAN = 8;
 const EACH_WINDOW_ESTIMATED_ROW_HEIGHT = 32;
+const EACH_WINDOW_INITIAL_HEIGHT = EACH_WINDOW_INITIAL_ROWS * EACH_WINDOW_ESTIMATED_ROW_HEIGHT;
 
 interface EachWindowSpacers {
   top: HTMLElement;
   bottom: HTMLElement;
 }
-
-type EachScrollViewport = HTMLElement | Window;
 
 interface WindowData<T> {
   items: T[];
@@ -249,13 +248,12 @@ function createEachSpacer(doc: Document, tag: string): HTMLElement {
 
 function sizeEachSpacer(spacer: HTMLElement, height: number): void {
   const value = `${Math.max(0, height)}px`;
-  spacer.style.height = value;
-  spacer.style.minHeight = value;
+  spacer.style.minHeight = spacer.style.height = value;
   const cell = spacer.firstElementChild as HTMLElement | null;
   if (cell) cell.style.height = cell.style.minHeight = value;
 }
 
-function findEachScrollViewport(parent: Element, view: Window): EachScrollViewport {
+function findEachScrollport(parent: Element, view: Window): HTMLElement | undefined {
   let current: Element | null = parent;
   while (current) {
     const style = view.getComputedStyle(current);
@@ -265,28 +263,21 @@ function findEachScrollViewport(parent: Element, view: Window): EachScrollViewpo
       (style.maxHeight !== '' && style.maxHeight !== 'none');
     if (
       (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') &&
-      (current.scrollHeight > current.clientHeight || constrained)
+      (constrained || current.scrollHeight > current.clientHeight)
     ) {
       return current as HTMLElement;
     }
     const root = current.getRootNode();
     current = current.parentElement ?? (root.nodeType === 11 ? (root as ShadowRoot).host : null);
   }
-  return view;
 }
 
 function getEachWindowRange(
   topSpacer: HTMLElement,
-  viewport: EachScrollViewport,
+  scrollport: HTMLElement | undefined,
+  height: number,
   heights: WindowHeights,
 ): EachWindowRange {
-  // Both bounds already use viewport coordinates. Adding and subtracting
-  // scrollTop or scrollY cancels out, including for nested scrollports.
-  const element = 'nodeType' in viewport;
-  const height = element
-    ? viewport.clientHeight
-    : viewport.innerHeight || EACH_WINDOW_INITIAL_ROWS * EACH_WINDOW_ESTIMATED_ROW_HEIGHT;
-
   // Preserve a usable window while the data is empty. Clamping its end to
   // zero would render only spacers until the next animation frame.
   if (!heights.length)
@@ -294,7 +285,9 @@ function getEachWindowRange(
       start: 0,
       end: Math.ceil(height / heights.estimate) + EACH_WINDOW_OVERSCAN,
     };
-  const top = element ? viewport.getBoundingClientRect().top + viewport.clientTop : 0;
+  // Both bounds already use viewport coordinates. Adding and subtracting
+  // scrollTop or scrollY cancels out, including for nested scrollports.
+  const top = scrollport ? scrollport.getBoundingClientRect().top + scrollport.clientTop : 0;
   const offset = top - topSpacer.getBoundingClientRect().top;
   const firstVisible = Math.min(heights.length, heights.indexAt(offset));
   const endOffset = Math.max(0, height + offset);
@@ -374,7 +367,8 @@ function registerEachWindow<T>(
       }
     }
 
-    const viewport = findEachScrollViewport(parent, view);
+    const scrollport = findEachScrollport(parent, view);
+    const viewport = scrollport ?? view;
     let frame: number | undefined;
     const useFrame = typeof view.requestAnimationFrame === 'function';
     let resizeObserver: ResizeObserver | undefined;
@@ -382,9 +376,12 @@ function registerEachWindow<T>(
       frame = undefined;
       if (cancelled) return;
       if (resizeObserver) heights.observe?.(eachState.entries, resizeObserver);
-      if ('nodeType' in viewport && viewport.clientHeight === 0) return;
+      const height = scrollport
+        ? scrollport.clientHeight
+        : view.innerHeight || EACH_WINDOW_INITIAL_HEIGHT;
+      if (!height) return;
       const changed = heights.measureRows?.(eachState.entries, parent, view);
-      const next = getEachWindowRange(spacers.top, viewport, heights);
+      const next = getEachWindowRange(spacers.top, scrollport, height, heights);
       const previous = range();
       if (changed || next.start !== previous.start || next.end !== previous.end) range(next);
     };
@@ -401,7 +398,7 @@ function registerEachWindow<T>(
     viewport.addEventListener('scroll', scheduleUpdate, { passive: true });
     view.addEventListener('resize', scheduleUpdate, { passive: true });
     resizeObserver?.observe(parent);
-    if ('nodeType' in viewport && viewport !== parent) resizeObserver?.observe(viewport);
+    if (scrollport && scrollport !== parent) resizeObserver?.observe(scrollport);
     updateRange();
 
     cleanup = () => {
@@ -475,7 +472,13 @@ function createEachWindowController<T>(
   spacers: EachWindowSpacers,
   heights: WindowHeights,
 ): void {
-  const range = state<EachWindowRange>({ start: 0, end: EACH_WINDOW_INITIAL_ROWS });
+  // The fragment has no viewport yet. Tall fixed rows cover the same
+  // provisional height with fewer views. Measured lists start at 32 px.
+  const end = Math.min(
+    EACH_WINDOW_INITIAL_ROWS,
+    Math.max(EACH_WINDOW_OVERSCAN, Math.ceil(EACH_WINDOW_INITIAL_HEIGHT / heights.estimate)),
+  );
+  const range = state<EachWindowRange>({ start: 0, end });
   const snapshot = state<WindowData<T>>({ items: [] });
   let notifyRowsChanged: (() => void) | undefined;
 

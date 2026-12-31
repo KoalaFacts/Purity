@@ -245,7 +245,13 @@ describe('fixed-height windows (SV2-008, SV2-015)', () => {
     async (height, initial, measured) => {
       const host = document.createElement('ul');
       host.style.cssText = 'height:192px;overflow-y:auto';
-      Object.defineProperty(host, 'clientHeight', { value: 192 });
+      let heightReads = 0;
+      Object.defineProperty(host, 'clientHeight', {
+        get() {
+          heightReads++;
+          return 192;
+        },
+      });
       document.body.append(host);
       onTestFinished(() => host.remove());
       const rows = state(Array.from({ length: 100 }, (_, i) => i));
@@ -268,12 +274,14 @@ describe('fixed-height windows (SV2-008, SV2-015)', () => {
       );
       try {
         expect(created).toBe(initial);
+        expect(heightReads).toBe(0);
         const bottom = () =>
           host.querySelectorAll<HTMLElement>('[data-purity-window-spacer]')[1].style.height;
         expect(bottom()).toBe(`${(100 - initial) * height}px`);
         await tick();
         await tick();
         expect(created - disposed).toBe(measured);
+        expect(heightReads).toBe(1);
         expect(host.querySelectorAll('[data-id]')).toHaveLength(measured);
         expect(bottom()).toBe(`${(100 - measured) * height}px`);
       } finally {

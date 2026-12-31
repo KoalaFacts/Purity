@@ -9,6 +9,41 @@ const effect = (
 ).watchEffectInternal;
 
 describe('internal template effect', () => {
+  it('shares adjacent row subscriptions across repeated reads and releases them on a branch change', async () => {
+    const marker = { id: 1, name: 'one' };
+    const row = signals.itemSignalInternal(marker);
+    const show = signals.state(true);
+    const inspector = (
+      globalThis as unknown as {
+        __purity_inspect__: { nodes(): Array<{ value: unknown; observers: unknown[] }> };
+      }
+    ).__purity_inspect__;
+    const count = (value: unknown) =>
+      inspector.nodes().find((n) => n.value === value)!.observers.length;
+    const seen: string[] = [];
+    const stop = effect(() => {
+      if (show()) seen.push(row().id + row().name);
+      return undefined;
+    });
+    const next = { id: 2, name: 'two' };
+    try {
+      expect(count(marker)).toBe(1);
+      row(next);
+      await Promise.resolve();
+      expect(count(next)).toBe(1);
+      show(false);
+      await Promise.resolve();
+      expect(count(next)).toBe(0);
+      show(true);
+      await Promise.resolve();
+      expect(count(next)).toBe(1);
+      expect(seen).toEqual(['1one', '2two', '2two']);
+    } finally {
+      stop();
+    }
+    expect(count(next)).toBe(0);
+  });
+
   it('keeps the surviving row subscribed as other rows attach and detach', async () => {
     const shared = signals.state('a');
     const other = signals.state('x');

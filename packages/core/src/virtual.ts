@@ -223,8 +223,7 @@ class EachWindowHeightIndex {
   }
 }
 
-function spacerTag(parent: Node) {
-  const parentTag = (parent as Element).localName;
+function spacerTag(parentTag?: string) {
   const isList = parentTag === 'ul' || parentTag === 'ol';
   const isTableSection = parentTag === 'tbody' || parentTag === 'thead' || parentTag === 'tfoot';
   return isList ? 'li' : isTableSection ? 'tr' : 'div';
@@ -258,14 +257,13 @@ function findEachScrollport(parent: Element, view: Window): HTMLElement | undefi
   while (current) {
     const style = view.getComputedStyle(current);
     const overflowY = style.overflowY;
-    const constrained =
-      (style.height !== '' && style.height !== 'auto') ||
-      (style.maxHeight !== '' && style.maxHeight !== 'none');
-    if (
-      (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') &&
-      (constrained || current.scrollHeight > current.clientHeight)
-    ) {
-      return current as HTMLElement;
+    // Resolved dimensions can force layout. Only read them on scroll candidates.
+    if (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') {
+      const height = style.height;
+      if (height && height !== 'auto') return current as HTMLElement;
+      const max = style.maxHeight;
+      if ((max && max !== 'none') || current.scrollHeight > current.clientHeight)
+        return current as HTMLElement;
     }
     const root = current.getRootNode();
     current = current.parentElement ?? (root.nodeType === 11 ? (root as ShadowRoot).host : null);
@@ -354,7 +352,7 @@ function registerEachWindow<T>(
     const doc = parent.ownerDocument;
     const view = doc.defaultView;
     if (!view) return;
-    const tag = spacerTag(parent);
+    const tag = spacerTag(parent.localName);
     for (const side of ['top', 'bottom'] as const) {
       const spacer = spacers[side];
       if (tag !== spacer.localName) {
@@ -511,7 +509,7 @@ function createEachWindowController<T>(
   );
 }
 
-function windowAdapter(createHeights: () => WindowHeights): EachHydrationAdapter {
+function windowAdapter(createHeights: () => WindowHeights, host?: string): EachHydrationAdapter {
   return {
     track: trackEntry,
     release: disposeEntry,
@@ -520,7 +518,9 @@ function windowAdapter(createHeights: () => WindowHeights): EachHydrationAdapter
     },
     finish(eachState, getList, mapFn, getKey, parent, endMarker) {
       const doc = parent.ownerDocument ?? document;
-      const top = createEachSpacer(doc, spacerTag(parent));
+      // AOT knows the host before the fragment is attached. Recheck the
+      // actual parent at mount in case the fragment has been moved.
+      const top = createEachSpacer(doc, spacerTag((parent as Element).localName ?? host));
       const bottom = top.cloneNode(true) as HTMLElement;
       const firstNode = eachState.entries[0]?.nodes[0];
       parent.insertBefore(top, firstNode?.parentNode === parent ? firstNode : endMarker);
@@ -547,18 +547,21 @@ const virtualHydrationAdapter = /* @__PURE__ */ windowAdapter(() => new EachWind
 
 /** @internal Strict client AOT. Dense arrays with stable unique keys and a
  * constant row stride need neither a full key pass nor row measurements. */
-export function fixedEach(height: number): typeof virtualEach {
-  const adapter = windowAdapter(() => ({
-    length: 0,
-    start: 0,
-    estimate: height,
-    rebuild(items) {
-      this.length = items.length;
-      return { items };
-    },
-    prefix: (count) => count * height,
-    indexAt: (offset) => Math.floor(offset / height),
-  }));
+export function fixedEach(height: number, host?: 'ul' | 'tbody'): typeof virtualEach {
+  const adapter = windowAdapter(
+    () => ({
+      length: 0,
+      start: 0,
+      estimate: height,
+      rebuild(items) {
+        this.length = items.length;
+        return { items };
+      },
+      prefix: (count) => count * height,
+      indexAt: (offset) => Math.floor(offset / height),
+    }),
+    host,
+  );
   return (rows, render, key, bind?: EachHydrationAdapter['bind']) =>
     renderEach(rows, render, key, adapter, bind) as DocumentFragment;
 }

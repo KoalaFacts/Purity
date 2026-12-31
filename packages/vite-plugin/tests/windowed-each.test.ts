@@ -28,8 +28,31 @@ describe('windowed each', () => {
   it('keeps the dispatch desk on both fast paths', () => {
     const file = new URL('../../../examples/dashboard/src/orders/desk.ts', import.meta.url);
     const code = compile(readFileSync(file, 'utf8'));
-    expect(code).toContain('__purity_fixed__(60)');
+    expect(code).toContain('__purity_fixed__(60,"tbody")');
     expect(code).toContain('__purity_select__(current,');
+  });
+
+  it('inserts an imported list once without a child watcher or a shadowed-call shortcut', () => {
+    const input = fixed.replace('${item}', 'plain');
+    const code = compile(input);
+    expect(code).not.toContain('__purity_watch__');
+    expect(code).not.toContain('__purity_sw__');
+    expect(code).toContain('_e.appendChild(_v[0])');
+    const nested = compile(
+      input.replace('<div data-', '<main><div data-').replace('</div>`;', '</div></main>`;'),
+    );
+    expect(nested).toContain('.replaceWith(_v[0])');
+    expect(nested).not.toContain('__purity_sw__');
+    const alias = input
+      .replace('{ each }', '{ each as render }')
+      .replace('each(rows', 'render(rows');
+    expect(compile(alias)).toContain('_e.appendChild(_v[0])');
+    expect(compile(input, { hydratable: true })).not.toContain('_e.appendChild(_v[0])');
+    expect(compile(input, { strictAot: false })).not.toContain('_e.appendChild(_v[0])');
+    const shadowed = compile(input.replace('export const view = ', 'export const view = each => '));
+    expect(shadowed).toContain('__purity_watch__');
+    expect(shadowed).toContain('__purity_sw__');
+    expect(shadowed).not.toContain('__purity_fixed__');
   });
 
   it('keeps a local selection predicate independent of the window and indexing options', () => {

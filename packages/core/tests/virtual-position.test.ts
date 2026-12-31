@@ -235,6 +235,50 @@ describe('virtualEach() current position (SV2-008 slice 2)', () => {
 });
 
 describe('fixed-height windows (SV2-008, SV2-015)', () => {
+  it('only reads computed heights on possible scrollports', async () => {
+    const host = document.createElement('div');
+    const parent = document.createElement('ul');
+    host.append(parent);
+    document.body.append(host);
+    onTestFinished(() => host.remove());
+    Object.defineProperty(host, 'clientHeight', { value: 192 });
+    const reads: Element[] = [];
+    const computed = window.getComputedStyle.bind(window);
+    const spy = vi.spyOn(window, 'getComputedStyle').mockImplementation((el) => {
+      if (el !== parent && el !== host) return computed(el);
+      return {
+        overflowY: el === host ? 'auto' : 'visible',
+        get height() {
+          reads.push(el);
+          return '192px';
+        },
+      } as CSSStyleDeclaration;
+    });
+    const app = mount(() => fixedEach(32)([1], () => document.createElement('li')), parent);
+    try {
+      await tick();
+      expect(reads).toEqual([host]);
+    } finally {
+      spy.mockRestore();
+      app.unmount();
+    }
+  });
+
+  it('corrects a stale compiler host hint when the fragment lands in another parent', async () => {
+    const host = document.createElement('ul');
+    const app = mount(() => fixedEach(60, 'tbody')([1], () => document.createElement('li')), host);
+    try {
+      const tags = () =>
+        Array.from(host.querySelectorAll('[data-purity-window-spacer]'), (el) => el.localName);
+      expect(tags()).toEqual(['tr', 'tr']);
+      await tick();
+      expect(tags()).toEqual(['li', 'li']);
+    } finally {
+      app.unmount();
+    }
+    expect(host.childNodes).toHaveLength(0);
+  });
+
   it.each([
     [24, 40, 16],
     [32, 40, 14],

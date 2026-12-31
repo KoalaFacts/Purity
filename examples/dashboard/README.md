@@ -88,6 +88,32 @@ for typing `darwin` and 168.4 and 153.9 ms on separate pages used for
 took 50.4 and 50.8 ms for 12 inputs. Concurrent work reversed the layout
 timing trend in a separate run. Use the row counts for regression tests.
 
+#### Work during first mount
+
+With the same toolchain, compare `0a33d20` with the compiled list changes
+(SV2-008, SV2-015). In Chromium at 1280 × 800 the default desk still created
+22 provisional rows and settled at 15, with a scroll height of 600,041 px.
+The compiler now inserts known list fragments directly, shares DOM paths
+and creates table spacers in their final form.
+
+| Operation on the 10,000-order page   | Before |  After |
+| ------------------------------------ | -----: | -----: |
+| `appendChild` calls for order rows   |     44 |     22 |
+| `firstChild` and `nextSibling` reads |    526 |    435 |
+| Spacer replacements                  |      2 |      0 |
+| Computed height and max-height reads |      6 |      1 |
+| Initial scripts, gzip bytes          | 12,630 | 12,618 |
+
+Count row appends and navigation during entry execution, then count spacer
+replacements and computed dimensions through the first measured window.
+Use separate, uninstrumented runs for timing. With one warm-up and 11
+alternating pairs per workload, the median time through forced first layout
+was 188.6 → 159.3 ms before typing and 174.5 → 164.1 ms before a numeric
+lookup. The 12 inputs for typing and erasing `darwin` took 51.1 → 55.8 ms.
+Without the forced read, the median remained two layouts through the second
+animation frame. Layout duration varied across runs. These counts establish
+less DOM work, with no consistent change in browser layout time.
+
 #### Adaptive search index
 
 Parcelroom keeps the default incremental filter. Try [adaptive indexing](../../packages/vite-plugin/README.md#index-on-demand)

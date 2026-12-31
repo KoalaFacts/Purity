@@ -1316,7 +1316,7 @@ describe('observer cleanup', () => {
     const item = state({ a: 2, b: 3 });
     let runs = 0;
     const dispose = watch(() => {
-      // Read item twice in the same fn — each read is a separate track() call.
+      // Reading adjacent fields should retain one subscription to the row.
       runs++;
       return item().a * item().b + a() + b();
     });
@@ -1346,11 +1346,15 @@ describe('observer cleanup', () => {
       let disposeChild: () => void = () => {};
       const disposeParent = watch(() => {
         if (!active()) return;
-        for (let i = 0; i < 4; i++) shared();
+        for (let i = 0; i < 4; i++) {
+          shared();
+          active();
+        }
         disposeChild = watch(() => {
           shared();
         });
         shared();
+        active();
         shared();
       });
       const inspector = (

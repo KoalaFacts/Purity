@@ -284,8 +284,11 @@ function writeState<T>(node: StateNode<T>, value: T): void {
 function track(producer: AnyNode): void {
   const consumer = activeListener!;
   const idx = activeSourceIdx;
-  activeSourceIdx += 3;
   const sources = consumer.sources;
+  // Adjacent fields in a fused binding often read the same row. Reuse
+  // only the current run's last edge, never a snapshot from before a write.
+  if (idx && sources![idx - 3] === producer && sources![idx - 2] === producer.version) return;
+  activeSourceIdx += 3;
 
   // Stable reads only refresh the snapshot. On replacement, detach before
   // registering the new edge so a swap can still find the old back-pointer.
@@ -322,10 +325,8 @@ function addObserver(producer: AnyNode, consumer: ComputedNode): number {
 // Knowing it lets us look up the consumer's slot in producer.observers in O(1)
 // instead of scanning the (possibly thousands-long) observers list.
 //
-// Watchers may legitimately read the same signal twice in one fn body (e.g.
-// `${() => item().a * item().b}`), in which case sources[] contains the same
-// producer at multiple indices and producer.observers[] contains the consumer
-// multiple times. We disambiguate the moved consumer's source slot by matching
+// Interleaved reads can still put the same producer at multiple indices
+// and the same consumer in several observer slots. Match a moved slot
 // on (producer identity, currently-stored observer index) — that pair is
 // unique within a single consumer.
 function removeObserver(sources: Sources, sourceSlot: number): void {

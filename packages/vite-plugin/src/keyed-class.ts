@@ -279,8 +279,8 @@ function matchList(call: CallExpression): KeyedList | undefined {
 export interface WindowHost {
   tag: string;
   height?: number;
-  // Visible rows before overscan, or a root custom property for their height.
-  visible?: number | string;
+  // Rows before overscan, a root length property or a compiled viewport calculation.
+  visible?: number | string | { expression: string };
 }
 
 export function keyedSelections(

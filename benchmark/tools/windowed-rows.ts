@@ -11,7 +11,7 @@ import type {} from './fixtures/windowed-rows.ts';
 const modes = ['eager', 'measured', 'fixed'] as const;
 type Mode = (typeof modes)[number];
 
-async function bundle(mode: Mode) {
+async function bundle(mode: Mode, stylesheet = false) {
   const input = normalizePath(resolve(import.meta.dirname, 'fixtures/windowed-rows.ts'));
   const result = await build({
     configFile: false,
@@ -24,8 +24,13 @@ async function bundle(mode: Mode) {
         name: 'window-height-fixture',
         enforce: 'pre',
         transform(source, id) {
-          if (mode !== 'fixed' && normalizePath(id) === input)
-            return source.replace(' data-purity-row-height="32"', '');
+          if (normalizePath(id) !== input) return;
+          if (stylesheet)
+            return (
+              "import './windowed-rows.css';\n" +
+              source.replace('style="height:320px;overflow:auto"', 'class="rows"')
+            );
+          if (mode !== 'fixed') return source.replace(' data-purity-row-height="32"', '');
         },
       },
       purity({ windowedEach: mode !== 'eager' }),
@@ -36,9 +41,14 @@ async function bundle(mode: Mode) {
     },
   });
   assert(!Array.isArray(result) && 'output' in result);
-  const [chunk] = result.output;
-  assert(result.output.length === 1 && chunk.type === 'chunk');
-  return chunk.code;
+  const chunk = result.output.find((file) => file.type === 'chunk');
+  const css = result.output.find((file) => file.fileName.endsWith('.css'));
+  assert(chunk && result.output.length === (stylesheet ? 2 : 1));
+  if (stylesheet) {
+    assert(css?.type === 'asset' && typeof css.source === 'string');
+    return { code: chunk.code, style: css.source };
+  }
+  return { code: chunk.code, style: '' };
 }
 
 async function trial(mode: Mode) {
@@ -179,7 +189,7 @@ async function trial(mode: Mode) {
 
 const variants = await Promise.all(
   modes.map(async (mode) => {
-    const code = await bundle(mode);
+    const { code } = await bundle(mode);
     return {
       mode,
       code,
@@ -189,6 +199,7 @@ const variants = await Promise.all(
   }),
 );
 const [eager, measured, fixed] = variants;
+const imported = { mode: 'stylesheet', ...(await bundle('fixed', true)) };
 assert(
   fixed.gzip - eager.gzip < 0.75 * (measured.gzip - eager.gzip),
   `Expected a smaller fixed window overhead, got ${fixed.gzip - eager.gzip} vs ${measured.gzip - eager.gzip} B gzip`,
@@ -199,11 +210,12 @@ try {
   const errors: Error[] = [];
   page.on('pageerror', (error) => errors.push(error));
   let code = '';
+  let style = '';
   await page.route('https://purity.test/', (route) =>
     route.fulfill({
       contentType: 'text/html',
       headers: { 'Content-Security-Policy': "script-src 'self'" },
-      body: '<!doctype html><script type="module" src="/app.js"></script>',
+      body: `<!doctype html><style>${style}</style><script type="module" src="/app.js"></script>`,
     }),
   );
   await page.route('https://purity.test/app.js', (route) =>
@@ -216,8 +228,9 @@ try {
   await cdp.send('Performance.enable');
   const layouts = async () =>
     (await cdp.send('Performance.getMetrics')).metrics.find((m) => m.name === 'LayoutCount')!.value;
-  for (const variant of [measured, fixed]) {
+  for (const variant of [measured, fixed, imported]) {
     code = variant.code;
+    style = 'style' in variant ? variant.style : '';
     await page.goto('https://purity.test/');
     await page.evaluate(async () => {
       const root = document.createElement('main');
@@ -243,7 +256,7 @@ try {
     const count = (await layouts()) - before;
     console.log({ mode: variant.mode, ...mounted, layouts: count });
     assert.equal(mounted.rows, 18);
-    if (variant === fixed) {
+    if (variant !== measured) {
       assert.equal(count, 1);
       assert.equal(mounted.created, 18);
       assert.equal(mounted.created, mounted.retained);
@@ -273,6 +286,7 @@ try {
     viewport.style.setProperty('height', '384px', 'important');
   });
   await page.waitForFunction(() => document.querySelectorAll('[data-row]').length === 28);
+  style = '';
   for (let i = 0; i <= samples; i++) {
     for (let j = 0; j < variants.length; j++) {
       const variant = variants[(i + j) % variants.length];

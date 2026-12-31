@@ -20,6 +20,7 @@ import { parseSync, type Expression, type Program } from 'oxc-parser';
 import {
   type ASTNode,
   type AttributeNode,
+  type ElementNode,
   type FragmentNode,
   condenseWhitespace,
   countHydrationSlots,
@@ -35,6 +36,7 @@ import { refineFilters } from './incremental-filter.ts';
 import { keyedSelections, type KeyedList, type KeyedRow, type WindowHost } from './keyed-class.ts';
 import { analyzeBindings, type FilterMode, type ModuleBindings } from './module-bindings.ts';
 import { bindingTarget, foldStaticBindings, getterKind } from './static-bindings.ts';
+import { readWindowStyles, windowCapacity, type WindowStyles } from './window-styles.ts';
 
 import {
   attachLoaderInfo,
@@ -73,6 +75,7 @@ type NodeBuffer = typeof globalThis extends { Buffer: { alloc(size: number): inf
  * `this: unknown` and every member here is optional.
  */
 export interface PurityHookContext {
+  addWatchFile?: (path: string) => void;
   warn?: (message: string) => void;
   environment?: { config?: { consumer?: string } };
 }
@@ -412,6 +415,7 @@ export function purity(options?: PurityPluginOptions) {
     ) {
       serverBuild = !!config.build?.ssr;
       productionBuild = config.command === 'build';
+      settings.styleRoot = productionBuild && !serverBuild ? config.root : undefined;
       if (stripServerModules && !serverBuild && config.build) {
         const limit = config.build.assetsInlineLimit;
         config.build.assetsInlineLimit = (file, content) => {
@@ -509,6 +513,7 @@ export function purity(options?: PurityPluginOptions) {
 
 /** Options shared by every `transform` call of one plugin instance. */
 interface TransformSettings {
+  styleRoot?: string | undefined;
   incrementalFilter: FilterMode;
   keyedSelection: boolean;
   windowedEach: boolean;
@@ -728,6 +733,8 @@ function transformModule(
       !ssr &&
       workingCode.includes('data-purity-window'),
     filters && settings.incrementalFilter,
+    settings.styleRoot,
+    hookContext(ctx),
   );
 
   // Surface compile failures: prefer the Rollup/Vite plugin context
@@ -1546,9 +1553,14 @@ function visibleRows(style: string, stride: number) {
 
 // Match the actual child slot, never a marker in a string, comment or sibling.
 // Only allow pairs for which the runtime also makes valid spacer elements.
-function windowHosts(nodes: HtmlTemplateNode[], allowGlobal: boolean) {
+function windowHosts(nodes: HtmlTemplateNode[], allowGlobal: boolean, styles?: WindowStyles) {
   const hosts = new Map<number, WindowHost>();
-  function visit(node: ASTNode, expressions: Expression[]) {
+  function visit(
+    node: ASTNode,
+    expressions: Expression[],
+    parent?: ElementNode,
+    outer?: ElementNode,
+  ) {
     if (node.type !== 'element' || node.ns || node.raw || node.tag === 'template') return;
     const [child] = node.children;
     if (node.children.length === 1 && child.type === 'expression') {
@@ -1587,11 +1599,14 @@ function windowHosts(nodes: HtmlTemplateNode[], allowGlobal: boolean) {
         if (available !== undefined) {
           if (allowGlobal && /^--[a-zA-Z_][\w-]*$/.test(available)) host.visible = available;
         } else if (style && tag !== 'tbody') host.visible = visibleRows(style, height);
+        else if (style === undefined && styles) {
+          host.visible = windowCapacity(styles, node, parent, outer, height, allowGlobal);
+        }
       }
       hosts.set(expr.start, host);
       return;
     }
-    for (const nested of node.children) visit(nested, expressions);
+    for (const nested of node.children) visit(nested, expressions, node, parent);
   }
   for (const node of nodes) {
     if (!node.quasi.quasis.some((q) => q.value.raw.includes('data-purity-window'))) continue;
@@ -1748,7 +1763,7 @@ function renderNode(
         // the detached tree. Unsupported or unresolved values keep the default.
         const value = `globalThis.getComputedStyle(globalThis.document.documentElement).getPropertyValue(${JSON.stringify(visible)})`;
         visible = `globalThis.Math.ceil(${value}.match(/^(\\d+(?:\\.\\d+)?)px$/)?.[1]/${node.height})`;
-      }
+      } else if (typeof visible === 'object') visible = visible.expression;
       const args = visible ? `${host || ',void 0'},${visible}` : host;
       return `${ctx.prefix}_fixed__(${node.height}${args})`;
     }
@@ -1976,6 +1991,8 @@ function compileTemplates(
   keyedSelection = false,
   windowedEach = false,
   filters: FilterMode = false,
+  styleRoot?: string,
+  context?: PurityHookContext | null,
 ): CompileResult {
   const warnings: string[] = [];
   const lineStarts = buildLineStarts(source);
@@ -2015,7 +2032,13 @@ function compileTemplates(
   ) {
     execution = 'js';
   }
-  const hosts = windowedEach ? windowHosts(nodes, !decoded.includes('globalThis')) : undefined;
+  const styles =
+    windowedEach && styleRoot && source.includes('data-purity-row-height')
+      ? readWindowStyles(program, id, styleRoot, context)
+      : undefined;
+  const hosts = windowedEach
+    ? windowHosts(nodes, !decoded.includes('globalThis'), styles)
+    : undefined;
   const slots = !ssr && !hydratable && strictAot ? childCandidates(nodes) : [];
   const bindings =
     filters || keyedSelection || hosts?.size || slots.length

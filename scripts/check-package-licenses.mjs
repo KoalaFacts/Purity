@@ -76,6 +76,8 @@ try {
         if (short === 'vite-plugin') {
           assert.equal(content('LICENSES/oxc-parser-MIT.txt'), read('LICENSES/oxc-parser-MIT.txt'));
           assert.match(notice, /oxc-parser/);
+          assert.equal(content('LICENSES/postcss-MIT.txt'), read('node_modules/postcss/LICENSE'));
+          assert.match(notice, /postcss/i);
           assert.match(notice, /VoidZero Inc\. & Contributors/);
           assert.match(notice, /Boshen/);
         }

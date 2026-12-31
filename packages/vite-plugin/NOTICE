@@ -13,3 +13,7 @@ Copyright (c) 2023 Boshen
 oxc-parser is installed separately through npm and is external to the plugin
 bundle. Its unchanged license is retained in LICENSES/oxc-parser-MIT.txt;
 it is not relicensed by Purity.
+
+The plugin uses PostCSS (MIT) as an external build dependency.
+Copyright 2013 Andrey Sitnik <andrey@sitnik.es>
+The original license is retained in LICENSES/postcss-MIT.txt.

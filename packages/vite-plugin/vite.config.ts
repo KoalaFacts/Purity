@@ -22,7 +22,7 @@ export default defineConfig({
       // Also externalize `oxc-parser` (ADR 0035) — it's a real runtime dep
       // that pulls in platform-specific native bindings; inlining trips on
       // the unresolvable `@oxc-parser/binding-wasm32-wasi` fallback path.
-      external: [/^@purityjs\//, /^node:/, 'oxc-parser', /^@oxc-parser\//],
+      external: [/^@purityjs\//, /^node:/, 'oxc-parser', /^@oxc-parser\//, 'postcss'],
       output: {
         exports: 'named',
         sourcemapExcludeSources: true,

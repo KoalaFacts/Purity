@@ -1,14 +1,5 @@
 /* A parcel manifest with a detachable shipping label. */
-@property --orders-body {
-  syntax: '<length>';
-  inherits: false;
-  initial-value: 0px;
-}
 :root {
-  --orders-viewport: clamp(400px, calc(100dvh - 345px), 850px);
-  --orders-head: 41px;
-  /* Match the integer clientHeight used for the first attached range. */
-  --orders-body: calc(round(nearest, var(--orders-viewport), 1px) - var(--orders-head));
   font:
     15px/1.45 'Segoe UI',
     system-ui,
@@ -208,7 +199,7 @@ select {
   min-height: 42px;
 }
 .viewport {
-  max-height: var(--orders-viewport);
+  max-height: clamp(400px, calc(100dvh - 345px), 850px);
   min-height: 220px;
   overflow: auto;
   overflow-anchor: none;
@@ -235,7 +226,7 @@ th {
   z-index: 1;
   font-weight: 600;
   font-size: 13px;
-  height: var(--orders-head);
+  height: 41px;
   background: #f6f8fc;
   color: var(--muted);
   border-top: 1px solid var(--rule);
@@ -504,10 +495,8 @@ textarea {
   .workspace {
     grid-template-columns: minmax(0, 1fr);
   }
-  :root {
-    --orders-viewport: clamp(220px, 52dvh, 480px);
-  }
   .viewport {
+    max-height: clamp(220px, 52dvh, 480px);
     min-height: 132px;
   }
   .heading {
@@ -628,8 +617,8 @@ textarea {
   .heading {
     padding: 15px 0;
   }
-  :root {
-    --orders-viewport: max(312px, calc(100dvh - 300px));
+  .viewport {
+    max-height: max(312px, calc(100dvh - 300px));
   }
   .waybill {
     margin: 13px 0;

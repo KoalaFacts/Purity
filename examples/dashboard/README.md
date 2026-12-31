@@ -70,11 +70,37 @@ has no pass threshold.
 
 #### First layout of the fixed window
 
-The desk shares the scrollport and header sizes between its CSS and the
-initial window. The `--orders-body` length follows the same media queries
-as the viewport. At 1280 × 800 the 455 px viewport has 414 px left below
+The desk imports [desk.css](src/orders/desk.css) directly. Strict client
+AOT reads the scrollport constraints, media queries and table header size
+at build time. At 1280 × 800 the 455 px viewport has 414 px left below
 the header. Seven visible rows plus eight buffered rows give the measured
-window immediately.
+window immediately. Only the 60 px fixed stride remains explicit.
+
+Compared with `106be84` on the same Vite+ build, the desk reads the root
+style zero times at startup, down from once. The two scripts went from
+12,796 to 12,826 bytes gzip and CSS from 2,546 to 2,441 bytes gzip
+(level 9). All ten Chromium sizes retained all 13–22 initial rows and
+the same column widths and scroll extent (SV2-008, SV2-015).
+
+At 1280 × 800, after one warm-up and 11 alternating pairs in Chromium 159,
+median CDP `RecalcStyleCount` went from two to one. Median `LayoutCount`
+stayed at one. Three baseline and five candidate runs needed two layouts.
+Sample from the entry request through two animation frames without a
+forced layout. Page startup varies, so these counts are observations.
+
+The compiled estimate rounds the viewport height to whole CSS pixels before
+subtracting the header, matching `clientHeight`. At 390 × 656 that keeps
+the renderer from creating and immediately discarding a fourteenth row.
+If the entry runs before the linked stylesheet is ready, the desk waits
+for page load so it can identify the scrollport. The browser check delays
+the stylesheet by 500 ms and verifies scrolling to the final order.
+
+Run `node benchmark/tools/windowed-rows.ts` from the repository root after
+building the packages. The isolated 320 px scrollport checks one layout for
+both inline and imported CSS, stable row identity, overrides, scroll
+restoration and resizing.
+
+#### Earlier manual height estimate
 
 Compared with `f479f72`, the initial desk rendered 15 rows instead of 22
 and retained all 15. In Chromium 159 the median layout count fell from three
@@ -86,17 +112,6 @@ with page startup. Initial JS grew from 12,618 to 12,796
 bytes gzip. Across eight sizes from 360 × 640 to 1440 × 1200, the
 measured windows retained all 13–22 initial rows. Scroll extent remained
 600,041 px and the order stride stayed at 60 px (SV2-008, SV2-015).
-
-The mobile hint rounds the viewport height to whole CSS pixels before
-subtracting the header, matching `clientHeight`. At 390 × 656 that keeps
-the renderer from creating and immediately discarding a fourteenth row.
-If the entry runs before the linked stylesheet is ready, the desk waits
-for page load so it can identify the scrollport. The browser check delays
-the stylesheet by 500 ms and verifies scrolling to the final order.
-
-Run `node benchmark/tools/windowed-rows.ts` from the repository root after
-building the packages. The isolated 320 px scrollport checks one layout,
-stable row identity, CSS overrides, scroll restoration and resizing.
 
 #### Earlier fixed-height startup measurements
 

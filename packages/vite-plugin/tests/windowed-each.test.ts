@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
 import { parseSync } from 'oxc-parser';
 import { describe, expect, it } from 'vite-plus/test';
 import { purity, type PurityPluginOptions } from '../src/index.ts';
@@ -27,9 +28,17 @@ function compile(
 describe('windowed each', () => {
   it('keeps the dispatch desk on both fast paths', () => {
     const file = new URL('../../../examples/dashboard/src/orders/desk.ts', import.meta.url);
-    const code = compile(readFileSync(file, 'utf8'));
+    const plugin = purity({ windowedEach: true });
+    plugin.configResolved({
+      root: fileURLToPath(new URL('../../../examples/dashboard/', import.meta.url)),
+      command: 'build',
+    });
+    const code = plugin.transform(readFileSync(file, 'utf8'), fileURLToPath(file))!.code;
     expect(code).toContain('__purity_fixed__(60,"tbody",');
-    expect(code).toContain('getPropertyValue("--orders-body")');
+    expect(code).not.toContain('getComputedStyle');
+    expect(code).toContain('globalThis.innerHeight');
+    expect(code).toContain('globalThis.innerWidth');
+    expect(code).not.toContain('data-purity-window-height');
     expect(code).toContain('__purity_select__(current,');
   });
 

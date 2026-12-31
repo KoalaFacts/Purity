@@ -470,11 +470,29 @@ inline style with just a positive integer pixel height and `overflow` or
 and a 32 px stride, it emits ten visible rows. The renderer adds eight
 buffer rows. All 18 can stay mounted after the first measurement.
 
-For responsive layouts, an optional `data-purity-window-height` can name
-a CSS custom property on `:root`. Give it the **available height for rows**
-in pixels, subtracting any header inside the scrollport. For example, the
-[orders demo](../../examples/dashboard/src/orders/desk.css) registers a
-`<length>` so the browser resolves viewport units before the first render.
+In production builds you can put those constraints in a normal stylesheet.
+Import one local file alongside the template, using `import './rows.css'`.
+For example, `.rows { height: 320px; overflow: auto }` on a marked
+`<div class="rows" data-purity-window data-purity-row-height="32">`
+produces the same ten-row constant. Keep the fixed stride explicit. CSS
+alone cannot establish the list's key and data guarantees.
+
+The [orders demo](../../examples/dashboard/src/orders/desk.css) uses
+`max-height`, viewport units, `clamp()` and width and height media queries.
+The compiler estimates the initial range from the viewport and subtracts
+the height of a single static header row in a zero-spacing table. Only
+the arithmetic reaches the browser. CSS remains responsible for layout.
+
+The analysis accepts a single static class and a small subset of height
+rules. Multiple imports, nested rules, variable lengths and conflicting
+declarations on the class can fall back to measurement. Development,
+SSR and hydration skip this analysis. Other stylesheets, transforms,
+fonts and mobile browser controls may change the actual dimensions, so
+the attached window always checks the result.
+
+For custom layouts, `data-purity-window-height` takes priority. It names
+a CSS custom property on `:root`. Register it as a `<length>` resolving to
+the **available height for rows**, subtracting any header in the scrollport.
 
 ```html
 <tbody data-purity-window data-purity-row-height="60" data-purity-window-height="--orders-body">

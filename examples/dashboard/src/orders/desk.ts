@@ -108,7 +108,7 @@ function Desk() {
         <div class="viewport" tabindex="0" role="region" aria-label="Scrollable orders">
           <table aria-label="Orders" aria-rowcount=${() => String(matches().length + 1)}>
             <thead><tr><th>Order</th><th>Customer</th><th>Destination</th><th>Service</th><th>Status</th></tr></thead>
-            <tbody data-purity-window data-purity-row-height="60">
+            <tbody data-purity-window data-purity-row-height="60" data-purity-window-height="--orders-body">
               ${each(
                 matches,
                 (row, _, position) => {
@@ -171,4 +171,10 @@ function Desk() {
   `;
 }
 
-mount(Desk, document.querySelector('main')!);
+// WebKit can run the entry before the linked stylesheet establishes the
+// scrollport. The page load event also covers a failed stylesheet request.
+const start = () => mount(Desk, document.querySelector('main')!);
+const style = document.querySelector<HTMLLinkElement>('link[rel="stylesheet"]');
+if (style && !style.sheet && document.readyState !== 'complete')
+  window.addEventListener('load', start, { once: true });
+else start();

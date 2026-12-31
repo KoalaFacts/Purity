@@ -68,10 +68,40 @@ Each frame starts a synthetic click and checks the highlighted row and
 details. Timing includes the reactive flush and layout, excludes paint and
 has no pass threshold.
 
-#### Fixed-height startup
+#### First layout of the fixed window
+
+The desk shares the scrollport and header sizes between its CSS and the
+initial window. The `--orders-body` length follows the same media queries
+as the viewport. At 1280 × 800 the 455 px viewport has 414 px left below
+the header. Seven visible rows plus eight buffered rows give the measured
+window immediately.
+
+Compared with `f479f72`, the initial desk rendered 15 rows instead of 22
+and retained all 15. In Chromium 159 the median layout count fell from three
+to two through two animation frames. Measure the delta in CDP `LayoutCount`
+from the entry request, without the forced height read in the search
+benchmark. After one warm-up and 11 alternating pairs, five candidate
+runs recorded one layout and six recorded two. The absolute count varies
+with page startup. Initial JS grew from 12,618 to 12,796
+bytes gzip. Across eight sizes from 360 × 640 to 1440 × 1200, the
+measured windows retained all 13–22 initial rows. Scroll extent remained
+600,041 px and the order stride stayed at 60 px (SV2-008, SV2-015).
+
+The mobile hint rounds the viewport height to whole CSS pixels before
+subtracting the header, matching `clientHeight`. At 390 × 656 that keeps
+the renderer from creating and immediately discarding a fourteenth row.
+If the entry runs before the linked stylesheet is ready, the desk waits
+for page load so it can identify the scrollport. The browser check delays
+the stylesheet by 500 ms and verifies scrolling to the final order.
+
+Run `node benchmark/tools/windowed-rows.ts` from the repository root after
+building the packages. The isolated 320 px scrollport checks one layout,
+stable row identity, CSS overrides, scroll restoration and resizing.
+
+#### Earlier fixed-height startup measurements
 
 The dispatch desk has 10,000 orders with a 60 px row stride. Before the
-scrollport is measured, the renderer now creates 22 row views instead of 40.
+scrollport was measured, the earlier renderer created 22 row views instead of 40.
 Both builds settled at 15 rows in a 1280 × 800 Chromium viewport. This saves
 18 row initializations without changing the search results or total count
 (SV2-008, SV2-015).
@@ -88,7 +118,7 @@ for typing `darwin` and 168.4 and 153.9 ms on separate pages used for
 took 50.4 and 50.8 ms for 12 inputs. Concurrent work reversed the layout
 timing trend in a separate run. Use the row counts for regression tests.
 
-#### Work during first mount
+#### Earlier DOM work during first mount
 
 With the same toolchain, compare `0a33d20` with the compiled list changes
 (SV2-008, SV2-015). In Chromium at 1280 × 800 the default desk still created

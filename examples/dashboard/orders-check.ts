@@ -262,6 +262,43 @@ try {
       const expected = [String(stage), ['Queued', 'Packing', 'In transit', 'Delivered'][stage]];
       assert.deepEqual(after.badges, [expected, expected]);
       assert.equal(after.draft, draft);
+      // Give the module a head start. WebKit can execute it before the
+      // stylesheet establishes overflow and the root length.
+      let delayed = 0;
+      await page.route('**/*.css', async (route) => {
+        if (new URL(route.request().url()).origin !== origin) return route.abort();
+        delayed++;
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        return route.continue();
+      });
+      await page.addInitScript(() => {
+        let retired = 0;
+        new MutationObserver((records) => {
+          for (const { removedNodes } of records)
+            for (const node of removedNodes)
+              if (node instanceof Element && node.matches('tr[data-order]')) retired++;
+        }).observe(document, { subtree: true, childList: true });
+        Object.assign(window, { retiredRows: () => retired });
+      });
+      // At 52dvh, clientHeight rounds down at 656 and up at 657.
+      for (const height of [656, 657]) {
+        await page.setViewportSize({ width: 390, height });
+        await page.goto(`${origin}${base}orders.html`);
+        await order(50000).waitFor();
+        const capacity = await viewport.evaluate((el) =>
+          Math.ceil(
+            (el.clientHeight - el.querySelector('thead')!.getBoundingClientRect().height) / 60,
+          ),
+        );
+        assert.equal(await rows.count(), capacity + 8);
+        assert.equal(
+          await page.evaluate(() => (window as Window & { retiredRows(): number }).retiredRows()),
+          0,
+        );
+        await viewport.evaluate((el) => (el.scrollTop = el.scrollHeight));
+        await order(40001).waitFor();
+      }
+      assert.equal(delayed, 2);
       assert.deepEqual(errors, []);
       console.log({ engine, mounted, jsGzip, selectMs });
     } finally {

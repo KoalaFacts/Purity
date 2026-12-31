@@ -1420,7 +1420,7 @@ function collectHtmlTemplates(root: unknown): HtmlTemplateNode[] {
 type RenderNode =
   | HtmlTemplateNode
   | { start: number; end: number; list: KeyedList }
-  | { start: number; end: number; windowed: true; rowTag: string; height?: number };
+  | ({ start: number; end: number; windowed: true } & WindowHost);
 
 // Index of the first node whose start is >= pos.
 function lowerBound(nodes: RenderNode[], pos: number): number {
@@ -1528,9 +1528,25 @@ function isCandidate(expr: Expression, simple: boolean) {
   );
 }
 
+// A static inline size can seed a self-scrolling list. Extra or duplicate
+// declarations need the cascade, so leave those to the usual measurement.
+function visibleRows(style: string, stride: number) {
+  const rules = style
+    .toLowerCase()
+    .split(';')
+    .map((s) => s.trim())
+    .filter(Boolean);
+  if (rules.length !== 2 || !rules.some((s) => /^overflow(?:-y)?\s*:\s*(?:auto|scroll)$/.test(s)))
+    return;
+  for (const rule of rules) {
+    const px = /^height\s*:\s*([1-9]\d{0,4})px$/.exec(rule);
+    if (px) return Math.ceil(Number(px[1]) / stride);
+  }
+}
+
 // Match the actual child slot, never a marker in a string, comment or sibling.
 // Only allow pairs for which the runtime also makes valid spacer elements.
-function windowHosts(nodes: HtmlTemplateNode[]) {
+function windowHosts(nodes: HtmlTemplateNode[], allowGlobal: boolean) {
   const hosts = new Map<number, WindowHost>();
   function visit(node: ASTNode, expressions: Expression[]) {
     if (node.type !== 'element' || node.ns || node.raw || node.tag === 'template') return;
@@ -1542,9 +1558,15 @@ function windowHosts(nodes: HtmlTemplateNode[]) {
         return;
       let marked = false;
       let height: number | undefined;
+      let style: string | undefined;
+      let available: string | undefined;
       for (const attr of node.attributes) {
         const name = attr.name.toLowerCase();
         if (name === 'is') return;
+        if (name === 'style')
+          style = style === undefined && attr.kind === 'static' ? attr.value : '';
+        if (name === 'data-purity-window-height')
+          available = available === undefined && attr.kind === 'static' ? attr.value : '';
         if (name === 'data-purity-row-height') {
           // Unproven hints retain the existing measured window.
           height =
@@ -1556,11 +1578,17 @@ function windowHosts(nodes: HtmlTemplateNode[]) {
         if (marked || attr.kind !== 'static' || attr.value !== '') return;
         marked = true;
       }
-      if (marked)
-        hosts.set(expr.start, {
-          tag: tag === 'ul' ? 'li' : tag === 'tbody' ? 'tr' : 'div',
-          height,
-        });
+      if (!marked) return;
+      const host: WindowHost = {
+        tag: tag === 'ul' ? 'li' : tag === 'tbody' ? 'tr' : 'div',
+        height,
+      };
+      if (height) {
+        if (available !== undefined) {
+          if (allowGlobal && /^--[a-zA-Z_][\w-]*$/.test(available)) host.visible = available;
+        } else if (style && tag !== 'tbody') host.visible = visibleRows(style, height);
+      }
+      hosts.set(expr.start, host);
       return;
     }
     for (const nested of node.children) visit(nested, expressions);
@@ -1607,8 +1635,9 @@ function indexLists(
           start: viewport.callee.start,
           end: viewport.callee.end,
           windowed: true,
-          rowTag: viewport.tag,
+          tag: viewport.tag,
           height: viewport.height,
+          visible: viewport.visible,
         });
       }
       if (!candidate) continue;
@@ -1712,8 +1741,16 @@ function renderNode(
   if ('windowed' in node) {
     if (node.height) {
       ctx.fixedWindow = true;
-      const host = node.rowTag === 'tr' ? ',"tbody"' : node.rowTag === 'li' ? ',"ul"' : '';
-      return `${ctx.prefix}_fixed__(${node.height}${host})`;
+      const host = node.tag === 'tr' ? ',"tbody"' : node.tag === 'li' ? ',"ul"' : '';
+      let visible = node.visible;
+      if (typeof visible === 'string') {
+        // A registered root length resolves responsive CSS without measuring
+        // the detached tree. Unsupported or unresolved values keep the default.
+        const value = `globalThis.getComputedStyle(globalThis.document.documentElement).getPropertyValue(${JSON.stringify(visible)})`;
+        visible = `globalThis.Math.ceil(${value}.match(/^(\\d+(?:\\.\\d+)?)px$/)?.[1]/${node.height})`;
+      }
+      const args = visible ? `${host || ',void 0'},${visible}` : host;
+      return `${ctx.prefix}_fixed__(${node.height}${args})`;
     }
     ctx.windowed = true;
     return `${ctx.prefix}_window__`;
@@ -1978,7 +2015,7 @@ function compileTemplates(
   ) {
     execution = 'js';
   }
-  const hosts = windowedEach ? windowHosts(nodes) : undefined;
+  const hosts = windowedEach ? windowHosts(nodes, !decoded.includes('globalThis')) : undefined;
   const slots = !ssr && !hydratable && strictAot ? childCandidates(nodes) : [];
   const bindings =
     filters || keyedSelection || hosts?.size || slots.length

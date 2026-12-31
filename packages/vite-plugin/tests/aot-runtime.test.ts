@@ -375,6 +375,46 @@ describe('AOT output runs correctly under jsdom', () => {
   );
 
   it.each([
+    ['320px', 18],
+    ['32px', 9],
+    ['321.5px', 19],
+    ['0px', 40],
+    ['-32px', 40],
+    ['50vh', 40],
+    ['calc(100vh - 41px)', 40],
+    ['', 40],
+  ] as const)(
+    'uses a resolved root length of "%s" only as a first estimate',
+    async (value, count) => {
+      const source = listSource('<li>row</li>').replace(
+        '<ul>',
+        '<ul style="overflow:auto;height:192px" data-purity-window data-purity-row-height="32" data-purity-window-height="--available">',
+      );
+      const { make } = evalAot(source, purity({ windowedEach: true }));
+      const host = document.createElement('div');
+      document.body.append(host);
+      document.documentElement.style.setProperty('--available', value);
+      const rows = state(Array.from({ length: 100 }, (_, id) => ({ id })));
+      const app = mount(() => make(rows, () => {}), host);
+      try {
+        const ul = host.querySelector('ul')!;
+        Object.defineProperty(ul, 'clientHeight', { value: 192 });
+        const items = () => ul.querySelectorAll('li:not([data-purity-window-spacer])');
+        expect(items()).toHaveLength(count);
+        const first = items()[0];
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(items()).toHaveLength(14);
+        expect(items()[0]).toBe(first);
+      } finally {
+        app.unmount();
+        document.documentElement.style.removeProperty('--available');
+        host.remove();
+      }
+    },
+  );
+
+  it.each([
     ['ul', 'li', '<li>row</li>'],
     ['tbody', 'tr', '<tr><td>row</td></tr>'],
   ])('mounts the final fixed spacers directly in %s', async (parent, tag, row) => {

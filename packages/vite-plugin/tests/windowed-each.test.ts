@@ -28,8 +28,34 @@ describe('windowed each', () => {
   it('keeps the dispatch desk on both fast paths', () => {
     const file = new URL('../../../examples/dashboard/src/orders/desk.ts', import.meta.url);
     const code = compile(readFileSync(file, 'utf8'));
-    expect(code).toContain('__purity_fixed__(60,"tbody")');
+    expect(code).toContain('__purity_fixed__(60,"tbody",');
+    expect(code).toContain('getPropertyValue("--orders-body")');
     expect(code).toContain('__purity_select__(current,');
+  });
+
+  it.each([
+    ['height:320px;overflow:auto', 10],
+    [' overflow-y: scroll; HEIGHT: 321px; ', 11],
+  ])('precomputes visible rows for %s', (style, count) => {
+    const code = compile(
+      fixed.replace('data-purity-window', `data-purity-window style="${style}"`),
+    );
+    expect(code).toContain(`__purity_fixed__(32,void 0,${count})`);
+    expect(code).not.toContain('getComputedStyle');
+  });
+
+  it.each([
+    'height:320px',
+    'height:320px;overflow:hidden',
+    'height:50vh;overflow:auto',
+    'height:320px;overflow:auto;padding:4px',
+    'height:320px;overflow:auto;height:64px',
+    'height:320px;overflow:auto" style="height:64px;overflow:auto',
+  ])('leaves ambiguous style %s to the measured correction', (style) => {
+    const code = compile(
+      fixed.replace('data-purity-window', `data-purity-window style="${style}"`),
+    );
+    expect(code).toContain('__purity_fixed__(32)');
   });
 
   it('inserts an imported list once without a child watcher or a shadowed-call shortcut', () => {
@@ -53,6 +79,38 @@ describe('windowed each', () => {
     expect(shadowed).toContain('__purity_watch__');
     expect(shadowed).toContain('__purity_sw__');
     expect(shadowed).not.toContain('__purity_fixed__');
+  });
+
+  it('only emits a CSS read for a static property name in a strict fixed window', () => {
+    const hint = 'data-purity-window-height="--available"';
+    const input = fixed.replace('data-purity-window ', 'data-purity-window ' + hint + ' ');
+    expect(compile(input)).toContain('getPropertyValue("--available")');
+    for (const code of [
+      compile(input.replace('--available', 'var(--available)')),
+      compile(input.replace(hint, hint + ' ' + hint)),
+      compile(input.replace(hint, 'data-purity-window-height=${name}')),
+      compile(input.replace('data-purity-row-height="32"', '')),
+      compile(input.replace('export const view = ', 'export const view = globalThis => ')),
+      compile(input, { windowedEach: true, hydratable: true }),
+      compile(input, { windowedEach: true, strictAot: false }),
+      compile(input, { windowedEach: true }, true),
+      compile(input, {}),
+    ])
+      expect(code).not.toContain('getComputedStyle');
+  });
+
+  it('ignores dynamic style and a table body that cannot own the scrollport', () => {
+    expect(
+      compile(fixed.replace('data-purity-window ', 'data-purity-window style=${style} ')),
+    ).toContain('__purity_fixed__(32)');
+    const table = fixed
+      .replace(
+        '<div data-purity-window',
+        '<table><tbody style="height:320px;overflow:auto" data-purity-window',
+      )
+      .replace('<div>${item}</div>', '<tr><td>${item}</td></tr>')
+      .replace('</div>`;', '</tbody></table>`;');
+    expect(compile(table)).toContain('__purity_fixed__(32,"tbody")');
   });
 
   it('keeps a local selection predicate independent of the window and indexing options', () => {

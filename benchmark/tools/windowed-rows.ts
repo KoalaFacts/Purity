@@ -103,6 +103,8 @@ async function trial(mode: Mode) {
   const rendered = list.labels();
   if (windowed ? rendered >= 100 : rendered !== size)
     throw Error(`Unexpected initial label reads ${rendered}`);
+  if (mode === 'fixed' && (rendered !== 18 || initial !== rendered))
+    throw Error(`Fixed mount built ${rendered} rows for a measured window of ${initial}`);
   check(0, 0);
   await frame();
   await frame();
@@ -208,6 +210,69 @@ try {
     route.fulfill({ contentType: 'text/javascript', body: code }),
   );
   const samples = process.argv.includes('--measure') ? 9 : 0;
+  // Isolate the mount from the rest of the trial. Flush the empty host
+  // before sampling, then let the browser lay out the mounted rows naturally.
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Performance.enable');
+  const layouts = async () =>
+    (await cdp.send('Performance.getMetrics')).metrics.find((m) => m.name === 'LayoutCount')!.value;
+  for (const variant of [measured, fixed]) {
+    code = variant.code;
+    await page.goto('https://purity.test/');
+    await page.evaluate(async () => {
+      const root = document.createElement('main');
+      document.body.append(root);
+      void root.offsetHeight;
+      await document.fonts.ready;
+      await new Promise((resolve) => requestAnimationFrame(resolve));
+    });
+    const before = await layouts();
+    const mounted = await page.evaluate(async () => {
+      const root = document.querySelector('main')!;
+      const list = window.windowedRows(root, 10_000);
+      list.mount();
+      const first = Array.from(root.querySelectorAll('[data-row]'));
+      await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+      const rows = root.querySelectorAll('[data-row]');
+      return {
+        created: first.length,
+        retained: first.filter((r, i) => rows[i] === r).length,
+        rows: rows.length,
+      };
+    });
+    const count = (await layouts()) - before;
+    console.log({ mode: variant.mode, ...mounted, layouts: count });
+    assert.equal(mounted.rows, 18);
+    if (variant === fixed) {
+      assert.equal(count, 1);
+      assert.equal(mounted.created, 18);
+      assert.equal(mounted.created, mounted.retained);
+    } else assert(count >= 2, 'Measured control should catch a second layout');
+  }
+  await cdp.detach();
+
+  // An overriding stylesheet and restored scroll position invalidate the
+  // prediction. Check the first flush and a later ResizeObserver update.
+  await page.goto('https://purity.test/');
+  await page.addStyleTag({ content: '[data-purity-window] { height: 192px !important }' });
+  await page.evaluate(async () => {
+    const root = document.createElement('main');
+    document.body.append(root);
+    window.windowedRows(root, 10_000).mount();
+    const viewport = root.firstElementChild as HTMLElement;
+    viewport.scrollTop = 50 * 32;
+    await Promise.resolve();
+    await Promise.resolve();
+    const first = viewport.querySelector('[data-row="50"]');
+    if (
+      !first ||
+      viewport.querySelectorAll('[data-row]').length !== 22 ||
+      first.getBoundingClientRect().top !== viewport.getBoundingClientRect().top
+    )
+      throw Error('Restored scroll or overridden height ignored');
+    viewport.style.setProperty('height', '384px', 'important');
+  });
+  await page.waitForFunction(() => document.querySelectorAll('[data-row]').length === 28);
   for (let i = 0; i <= samples; i++) {
     for (let j = 0; j < variants.length; j++) {
       const variant = variants[(i + j) % variants.length];

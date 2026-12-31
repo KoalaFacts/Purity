@@ -462,6 +462,33 @@ Missing, dynamic, repeated or invalid heights use measured windowing.
 The accepted form is a static integer from 1 to 99999 without units or
 leading zeros. A height alone never enables windowing.
 
+#### Avoid a second layout on first mount
+
+For a fixed window on a `div` or `ul`, the compiler recognizes a static
+inline style with just a positive integer pixel height and `overflow` or
+`overflow-y` set to `auto` or `scroll`. With `height:320px;overflow:auto`
+and a 32 px stride, it emits ten visible rows. The renderer adds eight
+buffer rows. All 18 can stay mounted after the first measurement.
+
+For responsive layouts, an optional `data-purity-window-height` can name
+a CSS custom property on `:root`. Give it the **available height for rows**
+in pixels, subtracting any header inside the scrollport. For example, the
+[orders demo](../../examples/dashboard/src/orders/desk.css) registers a
+`<length>` so the browser resolves viewport units before the first render.
+
+```html
+<tbody data-purity-window data-purity-row-height="60" data-purity-window-height="--orders-body">
+  ${each(orders, renderRow, order => order.id)}
+</tbody>
+```
+
+Only this explicit form reads the root style at startup. Use a static
+property name such as `--orders-body`. Missing or unresolved lengths keep
+the provisional window. An estimate can reduce the number of rows created
+before attachment, so offscreen render callbacks may never run. The first
+measurement still corrects for overrides, restored scrolling and offsets.
+Measured windows, hydration and server rendering ignore these hints.
+
 ### Choose an arithmetic backend
 
 `purity({ execution: 'wasm' })` adds an experimental WebAssembly backend

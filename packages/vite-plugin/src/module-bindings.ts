@@ -379,11 +379,14 @@ export function analyzeBindings(
       !shadowed('html', body.start)
     );
   }
-  const slotKinds = new Map<number, 'text' | false>();
+  const slotKinds = new Map<number, 'text' | 'fragment' | false>();
   if (text) {
     for (const slot of slots) {
       if (shadowed('html', slot.start)) continue;
-      if (isChild(slot)) slotKinds.set(slot.start, false);
+      const helper = !dynamic && importedCall(slot);
+      if (helper === 'each' || helper === 'virtualEach' || helper === 'list')
+        slotKinds.set(slot.start, 'fragment');
+      else if (isChild(slot)) slotKinds.set(slot.start, false);
       else if (scalar(slot)) slotKinds.set(slot.start, 'text');
     }
   }

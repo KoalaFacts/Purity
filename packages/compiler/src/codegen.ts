@@ -28,9 +28,9 @@ type WithMetadata = { metadata: true };
 type ClientOptions = WithMetadata & {
   /** AOT may fold all bindings of a single element. Preserve its return type. */
   cloneElement?: boolean;
-  /** Client AOT marks getters (true), primitive-only getters ('text') and
-   * one-time writes (false). Unknowns keep runtime dispatch. */
-  getters?: readonly (boolean | 'text' | undefined)[];
+  /** Client AOT marks getters (true), primitive getters ('text'), one-time
+   * writes (false) and self-managed list fragments. Unknowns keep runtime dispatch. */
+  getters?: readonly (boolean | 'text' | 'fragment' | undefined)[];
   /** Optional build-time group ID per interpolation. Adjacent reactive
    * bindings with equal IDs share a watcher, in original evaluation order. */
   bindingGroups?: readonly number[];
@@ -299,7 +299,10 @@ function emitClient(ast: FragmentNode, ctx: Bindings): string {
   const bindCode = genPositionalBindings(slots, '_r', ctx);
   // Convert comment markers (adjacent text, expressions and table slots)
   // to Text nodes before cloning. The instance can use the same paths.
-  const markers = slots.filter((slot) => slot.type === 'expr' && !slot.textPlaceholder);
+  const markers = slots.filter(
+    (slot) =>
+      slot.type === 'expr' && !slot.textPlaceholder && ctx.getters?.[slot.index] !== 'fragment',
+  );
   const templatePrep = markers.length
     ? genPositionalBindings(markers, singleRoot ? '_c.firstChild' : '_c')
     : '';
@@ -932,10 +935,16 @@ function genPositionalBindings(slots: Slot[], root: string, ctx?: Bindings): str
   let setup = '';
   let conversions = '';
   const sharedPaths = new Map<string, string>();
-  for (const [index, slot] of slots.entries()) {
-    // Slots follow DOM order. All paths sharing a prefix are consecutive, so
-    // one lookahead is enough to decide whether to cache a traversal step.
-    const next = slots[index + 1]?.path;
+  // In DOM order each branch point is the common prefix of two adjacent
+  // targets. Discover all of them before emitting the first descendant.
+  for (let i = 1; i < slots.length; i++) {
+    const a = slots[i - 1].path;
+    const b = slots[i].path;
+    let j = 0;
+    while (j < a.length && a[j] === b[j]) j++;
+    if (j && j < a.length) sharedPaths.set(a.slice(0, j), '');
+  }
+  for (const slot of slots) {
     let prefix = '';
     let nodeVar = root;
     for (const step of slot.path) {
@@ -946,10 +955,7 @@ function genPositionalBindings(slots: Slot[], root: string, ctx?: Bindings): str
         continue;
       }
       nodeVar += navigationStep(step);
-      if (
-        prefix === slot.path ||
-        (next?.startsWith(prefix) && next[prefix.length] !== slot.path[prefix.length])
-      ) {
+      if (prefix === slot.path || cached === '') {
         const local = `_n${bindVarCounter++}`;
         setup += `var ${local}=${nodeVar};`;
         sharedPaths.set(prefix, local);
@@ -994,6 +1000,13 @@ function addExpression(ctx: Bindings, slotVar: string, index: number, createdTex
   const getter = ctx.getters?.[index];
   const fl = getter ? '' : xv;
   const val = `_v[${index}]`;
+
+  // Lists own their end marker and updates. Insert the fragment directly
+  // while the template is detached, before ownership is recorded.
+  if (getter === 'fragment') {
+    ctx.setup.push(createdText ? `_e.appendChild(${val});` : `${slotVar}.replaceWith(${val});`);
+    return;
+  }
 
   // Only JIT and hydratable factories accept an optional deferred inflater.
   const read = ctx.getters ? val : `_d?_d(${val}):${val}`;

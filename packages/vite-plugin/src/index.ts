@@ -1420,7 +1420,7 @@ function collectHtmlTemplates(root: unknown): HtmlTemplateNode[] {
 type RenderNode =
   | HtmlTemplateNode
   | { start: number; end: number; list: KeyedList }
-  | { start: number; end: number; windowed: true; height?: number };
+  | { start: number; end: number; windowed: true; rowTag: string; height?: number };
 
 // Index of the first node whose start is >= pos.
 function lowerBound(nodes: RenderNode[], pos: number): number {
@@ -1607,6 +1607,7 @@ function indexLists(
           start: viewport.callee.start,
           end: viewport.callee.end,
           windowed: true,
+          rowTag: viewport.tag,
           height: viewport.height,
         });
       }
@@ -1711,7 +1712,8 @@ function renderNode(
   if ('windowed' in node) {
     if (node.height) {
       ctx.fixedWindow = true;
-      return `${ctx.prefix}_fixed__(${node.height})`;
+      const host = node.rowTag === 'tr' ? ',"tbody"' : node.rowTag === 'li' ? ',"ul"' : '';
+      return `${ctx.prefix}_fixed__(${node.height}${host})`;
     }
     ctx.windowed = true;
     return `${ctx.prefix}_window__`;

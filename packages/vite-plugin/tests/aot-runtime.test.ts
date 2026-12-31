@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vite-plus/test';
 import { each, hydrate, list, mount, state, when } from '@purityjs/core';
-import { virtualEach } from '@purityjs/core/virtual';
+import { fixedEach, virtualEach } from '@purityjs/core/virtual';
 import {
   enterHydration,
   exitHydration,
@@ -79,6 +79,7 @@ describe('AOT output runs correctly under jsdom', () => {
       '__purity_tx__',
       '__purity_untracked__',
       '__purity_window__',
+      '__purity_fixed__',
       'each',
       'virtualEach',
       'list',
@@ -98,6 +99,7 @@ describe('AOT output runs correctly under jsdom', () => {
         writeText,
         untracked,
         virtualEach,
+        fixedEach,
         each,
         virtualEach,
         list,
@@ -328,6 +330,81 @@ describe('AOT output runs correctly under jsdom', () => {
     } finally {
       app.unmount();
     }
+  });
+
+  it.each([
+    ['each', 'each(rows, item => html`<b>${() => item().id}</b>`, x => x.id)'],
+    ['list', 'list("b", rows, x => x.id, x => x.id)'],
+  ])(
+    'keeps an initially empty %s between sibling roots through refill and disposal',
+    async (helper, call) => {
+      const source = [
+        "import { html } from '@purityjs/core/jit';",
+        `import { ${helper} } from '@purityjs/core';`,
+        'const make = rows => html`<i>start</i>${' + call + '}<i>end</i>`;',
+      ].join('\n');
+      const { make } = evalAot(source, purity());
+      const rows = state<{ id: number }[]>([]);
+      const host = document.createElement('div');
+      const app = mount(() => make(rows), host);
+      const a = { id: 1 },
+        b = { id: 2 };
+      try {
+        expect(host.textContent).toBe('startend');
+        rows([a, b]);
+        await Promise.resolve();
+        expect(host.textContent).toBe('start12end');
+        const first = host.querySelector('b');
+        rows([b, a]);
+        await Promise.resolve();
+        expect(host.textContent).toBe('start21end');
+        expect(host.querySelectorAll('b')[1]).toBe(first);
+        rows([]);
+        await Promise.resolve();
+        expect(host.textContent).toBe('startend');
+        rows([a]);
+        await Promise.resolve();
+        expect(host.textContent).toBe('start1end');
+      } finally {
+        app.unmount();
+      }
+      rows([b]);
+      await Promise.resolve();
+      expect(host.childNodes).toHaveLength(0);
+    },
+  );
+
+  it.each([
+    ['ul', 'li', '<li>row</li>'],
+    ['tbody', 'tr', '<tr><td>row</td></tr>'],
+  ])('mounts the final fixed spacers directly in %s', async (parent, tag, row) => {
+    const list = parent === 'ul';
+    const source = listSource(row)
+      .replace(
+        '<ul>',
+        (list ? '<ul' : '<table><tbody') + ' data-purity-window data-purity-row-height="60">',
+      )
+      .replace('</ul>', list ? '</ul>' : '</tbody></table>');
+    const { make } = evalAot(source, purity({ windowedEach: true }));
+    const host = document.createElement('div');
+    const rows = state(Array.from({ length: 100 }, (_, id) => ({ id })));
+    const app = mount(() => make(rows, () => {}), host);
+    try {
+      const spacers = () => host.querySelectorAll<HTMLElement>('[data-purity-window-spacer]');
+      const [top, bottom] = spacers();
+      expect([top.localName, bottom.localName]).toEqual([tag, tag]);
+      expect(bottom.style.height).toBe('4680px');
+      if (!list) expect(bottom.firstElementChild?.localName).toBe('td');
+      await Promise.resolve();
+      expect(spacers()[0]).toBe(top);
+      expect(spacers()[1]).toBe(bottom);
+      rows([]);
+      await Promise.resolve();
+      expect(bottom.style.height).toBe('0px');
+    } finally {
+      app.unmount();
+    }
+    expect(host.childNodes).toHaveLength(0);
   });
 
   it.each([

@@ -19,6 +19,37 @@ const ssrHelpers = {
 };
 
 describe('compiler linkage metadata', () => {
+  it('reads a shared ancestor once even when the first two targets lie in the same branch', () => {
+    const render = compile(
+      generate(
+        parse([
+          '<main><div><p><i>',
+          '</i><b>',
+          '</b></p><em>',
+          '</em></div><aside>',
+          '</aside></main>',
+        ]),
+      ),
+    );
+    const values = ['a', 'b', 'c', 'd'].map((s) => () => s);
+    render(values, immediate);
+    const child = vi.spyOn(Node.prototype, 'firstChild', 'get');
+    const sibling = vi.spyOn(Node.prototype, 'nextSibling', 'get');
+    try {
+      let bind!: () => void;
+      const root = render(values, (run: () => void) => {
+        bind = run;
+      });
+      expect(child.mock.calls).toHaveLength(7);
+      expect(sibling.mock.calls).toHaveLength(3);
+      bind();
+      expect(root.textContent).toBe('abcd');
+    } finally {
+      child.mockRestore();
+      sibling.mockRestore();
+    }
+  });
+
   it('keeps each hydration holder independent across nested, empty and static ranges', () => {
     const hydrate = compile(generateHydrate(parse(['<p>', '', '', '', '</p>'])));
     const root = document.createElement('div');

@@ -83,18 +83,18 @@ desk and search code and swapped only the generated window renderer. At
 1280 × 800, measuring from scratch created 40 rows and kept 15. Inference
 created 15 and kept all 15. Over 11 alternating pairs after one warm-up,
 the median layout count through two animation frames was two for both.
-Median layout time went from 9.5 to 4.5 ms in that run. Timings vary with
+Median layout time went from 6.4 to 3.3 ms in that run. Timings vary with
 machine load. The isolated 320 px list went from two layouts to one.
 
 | Generated renderer                            | Desk and shared runtime, gzip level 9 |
 | --------------------------------------------- | ------------------------------------: |
 | Full key scan and row measurement             |                              13,519 B |
-| Inferred stride and visible-row measurement   |                              13,529 B |
+| Inferred stride and visible-row measurement   |                              13,528 B |
 | Explicit fixed stride with no row measurement |                              12,750 B |
 
 The responsive expression shrank from 195 to 172 minified bytes compared
 with `c6194e0` (158 to 145 bytes gzipped separately). The complete desk
-loads 703 more compressed JS bytes than that manual build because it now
+loads 702 more compressed JS bytes than that manual build because it now
 corrects variable heights. All ten viewport sizes kept the initial 13–22
 rows, column widths, 600,041 px scroll extent and both endpoint IDs.
 

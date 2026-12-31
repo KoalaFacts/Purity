@@ -303,9 +303,6 @@ try {
       });
       await page.waitForFunction(() => document.querySelector('[data-row="0"]'));
       await page.locator('style').evaluate((el) => el.remove());
-    }
-    if (variant === inferred) {
-      const port = page.locator('[data-purity-window]');
       await page.waitForFunction(
         () => document.querySelector('[data-purity-window]')?.scrollHeight === 320000,
       );
@@ -333,8 +330,18 @@ try {
       await page.waitForFunction(
         () => document.querySelector('[data-purity-window]')?.scrollHeight === 402500,
       );
+      await taller.evaluate((el) => {
+        el.textContent = '[data-row] {height:32.25px !important}';
+      });
+      await page.waitForFunction(
+        () => document.querySelector('[data-purity-window]')?.scrollHeight === 322500,
+      );
       await taller.evaluate((el) => el.remove());
-      await page.waitForFunction(() => document.querySelectorAll('[data-row]').length === 18);
+      await page.waitForFunction(
+        () =>
+          document.querySelectorAll('[data-row]').length === 18 &&
+          document.querySelector('[data-purity-window]')?.scrollHeight === 320000,
+      );
       assert.equal(await port.evaluate((el) => el.scrollHeight), 320000);
       await port.evaluate((el) => {
         el.scrollTop = el.scrollHeight;
@@ -350,6 +357,28 @@ try {
         }),
         ['Row 9999', 0],
       );
+      // Landing inside a tall block must not replace the stride of every
+      // unseen row and jump to a different block on the following frame.
+      await page.addStyleTag({ content: '[data-row^="59"] {height:64px !important}' });
+      const samples = await port.evaluate(async (el) => {
+        el.scrollTop = 190000;
+        const result = [];
+        for (let i = 0; i < 20; i++) {
+          await new Promise((resolve) => requestAnimationFrame(resolve));
+          if (i >= 10)
+            result.push([
+              Number(el.querySelector('[data-row]')?.getAttribute('data-row')),
+              el.scrollHeight,
+            ]);
+        }
+        return result;
+      });
+      const [first, extent] = samples[0];
+      assert(
+        first >= 5900 && first < 5940 && extent > 320000 && extent < 324000,
+        JSON.stringify(samples),
+      );
+      for (const sample of samples) assert.deepEqual(sample, samples[0]);
     }
   }
   await cdp.detach();

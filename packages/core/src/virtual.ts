@@ -188,9 +188,10 @@ class EachWindowHeightIndex {
     }
     this.#measured.set(key, height);
 
-    // Sample once, when a new measurement reaches the target. Updating an
-    // existing key cannot cross the threshold a second time.
+    // Only sample a full initial window. A later scroll may complete a
+    // partial sample after a resize, mixing distant unrelated blocks.
     if (
+      this.start === 0 &&
       this.#snapshot &&
       previous === undefined &&
       this.#measured.size === Math.min(EACH_WINDOW_INITIAL_ROWS, this.length)
@@ -243,9 +244,10 @@ class EachWindowHeightIndex {
       if (this.measure(this.start + i, height)) changed = true;
     }
     // Even a fraction of a pixel per row compounds across the list.
-    // Require a full buffer of equal measurements before extrapolating.
+    // Only calibrate from the leading window. A jump into a block of
+    // taller rows must not rescale the prefix that led to that block.
     if (
-      (!this.#snapshot || !this.#tree) &&
+      this.start === 0 &&
       entries.length >= EACH_WINDOW_OVERSCAN &&
       uniform >= 1 &&
       uniform !== this.estimate

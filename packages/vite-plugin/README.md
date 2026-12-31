@@ -469,7 +469,10 @@ For a zero-spacing table with one static header, use `tbody td { height: 60px }`
 The compiler also needs a known scrollport. The 320 px example starts
 with ten visible rows and eight buffered rows. The browser still observes
 the mounted rows so changes to fonts, content and styles can correct the
-estimate. Variable heights can require a full height index.
+estimate. Only the leading window can recalibrate the overall stride.
+Taller blocks encountered after a jump correct the measured rows locally.
+Offscreen heights remain estimates until measured. Variable heights can
+require a full height index.
 
 #### Skip the initial key scan for fixed rows
 

@@ -2,7 +2,8 @@
 // that only mount fresh DOM. SSR/hydration apps must use ./jit instead.
 import { watchEffectInternal, type watch } from '@purityjs/signals';
 import { generateLinked, parse } from '@purityjs/compiler';
-import { type CompiledCreateFactory, isHydrating } from '../runtime/hydrate-runtime.ts';
+import { isHydratingPassive } from '../hooks.ts';
+import type { CompiledCreateFactory } from '../runtime/hydrate-runtime.ts';
 import { bindHelpers } from './compile.ts';
 
 const compiledCache = new WeakMap<TemplateStringsArray, CompiledCreateFactory>();
@@ -13,7 +14,7 @@ const compiledCache = new WeakMap<TemplateStringsArray, CompiledCreateFactory>()
  * hydrating server-rendered DOM. AOT builds remove this JIT path entirely.
  */
 export function html(strings: TemplateStringsArray, ...values: unknown[]): Node | DocumentFragment {
-  if (isHydrating()) {
+  if (isHydratingPassive()) {
     throw new Error('[Purity] @purityjs/core/jit-client cannot hydrate; use @purityjs/core/jit.');
   }
   let factory = compiledCache.get(strings);

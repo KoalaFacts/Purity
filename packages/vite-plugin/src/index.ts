@@ -36,7 +36,7 @@ import { refineFilters } from './incremental-filter.ts';
 import { keyedSelections, type KeyedList, type KeyedRow, type WindowHost } from './keyed-class.ts';
 import { analyzeBindings, type FilterMode, type ModuleBindings } from './module-bindings.ts';
 import { bindingTarget, foldStaticBindings, getterKind } from './static-bindings.ts';
-import { readWindowStyles, windowCapacity, type WindowStyles } from './window-styles.ts';
+import { readWindowStyles, rowStride, windowCapacity, type WindowStyles } from './window-styles.ts';
 
 import {
   attachLoaderInfo,
@@ -1347,6 +1347,7 @@ interface CompileContext {
   indexed?: boolean;
   windowed?: boolean;
   fixedWindow?: boolean;
+  stableWindow?: boolean;
   // A CSR template needs watch only when its generated factory references it.
   needsWatch: boolean;
   helpers: Set<ClientHelper>;
@@ -1595,13 +1596,22 @@ function windowHosts(nodes: HtmlTemplateNode[], allowGlobal: boolean, styles?: W
         tag: tag === 'ul' ? 'li' : tag === 'tbody' ? 'tr' : 'div',
         height,
       };
-      if (height) {
+      const capacity = (stride: number) => {
+        if (style && tag !== 'tbody') return visibleRows(style, stride);
+        if (style === undefined && styles)
+          return windowCapacity(styles, node, parent, outer, stride, allowGlobal);
+      };
+      if (height === undefined && available === undefined && (styles || style)) {
+        host.infer = (row) => {
+          const stride = rowStride(row, styles);
+          if (!stride) return;
+          const visible = capacity(stride);
+          if (visible) return { height: stride, visible };
+        };
+      } else if (height) {
         if (available !== undefined) {
           if (allowGlobal && /^--[a-zA-Z_][\w-]*$/.test(available)) host.visible = available;
-        } else if (style && tag !== 'tbody') host.visible = visibleRows(style, height);
-        else if (style === undefined && styles) {
-          host.visible = windowCapacity(styles, node, parent, outer, height, allowGlobal);
-        }
+        } else host.visible = capacity(height);
       }
       hosts.set(expr.start, host);
       return;
@@ -1646,13 +1656,15 @@ function indexLists(
       if (viewport && root.tag === viewport.tag) {
         // Replacing only the identifier preserves generics, nested templates,
         // and the indexed selection callback appended to the same call.
+        const inferred = viewport.infer?.(root);
         extra.push({
           start: viewport.callee.start,
           end: viewport.callee.end,
           windowed: true,
           tag: viewport.tag,
-          height: viewport.height,
-          visible: viewport.visible,
+          height: inferred?.height ?? viewport.height,
+          visible: inferred?.visible ?? viewport.visible,
+          stable: !!inferred,
         });
       }
       if (!candidate) continue;
@@ -1755,7 +1767,8 @@ function renderNode(
 ): string {
   if ('windowed' in node) {
     if (node.height) {
-      ctx.fixedWindow = true;
+      if (node.stable) ctx.stableWindow = true;
+      else ctx.fixedWindow = true;
       const host = node.tag === 'tr' ? ',"tbody"' : node.tag === 'li' ? ',"ul"' : '';
       let visible = node.visible;
       if (typeof visible === 'string') {
@@ -1765,7 +1778,7 @@ function renderNode(
         visible = `globalThis.Math.ceil(${value}.match(/^(\\d+(?:\\.\\d+)?)px$/)?.[1]/${node.height})`;
       } else if (typeof visible === 'object') visible = visible.expression;
       const args = visible ? `${host || ',void 0'},${visible}` : host;
-      return `${ctx.prefix}_fixed__(${node.height}${args})`;
+      return `${ctx.prefix}_${node.stable ? 'stable' : 'fixed'}__(${node.height}${args})`;
     }
     ctx.windowed = true;
     return `${ctx.prefix}_window__`;
@@ -2033,9 +2046,7 @@ function compileTemplates(
     execution = 'js';
   }
   const styles =
-    windowedEach && styleRoot && source.includes('data-purity-row-height')
-      ? readWindowStyles(program, id, styleRoot, context)
-      : undefined;
+    windowedEach && styleRoot ? readWindowStyles(program, id, styleRoot, context) : undefined;
   const hosts = windowedEach
     ? windowHosts(nodes, !decoded.includes('globalThis'), styles)
     : undefined;
@@ -2113,6 +2124,7 @@ function compileTemplates(
   const windows = [];
   if (ctx.windowed) windows.push(`virtualEach as ${prefix}_window__`);
   if (ctx.fixedWindow) windows.push(`fixedEach as ${prefix}_fixed__`);
+  if (ctx.stableWindow) windows.push(`stableEach as ${prefix}_stable__`);
   const windowImport = windows.length
     ? `import { ${windows.join(', ')} } from '@purityjs/core/virtual';\n`
     : '';

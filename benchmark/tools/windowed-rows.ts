@@ -6,13 +6,16 @@ import { gzipSync } from 'node:zlib';
 import { purity } from '@purityjs/vite-plugin';
 import { build, normalizePath } from 'vite';
 import { chromium } from './playwright-engines.ts';
+import type {} from './fixtures/inferred-rows.ts';
 import type {} from './fixtures/windowed-rows.ts';
 
 const modes = ['eager', 'measured', 'fixed'] as const;
 type Mode = (typeof modes)[number];
 
-async function bundle(mode: Mode, stylesheet = false) {
-  const input = normalizePath(resolve(import.meta.dirname, 'fixtures/windowed-rows.ts'));
+async function bundle(mode: Mode | 'inferred', stylesheet = false) {
+  const fixture = mode === 'inferred' ? 'inferred-rows.ts' : 'windowed-rows.ts';
+  const input = normalizePath(resolve(import.meta.dirname, 'fixtures', fixture));
+  let inferred = false;
   const result = await build({
     configFile: false,
     envDir: false,
@@ -24,7 +27,7 @@ async function bundle(mode: Mode, stylesheet = false) {
         name: 'window-height-fixture',
         enforce: 'pre',
         transform(source, id) {
-          if (normalizePath(id) !== input) return;
+          if (mode === 'inferred' || normalizePath(id) !== input) return;
           if (stylesheet)
             return (
               "import './windowed-rows.css';\n" +
@@ -34,6 +37,16 @@ async function bundle(mode: Mode, stylesheet = false) {
         },
       },
       purity({ windowedEach: mode !== 'eager' }),
+      {
+        name: 'verify-inferred-window',
+        enforce: 'post',
+        transform(code, id) {
+          if (mode === 'inferred' && normalizePath(id) === input) {
+            assert.match(code, /\bstableEach\b/);
+            inferred = true;
+          }
+        },
+      },
     ],
     build: {
       write: false,
@@ -41,6 +54,7 @@ async function bundle(mode: Mode, stylesheet = false) {
     },
   });
   assert(!Array.isArray(result) && 'output' in result);
+  if (mode === 'inferred') assert(inferred, 'Missing inferred window transform');
   const chunk = result.output.find((file) => file.type === 'chunk');
   const css = result.output.find((file) => file.fileName.endsWith('.css'));
   assert(chunk && result.output.length === (stylesheet ? 2 : 1));
@@ -200,6 +214,7 @@ const variants = await Promise.all(
 );
 const [eager, measured, fixed] = variants;
 const imported = { mode: 'stylesheet', ...(await bundle('fixed', true)) };
+const inferred = { mode: 'inferred', ...(await bundle('inferred')) };
 assert(
   fixed.gzip - eager.gzip < 0.75 * (measured.gzip - eager.gzip),
   `Expected a smaller fixed window overhead, got ${fixed.gzip - eager.gzip} vs ${measured.gzip - eager.gzip} B gzip`,
@@ -228,7 +243,7 @@ try {
   await cdp.send('Performance.enable');
   const layouts = async () =>
     (await cdp.send('Performance.getMetrics')).metrics.find((m) => m.name === 'LayoutCount')!.value;
-  for (const variant of [measured, fixed, imported]) {
+  for (const variant of [measured, fixed, inferred, imported]) {
     code = variant.code;
     style = 'style' in variant ? variant.style : '';
     await page.goto('https://purity.test/');
@@ -240,10 +255,10 @@ try {
       await new Promise((resolve) => requestAnimationFrame(resolve));
     });
     const before = await layouts();
-    const mounted = await page.evaluate(async () => {
+    const mounted = await page.evaluate(async (infer) => {
       const root = document.querySelector('main')!;
-      const list = window.windowedRows(root, 10_000);
-      list.mount();
+      if (infer) window.inferredRows(root);
+      else window.windowedRows(root, 10_000).mount();
       const first = Array.from(root.querySelectorAll('[data-row]'));
       await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
       const rows = root.querySelectorAll('[data-row]');
@@ -252,7 +267,7 @@ try {
         retained: first.filter((r, i) => rows[i] === r).length,
         rows: rows.length,
       };
-    });
+    }, variant === inferred);
     const count = (await layouts()) - before;
     console.log({ mode: variant.mode, ...mounted, layouts: count });
     assert.equal(mounted.rows, 18);
@@ -261,6 +276,110 @@ try {
       assert.equal(mounted.created, 18);
       assert.equal(mounted.created, mounted.retained);
     } else assert(count >= 2, 'Measured control should catch a second layout');
+    if (variant === measured || variant === inferred) {
+      // A fraction of a pixel on every row can put the requested item
+      // outside the entire buffered range halfway down a long list.
+      style = '[data-row] {height:32.25px !important}';
+      await page.goto('https://purity.test/');
+      await page.evaluate((infer) => {
+        const root = document.createElement('main');
+        document.body.append(root);
+        if (infer) window.inferredRows(root);
+        else window.windowedRows(root, 10_000).mount();
+      }, variant === inferred);
+      const port = page.locator('[data-purity-window]');
+      await page.waitForFunction(() => document.querySelectorAll('[data-row]').length === 18);
+      assert.equal(await port.evaluate((el) => el.scrollHeight), 322500);
+      await port.evaluate((el) => {
+        el.scrollTop = 5000 * 32.25;
+      });
+      await page.waitForFunction(() => document.querySelector('[data-row="5000"]'));
+      assert.equal(
+        await port.evaluate((el) => el.querySelector('[data-row]')?.getAttribute('data-row')),
+        '4992',
+      );
+      await port.evaluate((el) => {
+        el.scrollTop = 0;
+      });
+      await page.waitForFunction(() => document.querySelector('[data-row="0"]'));
+      await page.locator('style').evaluate((el) => el.remove());
+      await page.waitForFunction(
+        () => document.querySelector('[data-purity-window]')?.scrollHeight === 320000,
+      );
+      assert.equal(await port.getAttribute('data-purity-row-height'), null);
+      assert.deepEqual(
+        await port.evaluate((el) => [el.clientHeight, el.scrollHeight]),
+        [320, 320000],
+      );
+      // The external rule changes the real extent before the height index
+      // updates. Check the buffered range as well to prove correction ran.
+      const override = await page.addStyleTag({
+        content: '[data-row="1"] {height:64px !important}',
+      });
+      await page.waitForFunction(() => document.querySelectorAll('[data-row]').length === 17);
+      assert.equal(await port.evaluate((el) => el.scrollHeight), 320032);
+      await override.evaluate((el) => el.remove());
+      await page.waitForFunction(() => document.querySelectorAll('[data-row]').length === 18);
+      assert.equal(await port.evaluate((el) => el.scrollHeight), 320000);
+      const taller = await page.addStyleTag({ content: '[data-row] {height:40px !important}' });
+      await page.waitForFunction(() => document.querySelectorAll('[data-row]').length === 16);
+      assert.equal(await port.evaluate((el) => el.scrollHeight), 400000);
+      await taller.evaluate((el) => {
+        el.textContent = '[data-row] {height:40.25px !important}';
+      });
+      await page.waitForFunction(
+        () => document.querySelector('[data-purity-window]')?.scrollHeight === 402500,
+      );
+      await taller.evaluate((el) => {
+        el.textContent = '[data-row] {height:32.25px !important}';
+      });
+      await page.waitForFunction(
+        () => document.querySelector('[data-purity-window]')?.scrollHeight === 322500,
+      );
+      await taller.evaluate((el) => el.remove());
+      await page.waitForFunction(
+        () =>
+          document.querySelectorAll('[data-row]').length === 18 &&
+          document.querySelector('[data-purity-window]')?.scrollHeight === 320000,
+      );
+      assert.equal(await port.evaluate((el) => el.scrollHeight), 320000);
+      await port.evaluate((el) => {
+        el.scrollTop = el.scrollHeight;
+      });
+      await page.waitForFunction(() => document.querySelector('[data-row="9999"]'));
+      assert.deepEqual(
+        await port.evaluate((el) => {
+          const last = el.querySelector('[data-row="9999"]')!;
+          return [
+            last.textContent,
+            el.getBoundingClientRect().bottom - last.getBoundingClientRect().bottom,
+          ];
+        }),
+        ['Row 9999', 0],
+      );
+      // Landing inside a tall block must not replace the stride of every
+      // unseen row and jump to a different block on the following frame.
+      await page.addStyleTag({ content: '[data-row^="59"] {height:64px !important}' });
+      const samples = await port.evaluate(async (el) => {
+        el.scrollTop = 190000;
+        const result = [];
+        for (let i = 0; i < 20; i++) {
+          await new Promise((resolve) => requestAnimationFrame(resolve));
+          if (i >= 10)
+            result.push([
+              Number(el.querySelector('[data-row]')?.getAttribute('data-row')),
+              el.scrollHeight,
+            ]);
+        }
+        return result;
+      });
+      const [first, extent] = samples[0];
+      assert(
+        first >= 5900 && first < 5940 && extent > 320000 && extent < 324000,
+        JSON.stringify(samples),
+      );
+      for (const sample of samples) assert.deepEqual(sample, samples[0]);
+    }
   }
   await cdp.detach();
 

@@ -37,6 +37,36 @@ function fixture(css = fixed, options: PurityPluginOptions = { windowedEach: tru
 }
 
 describe('stylesheet window sizing', () => {
+  it('requires an unambiguous row rule as well as a known scrollport', () => {
+    const list = source
+      .replace(
+        'export const view',
+        'const rows = Object.freeze(Array.from({length:1000},(_,id)=>Object.freeze({id}))); export const view',
+      )
+      .replace(' data-purity-row-height="32"', '')
+      .replace('<div>${item}', '<div class="item">${item}');
+    const css = fixed + '.item {height:32px}';
+    const { compile, sheet } = fixture(css);
+    expect(compile(list)).toContain('__purity_stable__(32,void 0,10)');
+    writeFileSync(sheet, css.replace('32px', '40px'));
+    expect(compile(list)).toContain('__purity_stable__(40,void 0,8)');
+    for (const rule of [
+      '.item {height:2rem}',
+      '.item {height:32px !important}',
+      '.item {height:32px;margin:2px}',
+      '.item {height:32px} .item:hover {height:50px}',
+      '.item {height:32px} .rows {row-gap:8px}',
+      '@media (max-width:600px) {.item {height:32px}}',
+    ]) {
+      writeFileSync(sheet, fixed + rule);
+      expect(compile(list), rule).toContain('__purity_window__(rows');
+    }
+    writeFileSync(sheet, fixed + '.item { margin:4px }');
+    expect(compile(list.replace('class="item"', 'class="item" style="height:32px"'))).toContain(
+      '__purity_window__(rows',
+    );
+  });
+
   it('folds a fixed scrollport to a literal and tracks stylesheet edits', () => {
     const { compile, sheet, watched } = fixture();
     const code = compile();

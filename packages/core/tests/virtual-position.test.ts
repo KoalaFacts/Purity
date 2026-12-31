@@ -1,7 +1,7 @@
 import { describe, expect, it, onTestFinished, vi } from 'vite-plus/test';
 import { state, watch } from '@purityjs/signals';
 import { mount, onDispose } from '../src/component.ts';
-import { fixedEach, virtualEach } from '../src/virtual.ts';
+import { fixedEach, stableEach, virtualEach } from '../src/virtual.ts';
 
 const tick = () => new Promise<void>((resolve) => queueMicrotask(resolve));
 
@@ -235,6 +235,68 @@ describe('virtualEach() current position (SV2-008 slice 2)', () => {
 });
 
 describe('fixed-height windows (SV2-008, SV2-015)', () => {
+  it('reads only the initial slice of a stable snapshot and follows frozen filter results', async () => {
+    const all = Array.from({ length: 10_000 }, (_, i) => Object.freeze({ id: 50_000 - i }));
+    Object.freeze(all);
+    const rows = state(all);
+    const host = document.createElement('div');
+    host.style.cssText = 'height:320px;overflow:auto';
+    Object.defineProperty(host, 'clientHeight', { value: 320 });
+    document.body.append(host);
+    const keys: number[] = [];
+    const app = mount(
+      () =>
+        stableEach(32, undefined, 10)(
+          rows,
+          (item, index, position) => {
+            const row = document.createElement('div');
+            row.dataset.id = String(item().id);
+            watch(() => {
+              row.textContent = `${index}:${position()}`;
+            });
+            return row;
+          },
+          (item) => {
+            keys.push(item.id);
+            return item.id;
+          },
+        ),
+      host,
+    );
+    const byId = (id: number) => host.querySelector(`[data-id="${id}"]`);
+    try {
+      await tick();
+      await tick();
+      expect(keys).toEqual(all.slice(0, 18).map((item) => item.id));
+      const retained = byId(49_990);
+      expect(retained?.textContent).toBe('10:10');
+      const subset = all.filter((item) => item.id % 2 === 0);
+      Object.freeze(subset);
+      rows(subset);
+      await tick();
+      expect(byId(49_990)).toBe(retained);
+      expect(retained?.textContent).toBe('10:5');
+      const empty = all.filter((item) => item.id < 0);
+      Object.freeze(empty);
+      rows(empty);
+      await tick();
+      expect(host.querySelector('[data-id]')).toBeNull();
+      keys.length = 0;
+      rows(all);
+      await tick();
+      expect(keys).toEqual(all.slice(0, 18).map((item) => item.id));
+      expect(byId(49_990)?.textContent).toBe('10:10');
+      const top = host.querySelector<HTMLElement>('[data-purity-window-spacer]')!;
+      top.getBoundingClientRect = () => new DOMRect(0, -host.scrollTop, 200, 0);
+      host.scrollTop = 9990 * 32;
+      host.dispatchEvent(new Event('scroll'));
+      await vi.waitFor(() => expect(byId(40_001)?.textContent).toBe('9999:9999'));
+    } finally {
+      app.unmount();
+      host.remove();
+    }
+  });
+
   it('only reads computed heights on possible scrollports', async () => {
     const host = document.createElement('div');
     const parent = document.createElement('ul');

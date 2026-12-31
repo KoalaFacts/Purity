@@ -34,12 +34,66 @@ describe('windowed each', () => {
       command: 'build',
     });
     const code = plugin.transform(readFileSync(file, 'utf8'), fileURLToPath(file))!.code;
-    expect(code).toContain('__purity_fixed__(60,"tbody",');
+    expect(code).toContain('__purity_stable__(60,"tbody",');
+    expect(code).not.toContain('data-purity-row-height');
+    expect(code).toContain('__purity_refine__');
     expect(code).not.toContain('getComputedStyle');
     expect(code).toContain('globalThis.innerHeight');
     expect(code).toContain('globalThis.innerWidth');
     expect(code).not.toContain('data-purity-window-height');
     expect(code).toContain('__purity_select__(current,');
+  });
+
+  it('infers a stride only for dense, stable, keyed snapshots', () => {
+    const input = source
+      .replace(
+        'export const view',
+        `
+      const rows = Object.freeze(Array.from({length: 10000}, (_,i) => Object.freeze({id: i + 1})));
+      export const view`,
+      )
+      .replace('data-purity-window', 'data-purity-window style="height:320px;overflow:auto"')
+      .replace('<div>${item}', '<div style="height:32px">${item}');
+    const inferred = '__purity_stable__(32,void 0,10)';
+    expect(compile(input)).toContain(inferred);
+    expect(
+      compile(input.replace('x.id', 'x'), {
+        windowedEach: true,
+        keyedSelection: false,
+        incrementalFilter: false,
+      }),
+    ).toContain(inferred);
+    expect(compile(input.replace('x.id', 'x').replace('Object.freeze({id:', '({id:'))).toContain(
+      inferred,
+    );
+    for (const unknown of [
+      input.replace('Object.freeze(Array.from', '(Array.from'),
+      input.replace('Object.freeze({id:', '({id:'),
+      input.replace('i + 1', 'i % 2'),
+      input.replace('i + 1', '1'),
+      input.replace('i + 1', 'i++'),
+      input.replace('i + 1', 'i, id:1'),
+      input.replace('i + 1', 'i, ...other'),
+      input.replace('length: 10000', 'get length(){return 100}'),
+      input.replace('const rows', 'const Array = other; const rows'),
+      input.replace('const rows', 'const Object = other; const rows'),
+      input.replace('const rows', 'import Object from "other"; const rows'),
+      input.replace('const rows', 'Array.from = other; const rows'),
+      input.replace('const rows', 'eval(s); const rows'),
+      input.replace('const rows', 'let rows'),
+      input.replace('height:32px', 'height:32px;margin:1px'),
+      input.replace('height:32px', 'height:2rem'),
+      input.replace('style="height:32px"', 'style=${style}'),
+      input.replace('data-purity-window', 'data-purity-window data-purity-row-height="0"'),
+      input.replace('data-purity-window', 'data-purity-window data-purity-window-height="--y"'),
+      input.replace('x.id', 'x.unknown'),
+      input.replace('Object.freeze({id: i + 1})', 'shared').replace('x.id', 'x'),
+    ]) {
+      expect(compile(unknown), unknown).toContain('__purity_window__(rows');
+    }
+    expect(compile(input.replace('data-purity-window', ''))).not.toContain('/virtual');
+    expect(compile(input, { windowedEach: true, hydratable: true })).not.toContain('/virtual');
+    expect(compile(input, { windowedEach: true }, true)).not.toContain('/virtual');
   });
 
   it.each([

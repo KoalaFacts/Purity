@@ -21,6 +21,11 @@ function builtin(expr: Argument, owner: string, method: string, n: number, env: 
     return expr.arguments;
 }
 
+function frozenValue(expr: Expression, env: ModuleBindings) {
+  const arg = builtin(expr, 'Object', 'freeze', 1, env)?.[0];
+  if (arg && arg.type !== 'SpreadElement') return arg;
+}
+
 // Only a direct return after const declarations. Earlier returns, destructured
 // parameters and arbitrary calls inside the predicate stay on the native path.
 function returned(fn: ArrowFunctionExpression, locals?: Set<string>) {
@@ -123,11 +128,28 @@ function positionKey(map: ArrowFunctionExpression, value: Expression) {
   return { index: at, string: !!digits };
 }
 
+function recordFields(value: Extract<Expression, { type: 'ObjectExpression' }>) {
+  const fields = new Map<string, Expression>();
+  for (const prop of value.properties) {
+    if (
+      prop.type !== 'Property' ||
+      prop.kind !== 'init' ||
+      prop.method ||
+      prop.computed ||
+      prop.key.type !== 'Identifier' ||
+      prop.key.name === '__proto__'
+    )
+      return;
+    fields.set(prop.key.name, prop.value);
+  }
+  return fields;
+}
+
 // Array.from creates a fresh dense array. Without a freeze, require that
 // the only read is this filter. Fresh record literals can also skip freezing
 // when callers only see a count or one of their own fields.
 function snapshot(init: Expression, name: string, projection: Projection, env: ModuleBindings) {
-  const frozen = builtin(init, 'Object', 'freeze', 1, env)?.[0];
+  const frozen = frozenValue(init, env);
   const privateRows = env.privateArray(name);
   if (!frozen && !privateRows) return;
   const array = frozen ?? init;
@@ -145,19 +167,8 @@ function snapshot(init: Expression, name: string, projection: Projection, env: M
       : undefined;
   const value = record ?? (privateRows && projection ? row : undefined);
   if (value?.type !== 'ObjectExpression') return;
-  const fields = new Map<string, Expression>();
-  for (const prop of value.properties) {
-    if (
-      prop.type !== 'Property' ||
-      prop.kind !== 'init' ||
-      prop.method ||
-      prop.computed ||
-      prop.key.type !== 'Identifier' ||
-      prop.key.name === '__proto__'
-    )
-      return;
-    fields.set(prop.key.name, prop.value);
-  }
+  const fields = recordFields(value);
+  if (!fields) return;
   if (projection && projection !== 'count' && !fields.has(projection.field)) return;
   const first = value.properties[0];
   const position =
@@ -169,6 +180,77 @@ function snapshot(init: Expression, name: string, projection: Projection, env: M
       ? { field: first.key.name, offset: positionKey(map, first.value) }
       : undefined;
   return { fields, build, position };
+}
+
+// A frozen filter is a dense subset with the same keys. Require both
+// branches to originate from one frozen snapshot, even if the compute
+// result escapes to arbitrary consumers.
+function windowSource(init: Expression, env: ModuleBindings) {
+  if (init.type !== 'CallExpression' || init.optional || init.arguments.length !== 1) return;
+  if (init.callee.type !== 'Identifier') return frozenValue(init, env);
+  if (env.imports.get(init.callee.name) !== 'compute' || env.shadowed(init.callee.name, init.start))
+    return;
+  const [getter] = init.arguments;
+  if (getter.type !== 'ArrowFunctionExpression' || getter.params.length) return;
+  const result = returned(getter);
+  if (!result) return;
+  const conditional = result.type === 'ConditionalExpression' ? result : undefined;
+  const filtered = frozenValue(conditional?.consequent ?? result, env);
+  if (filtered?.type !== 'CallExpression' || filtered.optional || filtered.arguments.length !== 1)
+    return;
+  const [test] = filtered.arguments;
+  if (test.type !== 'ArrowFunctionExpression' || test.async) return;
+  const source = member(filtered.callee, 'filter');
+  if (source?.type !== 'Identifier') return;
+  if (
+    conditional &&
+    (conditional.alternate.type !== 'Identifier' || conditional.alternate.name !== source.name)
+  )
+    return;
+  const rows = env.initializer(source.name, filtered.start);
+  if (rows && rows.end <= init.start) return frozenValue(rows, env);
+}
+
+// A fresh object per index proves identity uniqueness even when its
+// contents change. A field key also needs an immutable, injective value
+// established before any mapper code can write the index.
+export function stableWindowRows(
+  call: CallExpression,
+  field: string,
+  env: ModuleBindings,
+): boolean {
+  const [rows] = call.arguments;
+  if (!env.standardCollections || rows?.type !== 'Identifier') return false;
+  const init = env.initializer(rows.name, call.start);
+  const array = init && windowSource(init, env);
+  const args = array && builtin(array, 'Array', 'from', 2, env);
+  if (!args || args[1].type !== 'ArrowFunctionExpression') return false;
+  const map = args[1];
+  const build = generation(array, args[0], map);
+  if (
+    !build ||
+    !Number.isInteger(build.size) ||
+    build.size < 1 ||
+    build.size > 0xffffffff ||
+    map.params.some((param) => param.type !== 'Identifier')
+  )
+    return false;
+  const row = returned(map);
+  if (!row) return false;
+  const frozen = frozenValue(row, env);
+  const value = frozen ?? row;
+  if (value.type !== 'ObjectExpression') return false;
+  const fields = recordFields(value);
+  if (!fields || fields.size !== value.properties.length) return false;
+  if (!field) return true;
+  const [first] = value.properties;
+  return (
+    !!frozen &&
+    first?.type === 'Property' &&
+    first.key.type === 'Identifier' &&
+    first.key.name === field &&
+    !!positionKey(map, first.value)
+  );
 }
 
 function fieldOf(expr: Argument, row: string) {
@@ -218,7 +300,8 @@ function plan(call: CallExpression, env: ModuleBindings) {
     return;
   const locals = new Set<string>();
   const result = returned(fn, locals);
-  const output = result?.type === 'ConditionalExpression' ? result.consequent : result;
+  const branch = result?.type === 'ConditionalExpression' ? result.consequent : result;
+  const output = branch && env.standardCollections ? (frozenValue(branch, env) ?? branch) : branch;
   const selected = output && selectFilter(output);
   if (!output || !selected) return;
   const { filter, projection } = selected;

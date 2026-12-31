@@ -6,6 +6,8 @@ import type {
   TaggedTemplateExpression,
 } from 'oxc-parser';
 import type { ModuleBindings } from './module-bindings.ts';
+import { stableWindowRows } from './incremental-filter.ts';
+import type { ElementNode } from '@purityjs/compiler';
 
 export interface KeyedRow {
   call: CallExpression;
@@ -281,6 +283,8 @@ export interface WindowHost {
   height?: number;
   // Rows before overscan, a root length property or a compiled viewport calculation.
   visible?: number | string | { expression: string };
+  infer?: (row: ElementNode) => Pick<WindowHost, 'height' | 'visible'> | undefined;
+  stable?: boolean;
 }
 
 export function keyedSelections(
@@ -309,7 +313,9 @@ export function keyedSelections(
     if (!renderer || shadowed('html', renderer.template.start)) continue;
     const host = windowHosts?.get(call.start);
     if (host && call.arguments.length === 3 && imports.get(call.callee.name) === 'each') {
-      windows.set(renderer.template.start, { callee: call.callee, ...host });
+      const infer =
+        host.infer && stableWindowRows(call, renderer.field, bindings) ? host.infer : undefined;
+      windows.set(renderer.template.start, { callee: call.callee, ...host, infer });
     }
     if (!select) continue;
     const row = matchRow(call, renderer);

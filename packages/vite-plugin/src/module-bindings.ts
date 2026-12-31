@@ -77,6 +77,7 @@ export function analyzeBindings(
     helpers.has('html');
   const text = slots.length > 0 && helpers.has('html');
   const filters = incrementalFilter && helpers.has('compute');
+  const collections = filters || windowed;
   if (
     !filters &&
     !text &&
@@ -142,6 +143,10 @@ export function analyzeBindings(
   const mentions = new Map<string, number>();
   const declarations = incrementalFilter === 'indexed' ? new Map<Expression, number>() : undefined;
   let customBuiltins = false;
+  // Only direct Array.from and Object.freeze references establish a
+  // snapshot. Aliases can replace either method through another name.
+  const directCollections = collections ? new Set<number>() : undefined;
+  let standardCollections = true;
   let importedString = false;
   let unsupported = false;
   // Unaccounted references disqualify a state or writable function,
@@ -159,6 +164,12 @@ export function analyzeBindings(
       if (text) locate(id);
       if (filters) mentions.set(id.name, (mentions.get(id.name) ?? 0) + 1);
       if (id.name === 'eval') dynamic = true;
+      if (
+        directCollections &&
+        (id.name === 'globalThis' ||
+          ((id.name === 'Object' || id.name === 'Array') && !directCollections.has(id.start)))
+      )
+        standardCollections = false;
       if (!localState && !children) return;
       if (!safe.has(id.start)) escaped.add(id.name);
     },
@@ -216,7 +227,7 @@ export function analyzeBindings(
     ImportDeclaration(node) {
       if (node.specifiers.some((spec) => spec.local.name === 'String')) importedString = true;
       if (
-        filters &&
+        collections &&
         node.specifiers.some(({ local }) => local.name === 'Object' || local.name === 'Array')
       )
         customBuiltins = true;
@@ -224,7 +235,7 @@ export function analyzeBindings(
     AssignmentExpression({ left }) {
       // A local replacement of a collection intrinsic invalidates the proof
       // even if the module restores the original method before filtering.
-      if (!filters) return;
+      if (!collections) return;
       let target = left;
       while (target.type === 'MemberExpression') {
         if (
@@ -261,7 +272,19 @@ export function analyzeBindings(
       }
     },
     CallExpression(call) {
-      if (filters && call.callee.type === 'MemberExpression') locate(call);
+      if (collections && call.callee.type === 'MemberExpression') {
+        locate(call);
+        const { object, property, computed } = call.callee;
+        if (
+          directCollections &&
+          !computed &&
+          object.type === 'Identifier' &&
+          property.type === 'Identifier' &&
+          ((object.name === 'Object' && property.name === 'freeze') ||
+            (object.name === 'Array' && property.name === 'from'))
+        )
+          directCollections.add(object.start);
+      }
       if (call.callee.type !== 'Identifier' || call.optional) return;
       locate(call);
       if (localState || children) safe.add(call.callee.start);
@@ -393,6 +416,7 @@ export function analyzeBindings(
   return {
     imports,
     computes: customBuiltins ? [] : computes,
+    standardCollections: !!directCollections && !dynamic && !customBuiltins && standardCollections,
     privateArray: (name: string) => !dynamic && mentions.get(name) === 2,
     adaptive: incrementalFilter === 'adaptive' && !dynamic && !mentions.has('globalThis'),
     // A companion declarator must stay private and generated built-ins

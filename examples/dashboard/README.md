@@ -76,14 +76,17 @@ Both builds settled at 15 rows in a 1280 × 800 Chromium viewport. This saves
 18 row initializations without changing the search results or total count
 (SV2-008, SV2-015).
 
-To compare with `72a92d4`, alternate production builds on fresh pages and
-count `tr[data-order]` immediately after the entry script forces layout.
-Count again before typing, after the scrollport has been measured. The
-initial scripts grew from 12,692 to 12,708 bytes gzip. Across 11 pairs
-per workload, median time through first layout fell from 220.7 to 164.6 ms
-on the pages used for typing `darwin` and rose from 255.3 to 369.5 ms on
-separate pages used for `40001`. Both measurements precede any input.
-Elapsed time varied under load, so use the row counts for regression tests.
+Compare `72a92d4` and `489ed82` with the same Vite+ Core 8.4.5000 build.
+Count `tr[data-order]` after forcing layout at the end of the entry script,
+then again before typing, once the scrollport has been measured. Initial
+scripts measured 12,629 and 12,630 bytes gzip respectively.
+
+After one warm-up pair, 11 alternating pairs of fresh pages per workload
+gave median times through first layout of 182.9 and 166.6 ms on pages used
+for typing `darwin` and 168.4 and 153.9 ms on separate pages used for
+`40001`. Both measurements precede any input. Typing and erasing `darwin`
+took 50.4 and 50.8 ms for 12 inputs. Concurrent work reversed the layout
+timing trend in a separate run. Use the row counts for regression tests.
 
 #### Adaptive search index
 

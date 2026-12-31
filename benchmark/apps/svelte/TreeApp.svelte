@@ -80,21 +80,56 @@ function toggleFirst() {
 }
 </script>
 
-<div id="main"><div class="container">
-  <div class="jumbotron"><div class="row">
-    <div class="col-md-6"><h1>Svelte (Tree)</h1></div>
-    <div class="col-md-6"><div class="row">
-      <div class="col-sm-6 smallpad"><button type="button" class="btn btn-primary btn-block" id="expand-all" onclick={expandAll}>Expand All</button></div>
-      <div class="col-sm-6 smallpad"><button type="button" class="btn btn-primary btn-block" id="collapse-all" onclick={collapseAll}>Collapse All</button></div>
-      <div class="col-sm-6 smallpad"><button type="button" class="btn btn-primary btn-block" id="toggle-first" onclick={toggleFirst}>Toggle First</button></div>
-    </div></div>
-  </div></div>
-  <div id="container">
-    {#each visible as node (node.id)}
-      <div class="tree-node" style="padding-left: {node.depth * 20}px">
-        <span class="toggle">{node.hasChildren ? (node.expanded ? '\u25BC' : '\u25B6') : '\u00A0\u00A0'}</span>
-        <span class="label">{node.label}</span>
+<div id="main">
+  <div class="container">
+    <div class="jumbotron">
+      <div class="row">
+        <div class="col-md-6"><h1>Svelte (Tree)</h1></div>
+        <div class="col-md-6">
+          <div class="row">
+            <div class="col-sm-6 smallpad">
+              <button
+                type="button"
+                class="btn btn-primary btn-block"
+                id="expand-all"
+                onclick={expandAll}
+              >
+                Expand All
+              </button>
+            </div>
+            <div class="col-sm-6 smallpad">
+              <button
+                type="button"
+                class="btn btn-primary btn-block"
+                id="collapse-all"
+                onclick={collapseAll}
+              >
+                Collapse All
+              </button>
+            </div>
+            <div class="col-sm-6 smallpad">
+              <button
+                type="button"
+                class="btn btn-primary btn-block"
+                id="toggle-first"
+                onclick={toggleFirst}
+              >
+                Toggle First
+              </button>
+            </div>
+          </div>
+        </div>
       </div>
-    {/each}
+    </div>
+    <div id="container">
+      {#each visible as node (node.id)}
+        <div class="tree-node" style="padding-left: {node.depth * 20}px">
+          <span class="toggle">
+            {node.hasChildren ? (node.expanded ? '\u25BC' : '\u25B6') : '\u00A0\u00A0'}
+          </span>
+          <span class="label">{node.label}</span>
+        </div>
+      {/each}
+    </div>
   </div>
-</div></div>
+</div>

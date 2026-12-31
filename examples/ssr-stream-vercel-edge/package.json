@@ -19,6 +19,6 @@
     "@vercel/build-utils": "^15.7.0",
     "@vercel/node": "^34.0.0",
     "vercel": "^68.0.0",
-    "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001"
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.5000"
   }
 }

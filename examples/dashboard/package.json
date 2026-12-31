@@ -15,6 +15,6 @@
     "@purityjs/vite-plugin": "*"
   },
   "devDependencies": {
-    "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001"
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.5000"
   }
 }

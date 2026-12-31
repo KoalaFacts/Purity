@@ -34,25 +34,90 @@ function readAll() {
 }
 </script>
 
-<div id="main"><div class="container">
-  <div class="jumbotron"><div class="row">
-    <div class="col-md-6"><h1>Svelte (Binding)</h1></div>
-    <div class="col-md-6"><div class="row">
-      <div class="col-sm-6 smallpad"><button type="button" class="btn btn-primary btn-block" id="create-100" onclick={() => createFields(100)}>Create 100 Fields</button></div>
-      <div class="col-sm-6 smallpad"><button type="button" class="btn btn-primary btn-block" id="create-1000" onclick={() => createFields(1000)}>Create 1000 Fields</button></div>
-      <div class="col-sm-6 smallpad"><button type="button" class="btn btn-primary btn-block" id="update-all" onclick={updateAll}>Update All</button></div>
-      <div class="col-sm-6 smallpad"><button type="button" class="btn btn-primary btn-block" id="clear-all" onclick={clearAll}>Clear All</button></div>
-      <div class="col-sm-6 smallpad"><button type="button" class="btn btn-primary btn-block" id="read-all" onclick={readAll}>Read All</button></div>
-      <button type="button" id="create-10" style="display:none" onclick={() => createFields(10)}>Create 10 Fields</button>
-      <button type="button" id="create-10k" style="display:none" onclick={() => createFields(10000)}>Create 10000 Fields</button>
-    </div></div>
-  </div></div>
-  <div id="result">{result}</div>
-  <div id="container">
-    {#each fields as field (field.id)}
-      <div>
-        <label>Field {field.id}: <input bind:value={field.value} /></label>
+<div id="main">
+  <div class="container">
+    <div class="jumbotron">
+      <div class="row">
+        <div class="col-md-6"><h1>Svelte (Binding)</h1></div>
+        <div class="col-md-6">
+          <div class="row">
+            <div class="col-sm-6 smallpad">
+              <button
+                type="button"
+                class="btn btn-primary btn-block"
+                id="create-100"
+                onclick={() => createFields(100)}
+              >
+                Create 100 Fields
+              </button>
+            </div>
+            <div class="col-sm-6 smallpad">
+              <button
+                type="button"
+                class="btn btn-primary btn-block"
+                id="create-1000"
+                onclick={() => createFields(1000)}
+              >
+                Create 1000 Fields
+              </button>
+            </div>
+            <div class="col-sm-6 smallpad">
+              <button
+                type="button"
+                class="btn btn-primary btn-block"
+                id="update-all"
+                onclick={updateAll}
+              >
+                Update All
+              </button>
+            </div>
+            <div class="col-sm-6 smallpad">
+              <button
+                type="button"
+                class="btn btn-primary btn-block"
+                id="clear-all"
+                onclick={clearAll}
+              >
+                Clear All
+              </button>
+            </div>
+            <div class="col-sm-6 smallpad">
+              <button
+                type="button"
+                class="btn btn-primary btn-block"
+                id="read-all"
+                onclick={readAll}
+              >
+                Read All
+              </button>
+            </div>
+            <button
+              type="button"
+              id="create-10"
+              style="display:none"
+              onclick={() => createFields(10)}
+            >
+              Create 10 Fields
+            </button>
+            <button
+              type="button"
+              id="create-10k"
+              style="display:none"
+              onclick={() => createFields(10000)}
+            >
+              Create 10000 Fields
+            </button>
+          </div>
+        </div>
       </div>
-    {/each}
+    </div>
+    <div id="result">{result}</div>
+    <div id="container">
+      {#each fields as field (field.id)}
+        <div>
+          <label>Field {field.id}: <input bind:value={field.value} /></label>
+        </div>
+      {/each}
+    </div>
   </div>
-</div></div>
+</div>

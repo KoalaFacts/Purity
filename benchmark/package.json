@@ -37,6 +37,6 @@
     "axe-core": "4.14.1",
     "playwright": "^1.65.1",
     "tsx": "^4.23.15",
-    "vite": "npm:@voidzero-dev/vite-plus-core@8.3.8001"
+    "vite": "npm:@voidzero-dev/vite-plus-core@8.4.5000"
   }
 }

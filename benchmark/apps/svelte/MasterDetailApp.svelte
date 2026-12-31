@@ -91,39 +91,96 @@ function cycle10() {
 }
 </script>
 
-<div id="main"><div class="container">
-  <div class="jumbotron"><div class="row">
-    <div class="col-md-6"><h1>Svelte (Master-Detail)</h1></div>
-    <div class="col-md-6"><div class="row">
-      <div class="col-sm-6 smallpad"><button type="button" class="btn btn-primary btn-block" id="populate" onclick={populate}>Load 100 Persons</button></div>
-      <div class="col-sm-6 smallpad"><button type="button" class="btn btn-primary btn-block" id="select-first" onclick={selectFirst}>Select First</button></div>
-      <div class="col-sm-6 smallpad"><button type="button" class="btn btn-primary btn-block" id="select-last" onclick={selectLast}>Select Last</button></div>
-      <div class="col-sm-6 smallpad"><button type="button" class="btn btn-primary btn-block" id="select-none" onclick={selectNone}>Deselect</button></div>
-      <div class="col-sm-6 smallpad"><button type="button" class="btn btn-primary btn-block" id="cycle-10" onclick={cycle10}>Cycle 10</button></div>
-    </div></div>
-  </div></div>
-  <div style="display:flex">
-    <div id="list-panel" style="flex:1" role="listbox">
-      {#each persons as person (person.id)}
-        <!-- svelte-ignore a11y_no_static_element_interactions -->
-        <div class="list-item" style="padding: 4px 8px; cursor: pointer"
-             class:selected={person.id === selectedId}
-             role="option" aria-selected={person.id === selectedId}
-             tabindex="0"
-             onclick={() => selectedId = person.id}
-             onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') selectedId = person.id; }}>
-          {person.name}
+<div id="main">
+  <div class="container">
+    <div class="jumbotron">
+      <div class="row">
+        <div class="col-md-6"><h1>Svelte (Master-Detail)</h1></div>
+        <div class="col-md-6">
+          <div class="row">
+            <div class="col-sm-6 smallpad">
+              <button
+                type="button"
+                class="btn btn-primary btn-block"
+                id="populate"
+                onclick={populate}
+              >
+                Load 100 Persons
+              </button>
+            </div>
+            <div class="col-sm-6 smallpad">
+              <button
+                type="button"
+                class="btn btn-primary btn-block"
+                id="select-first"
+                onclick={selectFirst}
+              >
+                Select First
+              </button>
+            </div>
+            <div class="col-sm-6 smallpad">
+              <button
+                type="button"
+                class="btn btn-primary btn-block"
+                id="select-last"
+                onclick={selectLast}
+              >
+                Select Last
+              </button>
+            </div>
+            <div class="col-sm-6 smallpad">
+              <button
+                type="button"
+                class="btn btn-primary btn-block"
+                id="select-none"
+                onclick={selectNone}
+              >
+                Deselect
+              </button>
+            </div>
+            <div class="col-sm-6 smallpad">
+              <button
+                type="button"
+                class="btn btn-primary btn-block"
+                id="cycle-10"
+                onclick={cycle10}
+              >
+                Cycle 10
+              </button>
+            </div>
+          </div>
         </div>
-      {/each}
+      </div>
     </div>
-    <div id="detail-panel" style="flex:1">
-      {#if selectedPerson}
-        <div class="detail">
-          <h2>{selectedPerson.name}</h2>
-          <p><strong>Email:</strong> {selectedPerson.email}</p>
-          <p><strong>Bio:</strong> {selectedPerson.bio}</p>
-        </div>
-      {/if}
+    <div style="display:flex">
+      <div id="list-panel" style="flex:1" role="listbox">
+        {#each persons as person (person.id)}
+          <!-- svelte-ignore a11y_no_static_element_interactions -->
+          <div
+            class="list-item"
+            style="padding: 4px 8px; cursor: pointer"
+            class:selected={person.id === selectedId}
+            role="option"
+            aria-selected={person.id === selectedId}
+            tabindex="0"
+            onclick={() => (selectedId = person.id)}
+            onkeydown={(e) => {
+              if (e.key === 'Enter' || e.key === ' ') selectedId = person.id;
+            }}
+          >
+            {person.name}
+          </div>
+        {/each}
+      </div>
+      <div id="detail-panel" style="flex:1">
+        {#if selectedPerson}
+          <div class="detail">
+            <h2>{selectedPerson.name}</h2>
+            <p><strong>Email:</strong> {selectedPerson.email}</p>
+            <p><strong>Bio:</strong> {selectedPerson.bio}</p>
+          </div>
+        {/if}
+      </div>
     </div>
   </div>
-</div></div>
+</div>

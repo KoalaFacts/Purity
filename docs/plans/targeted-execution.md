@@ -277,7 +277,9 @@ Chromium 159.0.8154.6 medians cover nine alternating pairs after one warmup pair
 
 ## 13. Bound first-mount work for fixed rows
 
-**SV2-008, SV2-015.** With both windowing opt-ins, a static `data-purity-row-height="32"` promises a constant 32 px stride and globally unique, stable keys. [The compiler](../../packages/vite-plugin/src/index.ts) links a fixed-height renderer. It slices the dense source array before reading keys and calculates offsets arithmetically. The initial window covers at most 40 rows. Subsequent work scales with the visible rows and overscan. Preparing or filtering application data can still take linear time. Measured lists retain full duplicate handling and variable heights.
+**SV2-008, SV2-015.** With both windowing opt-ins, a static `data-purity-row-height="32"` promises a constant 32 px stride and globally unique, stable keys. [The compiler](../../packages/vite-plugin/src/index.ts) links a fixed-height renderer. It slices the dense source array before reading keys and calculates offsets arithmetically.
+
+Before the scrollport is available, the renderer divides a 1,280 px estimate by the declared stride and rounds up. It requests between 8 and 40 rows, limited by the data length. The first viewport measurement can expand or shrink this range. Subsequent work scales with the visible rows and overscan. Preparing or filtering application data can still take linear time. Measured lists retain full duplicate handling and variable heights.
 
 Run `node benchmark/tools/windowed-rows.ts --measure` after building the packages. The same 10,000-row fixture now rotates three modes for nine trials after warmup. Chromium 159.0.8154.6 medians include reactive flush and layout, excluding data preparation and paint. ID reads include binding reads and two animation frames. A jump goes directly to the bottom. Refill follows clear without an intervening frame.
 

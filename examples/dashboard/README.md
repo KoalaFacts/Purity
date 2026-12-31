@@ -68,6 +68,23 @@ Each frame starts a synthetic click and checks the highlighted row and
 details. Timing includes the reactive flush and layout, excludes paint and
 has no pass threshold.
 
+#### Fixed-height startup
+
+The dispatch desk has 10,000 orders with a 60 px row stride. Before the
+scrollport is measured, the renderer now creates 22 row views instead of 40.
+Both builds settled at 15 rows in a 1280 × 800 Chromium viewport. This saves
+18 row initializations without changing the search results or total count
+(SV2-008, SV2-015).
+
+For a local comparison against `72a92d4`, alternate production builds on
+fresh pages, pause the simulated feed and force layout after mounting. After
+one warm-up pair, the median of 11 pairs fell from 195.0 to 153.4 ms on
+pages used for the `darwin` typing and erasing sequence. The first input
+took 12.6 and 12.0 ms respectively. On separate pages for a single `40001`
+query, first layout took 180.7 and 135.9 ms. Initial JavaScript grew from
+12,692 to 12,712 bytes gzip. These timings describe one machine. The
+repeatable saving is the number of provisional views.
+
 #### Adaptive search index
 
 Parcelroom keeps the default incremental filter. Try [adaptive indexing](../../packages/vite-plugin/README.md#index-on-demand)

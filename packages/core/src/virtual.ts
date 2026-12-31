@@ -39,6 +39,7 @@ interface EachWindowRange {
 const EACH_WINDOW_INITIAL_ROWS = 40;
 const EACH_WINDOW_OVERSCAN = 8;
 const EACH_WINDOW_ESTIMATED_ROW_HEIGHT = 32;
+const EACH_WINDOW_INITIAL_HEIGHT = EACH_WINDOW_INITIAL_ROWS * EACH_WINDOW_ESTIMATED_ROW_HEIGHT;
 
 interface EachWindowSpacers {
   top: HTMLElement;
@@ -285,7 +286,7 @@ function getEachWindowRange(
   const element = 'nodeType' in viewport;
   const height = element
     ? viewport.clientHeight
-    : viewport.innerHeight || EACH_WINDOW_INITIAL_ROWS * EACH_WINDOW_ESTIMATED_ROW_HEIGHT;
+    : viewport.innerHeight || EACH_WINDOW_INITIAL_HEIGHT;
 
   // Preserve a usable window while the data is empty. Clamping its end to
   // zero would render only spacers until the next animation frame.
@@ -475,7 +476,13 @@ function createEachWindowController<T>(
   spacers: EachWindowSpacers,
   heights: WindowHeights,
 ): void {
-  const range = state<EachWindowRange>({ start: 0, end: EACH_WINDOW_INITIAL_ROWS });
+  // The fragment has no viewport yet. Tall fixed rows cover the same
+  // provisional height with fewer views. Measured lists start at 32 px.
+  const end = Math.min(
+    EACH_WINDOW_INITIAL_ROWS,
+    Math.max(EACH_WINDOW_OVERSCAN, Math.ceil(EACH_WINDOW_INITIAL_HEIGHT / heights.estimate)),
+  );
+  const range = state<EachWindowRange>({ start: 0, end });
   const snapshot = state<WindowData<T>>({ items: [] });
   let notifyRowsChanged: (() => void) | undefined;
 

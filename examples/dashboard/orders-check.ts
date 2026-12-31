@@ -262,6 +262,32 @@ try {
       const expected = [String(stage), ['Queued', 'Packing', 'In transit', 'Delivered'][stage]];
       assert.deepEqual(after.badges, [expected, expected]);
       assert.equal(after.draft, draft);
+      // At 52dvh the first viewport is just over a whole-row boundary,
+      // but clientHeight rounds down. The next pixel rounds up.
+      await page.addInitScript(() => {
+        const retired: Node[] = [];
+        new MutationObserver((records) => {
+          for (const { removedNodes } of records)
+            for (const node of removedNodes)
+              if (node instanceof Element && node.matches('tr[data-order]')) retired.push(node);
+        }).observe(document, { subtree: true, childList: true });
+        Object.assign(window, { retired });
+      });
+      for (const height of [656, 657]) {
+        await page.setViewportSize({ width: 390, height });
+        await page.goto(`${origin}${base}orders.html`);
+        await order(50000).waitFor();
+        const capacity = await viewport.evaluate((el) =>
+          Math.ceil(
+            (el.clientHeight - el.querySelector('thead')!.getBoundingClientRect().height) / 60,
+          ),
+        );
+        assert.equal(await rows.count(), capacity + 8);
+        assert.equal(
+          await page.evaluate(() => (window as Window & { retired: Node[] }).retired.length),
+          0,
+        );
+      }
       assert.deepEqual(errors, []);
       console.log({ engine, mounted, jsGzip, selectMs });
     } finally {

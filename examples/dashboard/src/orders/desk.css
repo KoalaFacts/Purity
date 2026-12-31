@@ -7,7 +7,8 @@
 :root {
   --orders-viewport: clamp(400px, calc(100dvh - 345px), 850px);
   --orders-head: 41px;
-  --orders-body: calc(var(--orders-viewport) - var(--orders-head));
+  /* Match the integer clientHeight used for the first attached range. */
+  --orders-body: calc(round(nearest, var(--orders-viewport), 1px) - var(--orders-head));
   font:
     15px/1.45 'Segoe UI',
     system-ui,

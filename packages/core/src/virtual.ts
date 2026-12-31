@@ -56,6 +56,7 @@ interface WindowHeights {
   length: number;
   start: number;
   estimate: number;
+  visible?: number;
   rebuild<T>(input: T[], getKey: (item: T, index: number) => unknown): WindowData<T>;
   prefix(count: number): number;
   indexAt(offset: number): number;
@@ -470,10 +471,11 @@ function createEachWindowController<T>(
   spacers: EachWindowSpacers,
   heights: WindowHeights,
 ): void {
-  // The fragment has no viewport yet. Tall fixed rows cover the same
-  // provisional height with fewer views. Measured lists start at 32 px.
+  // A compiled viewport can only reduce the detached window. Always check
+  // the actual range on attach because style and scroll position can differ.
   const end = Math.min(
     EACH_WINDOW_INITIAL_ROWS,
+    heights.visible ? heights.visible + EACH_WINDOW_OVERSCAN : EACH_WINDOW_INITIAL_ROWS,
     Math.max(EACH_WINDOW_OVERSCAN, Math.ceil(EACH_WINDOW_INITIAL_HEIGHT / heights.estimate)),
   );
   const range = state<EachWindowRange>({ start: 0, end });
@@ -547,12 +549,17 @@ const virtualHydrationAdapter = /* @__PURE__ */ windowAdapter(() => new EachWind
 
 /** @internal Strict client AOT. Dense arrays with stable unique keys and a
  * constant row stride need neither a full key pass nor row measurements. */
-export function fixedEach(height: number, host?: 'ul' | 'tbody'): typeof virtualEach {
+export function fixedEach(
+  height: number,
+  host?: 'ul' | 'tbody',
+  visible?: number,
+): typeof virtualEach {
   const adapter = windowAdapter(
     () => ({
       length: 0,
       start: 0,
       estimate: height,
+      visible,
       rebuild(items) {
         this.length = items.length;
         return { items };

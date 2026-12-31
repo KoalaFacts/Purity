@@ -198,7 +198,7 @@ class EachWindowHeightIndex {
       let total = 0;
       for (const measuredHeight of this.#measured.values()) total += measuredHeight;
       const nextEstimate = total / this.#measured.size;
-      if (Math.abs(nextEstimate - this.estimate) >= 0.5) {
+      if (nextEstimate !== this.estimate) {
         this.estimate = nextEstimate;
         this.#tree = undefined;
         return true;
@@ -242,20 +242,20 @@ class EachWindowHeightIndex {
       uniform = !i || uniform === height ? height : 0;
       if (this.measure(this.start + i, height)) changed = true;
     }
-    // A stylesheet can resize the entire sample. Do not extrapolate a
-    // single expanded record (including a one-result filter) to all rows.
-    if (changed) {
-      if (
-        !this.#snapshot &&
-        entries.length >= EACH_WINDOW_OVERSCAN &&
-        uniform >= 1 &&
-        uniform !== this.estimate
-      ) {
-        this.estimate = uniform;
-        this.#measured.clear();
-        this.#tree = undefined;
-      } else if (!this.#tree) this.#rebuildTree();
+    // Even a fraction of a pixel per row compounds across the list.
+    // Require a full buffer of equal measurements before extrapolating.
+    if (
+      (!this.#snapshot || !this.#tree) &&
+      entries.length >= EACH_WINDOW_OVERSCAN &&
+      uniform >= 1 &&
+      uniform !== this.estimate
+    ) {
+      this.estimate = uniform;
+      this.#measured.clear();
+      this.#tree = undefined;
+      return true;
     }
+    if (changed && !this.#tree) this.#rebuildTree();
     return changed;
   }
 }

@@ -276,8 +276,39 @@ try {
       assert.equal(mounted.created, 18);
       assert.equal(mounted.created, mounted.retained);
     } else assert(count >= 2, 'Measured control should catch a second layout');
+    if (variant === measured || variant === inferred) {
+      // A fraction of a pixel on every row can put the requested item
+      // outside the entire buffered range halfway down a long list.
+      style = '[data-row] {height:32.25px !important}';
+      await page.goto('https://purity.test/');
+      await page.evaluate((infer) => {
+        const root = document.createElement('main');
+        document.body.append(root);
+        if (infer) window.inferredRows(root);
+        else window.windowedRows(root, 10_000).mount();
+      }, variant === inferred);
+      const port = page.locator('[data-purity-window]');
+      await page.waitForFunction(() => document.querySelectorAll('[data-row]').length === 18);
+      assert.equal(await port.evaluate((el) => el.scrollHeight), 322500);
+      await port.evaluate((el) => {
+        el.scrollTop = 5000 * 32.25;
+      });
+      await page.waitForFunction(() => document.querySelector('[data-row="5000"]'));
+      assert.equal(
+        await port.evaluate((el) => el.querySelector('[data-row]')?.getAttribute('data-row')),
+        '4992',
+      );
+      await port.evaluate((el) => {
+        el.scrollTop = 0;
+      });
+      await page.waitForFunction(() => document.querySelector('[data-row="0"]'));
+      await page.locator('style').evaluate((el) => el.remove());
+    }
     if (variant === inferred) {
       const port = page.locator('[data-purity-window]');
+      await page.waitForFunction(
+        () => document.querySelector('[data-purity-window]')?.scrollHeight === 320000,
+      );
       assert.equal(await port.getAttribute('data-purity-row-height'), null);
       assert.deepEqual(
         await port.evaluate((el) => [el.clientHeight, el.scrollHeight]),
@@ -296,6 +327,12 @@ try {
       const taller = await page.addStyleTag({ content: '[data-row] {height:40px !important}' });
       await page.waitForFunction(() => document.querySelectorAll('[data-row]').length === 16);
       assert.equal(await port.evaluate((el) => el.scrollHeight), 400000);
+      await taller.evaluate((el) => {
+        el.textContent = '[data-row] {height:40.25px !important}';
+      });
+      await page.waitForFunction(
+        () => document.querySelector('[data-purity-window]')?.scrollHeight === 402500,
+      );
       await taller.evaluate((el) => el.remove());
       await page.waitForFunction(() => document.querySelectorAll('[data-row]').length === 18);
       assert.equal(await port.evaluate((el) => el.scrollHeight), 320000);

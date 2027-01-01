@@ -2,7 +2,7 @@
 import { describe, expect, it, vi } from 'vite-plus/test';
 import { each, hydrate, list, mount, state, when } from '@purityjs/core';
 import { fixedEach, stableEach, virtualEach } from '@purityjs/core/virtual';
-import { compute } from '@purityjs/signals';
+import { addDisposer, compute } from '@purityjs/signals';
 import {
   enterHydration,
   exitHydration,
@@ -142,7 +142,7 @@ describe('AOT output runs correctly under jsdom', () => {
         'title=${() => item().label}>' + (clone ? '<span>' + contents + '</span>' : contents),
       ).replace('stage: state(1)', 'label: `<b>${id}</b>`, flag: id === 1, empty: null');
       const code = windowCompiler.transform(source, 'app.ts')!.code;
-      expect(code).toContain('__purity_slide__,1)');
+      expect(code).toContain('__purity_slide__,3)');
       expect(code).not.toContain('__purity_watch__');
       const { make } = evalAot(source, windowCompiler);
       const expose = vi.fn();
@@ -278,6 +278,90 @@ describe('AOT output runs correctly under jsdom', () => {
     rows[1].stage(9);
     await Promise.resolve();
     expect(read).not.toHaveBeenCalled();
+  });
+
+  it('keeps a literal cloned row attached to its key across a clear and refill', async () => {
+    const source = stableSource('><strong>Ready</strong>').replace(
+      ' data-id=${() => String(item().id)}',
+      '',
+    );
+    expect(windowCompiler.transform(source, 'app.ts')!.code).toContain('__purity_slide__,3)');
+    const { make } = evalAot(source, windowCompiler);
+    const expose = vi.fn(),
+      host = document.createElement('main');
+    const app = mount(() => make(expose), host);
+    const [[, first]] = expose.mock.calls;
+    const rows = () => host.querySelectorAll('strong');
+    try {
+      expect(rows()).toHaveLength(5);
+      const retained = rows()[2];
+      first(2);
+      await vi.waitFor(() => expect(rows()).toHaveLength(3));
+      expect(rows()[0]).toBe(retained);
+      first(5);
+      await vi.waitFor(() => expect(rows()).toHaveLength(0));
+      first(0);
+      await vi.waitFor(() => expect(rows()).toHaveLength(5));
+      expect(rows()[2]).not.toBe(retained);
+    } finally {
+      app.unmount();
+    }
+    expect(host.childNodes).toHaveLength(0);
+  });
+
+  it('rolls back an interrupted display-only mount and can render again', () => {
+    const source = stableSource('>${() => item().id}');
+    expect(windowCompiler.transform(source, 'app.ts')!.code).toContain('__purity_slide__,3)');
+    const { make } = evalAot(source, windowCompiler);
+    const host = document.createElement('main');
+    const create = document.createTextNode.bind(document);
+    const fail = vi.spyOn(document, 'createTextNode').mockImplementation((text) => {
+      if (String(text) === '2') throw Error('third text node');
+      return create(text);
+    });
+    try {
+      expect(() => mount(() => make(vi.fn()), host)).toThrow('third text node');
+      expect(host.childNodes).toHaveLength(0);
+    } finally {
+      fail.mockRestore();
+    }
+    const app = mount(() => make(vi.fn()), host);
+    try {
+      expect(host.textContent).toBe('01234');
+    } finally {
+      app.unmount();
+    }
+  });
+
+  it('owns cleanup from immediate row setup through filtering and unmount', async () => {
+    const source = stableSource('>${read(item().id)}').replace(
+      '${() => String(item().id)}',
+      '"id"',
+    );
+    const code = windowCompiler.transform(source, 'app.ts')!.code;
+    expect(code).toContain('__purity_slide__,1)');
+    const { make } = evalAot(source, windowCompiler);
+    const expose = vi.fn(),
+      host = document.createElement('main');
+    const released: number[] = [];
+    const app = mount(
+      () =>
+        make(expose, (id: number) => {
+          addDisposer(() => released.push(id));
+          return String(id);
+        }),
+      host,
+    );
+    const [[, first]] = expose.mock.calls;
+    try {
+      expect(released).toEqual([]);
+      first(2);
+      await vi.waitFor(() => expect(released).toEqual([0, 1]));
+      expect(host.textContent).toBe('234');
+    } finally {
+      app.unmount();
+    }
+    expect(released).toEqual([0, 1, 2, 3, 4]);
   });
 
   it('rolls back earlier rows and the failing watch if a direct read throws', async () => {

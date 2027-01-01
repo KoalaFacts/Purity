@@ -35,13 +35,7 @@ import { KernelLinker, planBindings } from './execution.ts';
 import { refineFilters } from './incremental-filter.ts';
 import { keyedSelections, type KeyedList, type KeyedRow, type WindowHost } from './keyed-class.ts';
 import { analyzeBindings, type FilterMode, type ModuleBindings } from './module-bindings.ts';
-import {
-  bindingTarget,
-  displayReads,
-  foldStaticBindings,
-  getterKind,
-  type FrozenFields,
-} from './static-bindings.ts';
+import { bindingTarget, displayReads, foldStaticBindings, getterKind } from './static-bindings.ts';
 import { readWindowStyles, rowStride, windowCapacity, type WindowStyles } from './window-styles.ts';
 import { windowSlide } from './window-slide.ts';
 import { windowInstance } from './window-instance.ts';
@@ -1381,7 +1375,10 @@ interface CompileContext {
 interface HtmlTemplateNode {
   instance?: ModuleBindings;
   row?: ArrowFunctionExpression;
-  fields?: FrozenFields;
+  display?: {
+    folded: ReturnType<typeof foldStaticBindings>;
+    reads: ReturnType<typeof displayReads>;
+  };
   selection?: KeyedRow & { update: string };
   prepared?: { ast: FragmentNode } | { error: unknown };
   start: number;
@@ -1690,12 +1687,20 @@ function directRow(render: ArrowFunctionExpression, edits: RenderNode[]) {
   return current ? 2 : 1;
 }
 
+function canInline(bindings: ModuleBindings, node: HtmlTemplateNode, prefix: string) {
+  return (
+    prefix === '__purity' &&
+    !['document', 'String', 'Array', 'Object'].some((name) => bindings.shadowed(name, node.start))
+  );
+}
+
 function indexLists(
   bindings: ModuleBindings,
   nodes: HtmlTemplateNode[],
-  hosts?: ReadonlyMap<number, WindowHost>,
-  directRows = false,
+  hosts: ReadonlyMap<number, WindowHost> | undefined,
+  ctx: CompileContext,
 ): RenderNode[] {
+  const directRows = !ctx.execution && ctx.strictAot && !ctx.ssr && !ctx.hydratable;
   const { rows, lists, windows } = keyedSelections(bindings, hosts);
   const extra: RenderNode[] = [];
   const directHosts = new Set<number>();
@@ -1715,6 +1720,14 @@ function indexLists(
         root.attributes.some((attr) => attr.name.toLowerCase() === 'is')
       )
         continue;
+      const update = candidate && selectionUpdate(root.attributes, candidate);
+      if (candidate && update) {
+        // A proven direct return and a property-only key contain no other templates
+        // after this tag. Own the tail so nested each() calls still use one edit.
+        candidate.keyText = candidate.keyText?.filter((slot) => ownsText(root, slot));
+        node.selection = { ...candidate, update };
+        node.end = candidate.call.end;
+      }
       if (viewport && root.tag === viewport.tag) {
         // Replacing only the identifier preserves generics, nested templates,
         // and the indexed selection callback appended to the same call.
@@ -1723,8 +1736,32 @@ function indexLists(
         if (direct) {
           node.instance = bindings;
           node.row = viewport.render;
-          node.fields = viewport.fields;
           directHosts.add(viewport.callee.start);
+          // The window call precedes its row in the output. Plan once here
+          // so the lifecycle and the emitted DOM writes use the same proof.
+          const [item] = viewport.render.params;
+          if (
+            direct === 1 &&
+            !node.selection &&
+            viewport.fields &&
+            item.type === 'Identifier' &&
+            !item.name.startsWith('_') &&
+            canInline(bindings, node, ctx.prefix)
+          ) {
+            const { expressions } = node.quasi;
+            const folded = foldStaticBindings(ast, expressions);
+            const remaining = folded ? folded.slots.map((i) => expressions[i]) : expressions;
+            node.display = {
+              folded,
+              reads: displayReads(
+                folded?.ast ?? ast,
+                remaining,
+                viewport.fields,
+                item.name,
+                bindings.standardString,
+              ),
+            };
+          }
         }
         extra.push({
           start: viewport.callee.start,
@@ -1734,17 +1771,14 @@ function indexLists(
           height: inferred?.height ?? viewport.height,
           visible: inferred?.visible ?? viewport.visible,
           stable: !!inferred,
-          direct,
+          direct:
+            node.display?.reads &&
+            bindings.standardDOM &&
+            viewport.render.body.type === 'TaggedTemplateExpression'
+              ? 3
+              : direct,
         });
       }
-      if (!candidate) continue;
-      const update = selectionUpdate(root.attributes, candidate);
-      if (!update) continue;
-      // A proven direct return and a property-only key contain no other templates
-      // after this tag. Own the tail so nested each() calls still use one edit.
-      candidate.keyText = candidate.keyText?.filter((slot) => ownsText(root, slot));
-      node.selection = { ...candidate, update };
-      node.end = candidate.call.end;
     } catch (error) {
       node.prepared = { error };
     }
@@ -1923,11 +1957,8 @@ function renderTemplate(
   let hydrateBody: string | undefined;
   let needsWatch = false;
   const bindings = node.instance;
-  const inline =
-    bindings &&
-    ctx.prefix === '__purity' &&
-    !['document', 'String', 'Array', 'Object'].some((name) => bindings.shadowed(name, node.start));
-  let once: ReturnType<typeof displayReads>;
+  const inline = bindings && canInline(bindings, node, ctx.prefix);
+  const once = node.display?.reads;
   try {
     const ast = parseTemplate(node);
     if (ctx.ssr) {
@@ -1946,20 +1977,11 @@ function renderTemplate(
     } else {
       // Keep the server's marker and adoption contract intact. Selection
       // plans still address original source slots.
-      if (!ctx.hydratable) folded = foldStaticBindings(ast, expressions);
+      if (!ctx.hydratable)
+        folded = node.display ? node.display.folded : foldStaticBindings(ast, expressions);
       const tree = folded?.ast ?? ast;
       const remaining = folded ? folded.slots.map((i) => expressions[i]) : expressions;
       if (ctx.execution) plan = planBindings(tree, remaining, ctx.execution === 'wasm');
-      const item = node.row?.params[0];
-      if (
-        inline &&
-        node.fields &&
-        item?.type === 'Identifier' &&
-        !node.selection &&
-        !item.name.startsWith('_')
-      ) {
-        once = displayReads(tree, remaining, node.fields, item.name, bindings.standardString);
-      }
       // Use the original source slots to classify indexed rows. Object keys
       // can defer String coercion, so their text still needs both paths.
       const getters = ctx.hydratable
@@ -1977,7 +1999,7 @@ function renderTemplate(
         metadata: true,
         ...groups,
         // An expression inside a comment still runs even without a DOM slot.
-        cloneElement: !!folded,
+        cloneElement: !!folded || !!once,
         getters,
       });
       fnBody = bindClient(create, ctx);
@@ -2234,9 +2256,7 @@ function compileTemplates(
     ssrHelpers: new Set(),
     ssrHelperFallback: false,
   };
-  const renderNodes = bindings?.candidates.length
-    ? indexLists(bindings, nodes, hosts, !execution && strictAot && !ssr && !hydratable)
-    : nodes;
+  const renderNodes = bindings?.candidates.length ? indexLists(bindings, nodes, hosts, ctx) : nodes;
   const edits: Edit[] = [];
   let lastEnd = -1;
   for (const node of renderNodes) {

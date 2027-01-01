@@ -29,6 +29,10 @@ import type { SSRHtml } from './hooks.ts';
 
 type WindowEntry = KeyedEntry & { observed?: boolean };
 
+// Internal AOT calling convention. 1 reads a stable record, 2 also reads
+// its position, 3 only creates one element from immutable display data.
+type DirectRow = 1 | 2 | 3;
+
 const ROW_BOX: ResizeObserverOptions = { box: 'border-box' };
 
 function observeRow(entry: WindowEntry, observer: ResizeObserver) {
@@ -207,16 +211,17 @@ function measuredHeights(
       if (heights.start < 0) return false;
       // Fragment roots can change under a retained key. Track them as we measure.
       const next = observed && observer && new Set<Element>();
+      const count = entries.length;
       let changed = false;
       let uniform = 0;
       let tight = !!observer;
       const gap =
-        viewportHeight && entries.length && (parseFloat(view.getComputedStyle(parent).rowGap) || 0);
+        viewportHeight && count && (parseFloat(view.getComputedStyle(parent).rowGap) || 0);
       let nextTop: number | undefined;
-      for (let i = entries.length - 1; i >= 0; i--) {
+      for (let i = count - 1; i >= 0; i--) {
         // A measured neighbour is the next row in DOM order, including
         // across a ring wrap. No need to rotate either backing array.
-        const entry = entries[(head + i) % entries.length];
+        const entry = entries[(head + i) % count];
         if (!observed && observer) observeRow(entry, observer);
         let top = Infinity,
           bottom = -Infinity;
@@ -245,7 +250,7 @@ function measuredHeights(
         // Keep probing those rows even when spacing changes cancel out.
         if (bottom - top !== height) tight = false;
         nextTop = last && top;
-        uniform = i === entries.length - 1 || uniform === height ? height : 0;
+        uniform = i === count - 1 || uniform === height ? height : 0;
         sizes[i] = height;
       }
       if (next) {
@@ -254,12 +259,7 @@ function measuredHeights(
       }
       // Subpixel differences compound over long lists. Only calibrate
       // at the start, never from a distant block of locally uniform rows.
-      if (
-        !heights.start &&
-        entries.length >= EACH_WINDOW_OVERSCAN &&
-        uniform >= 1 &&
-        uniform !== estimate
-      ) {
+      if (!heights.start && count >= EACH_WINDOW_OVERSCAN && uniform >= 1 && uniform !== estimate) {
         estimate = uniform;
         tree = measured = undefined;
         return true;
@@ -268,13 +268,9 @@ function measuredHeights(
         heights.uniform = tight;
         return false;
       }
-      for (let i = 0; i < entries.length; i++) {
+      for (let i = 0; i < count; i++) {
         const height = sizes[i];
-        if (
-          height > 0 &&
-          Number.isFinite(height) &&
-          correct(heights.start + i, Math.max(1, height))
-        )
+        if (height > 0 && height < Infinity && correct(heights.start + i, Math.max(1, height)))
           changed = true;
       }
       return changed;
@@ -287,7 +283,8 @@ function createEachSpacer(parent: Node, host?: string, old?: HTMLElement) {
   const name = (parent as Element).localName ?? host ?? '';
   const tag = /^[uo]l$/.test(name) ? 'li' : /^t(body|head|foot)$/.test(name) ? 'tr' : 'div';
   if (old?.localName === tag) return old;
-  const spacer = (parent.ownerDocument ?? document).createElement(tag);
+  // The parent is the detached list fragment or the mounted host element.
+  const spacer = parent.ownerDocument!.createElement(tag);
   spacer.setAttribute('aria-hidden', 'true');
   spacer.setAttribute('data-purity-window-spacer', '');
   const reset = 'box-sizing:border-box;height:0;padding:0;border:0;';
@@ -363,7 +360,7 @@ function windowRenderer(
   host?: string,
   visible?: number,
   slide?: WindowSlide,
-  direct?: 1 | 2,
+  direct?: DirectRow,
 ): WindowRenderer {
   const adapter: EachHydrationAdapter = {
     track: trackEntry,
@@ -399,20 +396,24 @@ function windowRenderer(
       let offset: number;
       let revision = 0;
       const changed = itemSignalInternal(0);
-      const ops = eachRowOps(mapFn, direct);
-      const position = (i: number) => data.indices?.[offset + i] ?? offset + i;
+      // A display-only row has no setters or owned work. Keep its DOM order
+      // and observer bookkeeping but never enter or dispose a reactive scope.
+      const ops = direct === 3 ? undefined : eachRowOps(mapFn, direct);
+      const position = (i: number) => data.indices?.[i] ?? i;
       const windowKey = (item: any, index: number) =>
         data.keys ? data.keys[offset + index] : getKey(item, offset + index);
-      const rows: typeof ops = {
+      const rows: ReturnType<typeof eachRowOps> = {
         create(item, index) {
-          const entry = ops.create(item, position(index));
+          const entry = ops
+            ? ops.create(item, position(offset + index))
+            : { nodes: [(mapFn as (item: unknown) => Element)(item)], _o: 0 };
           if (heights.uniform) observeRow(entry, observer!);
           return entry;
         },
-        update: (entry, item, index) => ops.update(entry, item, position(index)),
+        update: (entry, item, index) => ops?.update(entry, item, position(offset + index)),
         release(entry) {
-          if ((entry as WindowEntry).observed) observer!.unobserve(entry.nodes[0] as Element);
-          ops.release(entry);
+          if ((entry as WindowEntry).observed) observer?.unobserve(entry.nodes[0] as Element);
+          ops?.release(entry);
         },
       };
       const disposeItems = watchEffectInternal(() => {
@@ -429,10 +430,10 @@ function windowRenderer(
       try {
         watchEffectInternal(() => {
           changed();
-          const { items } = data;
+          const items = data.items;
           const container = bottom.parentNode;
           if (!container) return;
-          const { length } = items;
+          const length = items.length;
           const end = Math.min(length, to);
           offset = from >= length ? Math.max(0, length - to + from) : from;
           if (!slide?.(eachState, items, offset, end, heights.start, bottom, getKey, rows))
@@ -482,11 +483,12 @@ function windowRenderer(
         const updateRange = () => {
           frame = undefined;
           if (cleanup === null) return;
-          const height =
-            scrollport?.clientHeight ?? (view.innerHeight || EACH_WINDOW_INITIAL_HEIGHT);
-          const { length } = data.items;
+          const height = scrollport
+            ? scrollport.clientHeight
+            : view.innerHeight || EACH_WINDOW_INITIAL_HEIGHT;
+          const length = data.items.length;
           const viewportTop = scrollport ? y(scrollport) + scrollport.clientTop : 0;
-          const scroll = heights.measure ? (scrollport?.scrollTop ?? view.scrollY) : 0;
+          const scroll = heights.measure ? (scrollport ? scrollport.scrollTop : view.scrollY) : 0;
           let distance = scroll - origin;
           let corrected;
           // A uniform slice ends at its predicted position relative to the
@@ -505,12 +507,13 @@ function windowRenderer(
             0,
             Math.min(length, Math.floor(heights.indexAt(distance))) - EACH_WINDOW_OVERSCAN,
           );
-          const end = length
-            ? Math.min(
-                length,
-                Math.ceil(heights.indexAt(Math.max(0, distance + height))) + EACH_WINDOW_OVERSCAN,
-              )
-            : Math.ceil(height / heights.estimate) + EACH_WINDOW_OVERSCAN;
+          // An empty list has no height exceptions. Retain enough capacity
+          // for a refill even if the previous scroll offset was far away.
+          const end = Math.min(
+            length || Infinity,
+            Math.ceil(heights.indexAt(length ? Math.max(0, distance + height) : height)) +
+              EACH_WINDOW_OVERSCAN,
+          );
           if (corrected || start !== from || end !== to) {
             from = start;
             to = end;
@@ -542,6 +545,7 @@ function windowRenderer(
           viewport.removeEventListener('scroll', schedule!);
           view.removeEventListener('resize', schedule!);
           observer?.disconnect();
+          observer = undefined;
           if (frame !== undefined) {
             if (useFrame) view.cancelAnimationFrame(frame);
             else view.clearTimeout(frame);
@@ -557,7 +561,7 @@ function windowRenderer(
         cleanup = null;
         slide?.(eachState);
       });
-      registerEachAutoDispose(eachState, endMarker, disposeEntry, () => {
+      registerEachAutoDispose(eachState, endMarker, rows.release, () => {
         top.remove();
         bottom.remove();
       });
@@ -575,7 +579,7 @@ export function stableEach(
   host: 'ul' | 'tbody' | undefined,
   visible: number,
   slide?: WindowSlide,
-  direct?: 1 | 2,
+  direct?: DirectRow,
 ): typeof virtualEach {
   return windowRenderer(() => measuredHeights(height), host, visible, slide, direct);
 }

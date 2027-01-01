@@ -77,7 +77,7 @@ async function bundle(fixed: boolean, revision?: string) {
           if (normalizePath(id) !== input) return;
           compiled = code.includes(fixed ? 'fixedEach' : 'stableEach');
           if (!fixed) {
-            const arg = accessor ? /,\s*__purity_slide__\)/ : /,\s*__purity_slide__,\s*[12]\)/;
+            const arg = accessor ? /,\s*__purity_slide__\)/ : /,\s*__purity_slide__,\s*[13]\)/;
             assert.match(code, arg);
             if (accessor) assert.equal(code.match(/String\(item\(\)\.id\)/g)?.length, 2);
             else {
@@ -85,7 +85,13 @@ async function bundle(fixed: boolean, revision?: string) {
               if (watched) assert.equal(code.match(/String\(item\.id\)/g)?.length, 2);
               assert.equal(code.includes('__purity_watch__'), !!watched);
             }
-            if (!revision) return;
+            if (!revision) {
+              assert.match(code, /__purity_slide__,\s*3\)/);
+              return;
+            }
+            // A pre-lifetime compiler still owned the watch-free row.
+            if (!source?.includes('type DirectRow =') && !accessor && !watched)
+              code = code.replace(arg, ',__purity_slide__,1)');
             if (!source?.includes('WindowSlide')) return code.replace(arg, ')');
             // Read only the emitted function literal. Keep the current compiler
             // for the rest of the fixture and never import the historical plugin.

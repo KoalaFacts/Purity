@@ -109,7 +109,7 @@ describe('windowed each', () => {
 
   it('passes an inferred row directly and requests a position accessor only if used', () => {
     for (const [params, read, mode] of [
-      ['item', 'item().id', 1],
+      ['item', 'item().id', 3],
       ['(item, index)', 'item().id + index', 1],
       ['(item, index, position)', 'item().id + index', 1],
       ['(item, _, position)', 'item().id + position()', 2],
@@ -152,11 +152,15 @@ describe('windowed each', () => {
       name,
       name.replace('x => x.id', 'x => x'),
       direct,
+      'let root: HTMLElement;' + direct,
       direct.replace('item => html`', 'item => html`\n    '),
       direct.replace('id: i + 1', 'id: `sku-${i}`'),
+      direct.replace('${() => item().id}', 'Ready'),
+      direct.replace('${() => item().id}', '<strong>Ready</strong>'),
+      direct.replace('${() => item().id}', '${() => "Ready"}'),
     ]) {
       const code = compile(input);
-      expect(code).toContain('__purity_slide__,1)');
+      expect(code).toContain('__purity_slide__,3)');
       expect(code).not.toContain('__purity_watch__');
       expect(code).not.toContain('item()');
     }
@@ -290,12 +294,30 @@ describe('windowed each', () => {
     expect(code).toContain('item().id');
   });
 
+  it('requires a pure row factory even for one-time setup without a watch', () => {
+    for (const input of [
+      direct.replace('${() => item().id}', '${setup(item().id)}'),
+      direct.replace('</div>', '<!--${setup()}--></div>'),
+      direct.replace('</div>', '<custom-view></custom-view></div>'),
+      direct.replace('</div>', '<span is="custom-view"></span></div>'),
+      direct.replace('height:32px">', 'height:32px" @click=${handler}>'),
+      'document.createElement = wrap;' + direct,
+      'Document.prototype.createTextNode = wrap;' + direct,
+      'Element.prototype.setAttribute = wrap;' + direct,
+      'const __purity_custom = 1;' + direct,
+    ]) {
+      expect(compile(input), input).toMatch(/_slide__,1\)/);
+    }
+  });
+
   it('keeps the row calling convention local to each list sharing a slide helper', () => {
     const other = direct
       .slice(direct.indexOf('export const view'))
       .replace('view', 'other')
       .replace('</div>', '${publish(item)}</div>');
-    const code = compile(direct + other);
+    const dynamic = other.replace('other', 'dynamic').replace('publish(item)', 'read()');
+    const code = compile(direct + other + dynamic);
+    expect(code).toContain('__purity_slide__,3)');
     expect(code).toContain('__purity_slide__,1)');
     expect(code).toContain('__purity_slide__)');
     expect(code.match(/item\(\)\.id/g)).toHaveLength(1);

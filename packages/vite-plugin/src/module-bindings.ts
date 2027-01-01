@@ -148,6 +148,8 @@ export function analyzeBindings(
   const directBuiltins = collections ? new Set<number>() : undefined;
   let standardCollections = true;
   let standardString = true;
+  let standardDOM = true;
+  let typeReference = -1;
   let importedString = false;
   let unsupported = false;
   // Unaccounted references disqualify a state or writable function,
@@ -161,10 +163,24 @@ export function analyzeBindings(
   const unsafeWrites = new Set<string>();
   let dynamic = false;
   new Visitor({
+    TSTypeReference({ typeName }) {
+      // An annotation such as root: HTMLElement never exposes a prototype.
+      typeReference = typeName.start;
+    },
     Identifier(id) {
       if (text) locate(id);
       if (filters) mentions.set(id.name, (mentions.get(id.name) ?? 0) + 1);
       if (id.name === 'eval') dynamic = true;
+      // User-supplied DOM methods can register cleanup even without a watch.
+      // Keep the owner when the module may replace the creation primitives.
+      if (
+        directBuiltins &&
+        id.start !== typeReference &&
+        /^(?:Document|Node|Element|HTML\w*Element|createElement|createTextNode|cloneNode|setAttribute|appendChild|replaceWith)$/.test(
+          id.name,
+        )
+      )
+        standardDOM = false;
       // Require direct String calls. An escaped global can replace String
       // under a computed key, through destructuring or via Reflect.set.
       if (
@@ -449,6 +465,7 @@ export function analyzeBindings(
     computes: customBuiltins ? [] : computes,
     standardCollections: !!directBuiltins && !dynamic && !customBuiltins && standardCollections,
     standardString,
+    standardDOM,
     privateArray: (name: string) => !dynamic && mentions.get(name) === 2,
     adaptive: incrementalFilter === 'adaptive' && !dynamic && !mentions.has('globalThis'),
     // A companion declarator must stay private and generated built-ins

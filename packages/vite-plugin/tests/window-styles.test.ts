@@ -126,7 +126,7 @@ describe('stylesheet window sizing', () => {
         )
         .replace('${item}', '${() => item().id}'),
     );
-    expect(inferred).toContain('__purity_stable__(32,"tbody",9,__purity_slide__,1)');
+    expect(inferred).toContain('__purity_stable__(32,"tbody",9,__purity_slide__,3)');
     expect(inferred).not.toContain('__purity_watch__');
     const fallback = '__purity_fixed__(32,"tbody")';
     for (const changed of [

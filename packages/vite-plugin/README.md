@@ -470,7 +470,7 @@ rows keep their DOM, source positions and subscriptions. The helper overwrites
 one slot each in the row and key arrays and advances a shared ring index.
 Measurement follows DOM order across the wrap. Source changes, range resizing
 and larger jumps restore that order before normal keyed reconciliation.
-Each new row still gets its own DOM and reactive scope.
+Each entering row gets a fresh DOM node.
 Explicit height hints alone do not prove that keys are safe to skip.
 
 In inferred client windows a key always identifies the same record.
@@ -488,7 +488,19 @@ when the row comes from a frozen record with a proven numeric ID. Every
 remaining binding must read a known primitive field from that record,
 optionally through the built-in `String`. Only text and simple display
 attributes such as `title` and `data-id` qualify. Parsed table rows keep
-their shared DOM prototype. Each row still has its normal lifetime.
+their shared DOM prototype.
+
+If the renderer directly returns a single ordinary display element and
+every slot is proven safe, the compiler can also omit its reactive scope.
+This includes literal rows and rows whose bindings fold to constants.
+The window still tracks the key, DOM order and size of the element.
+Filtering, scrolling and unmounting still remove the appropriate nodes.
+
+An immediate expression such as `${setup(item().id)}` might register
+cleanup even if it needs no watch. Such rows keep their owner, as do
+custom elements and rows with events or live state. The optimization
+assumes standard DOM methods and opts out when the compiler sees
+potential replacements in the module.
 
 One unproven read keeps the shared watch. This includes mutable fields,
 nested signals, custom conversions and reactive positions. Event handlers,

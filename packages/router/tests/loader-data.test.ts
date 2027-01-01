@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { ensureSSRComponentRendererInstalled } from '../../ssr/src/component.ts';
+import { ensureSSRComponentRendererInstalled } from '@purity-test/ssr/component';
 
 ensureSSRComponentRendererInstalled();
 // ADR 0026 — loaderData() context accessor.
@@ -22,8 +22,8 @@ import {
   popSSRRenderContext,
   pushSSRRenderContext,
   type SSRRenderContext,
-} from '../../core/src/ssr-context.ts';
-import { makeSSRContext } from '../../core/tests/_helpers.ts';
+} from '@purityjs/core/ssr-bridge';
+import { makeSSRContext } from '@purity-test/core/helpers';
 
 function inSSRContext<T>(fn: () => T): { ctx: SSRRenderContext; result: T } {
   const ctx = makeSSRContext();

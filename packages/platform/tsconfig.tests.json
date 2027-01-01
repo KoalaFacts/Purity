@@ -1,5 +1,5 @@
 {
-  "extends": "./tsconfig.json",
+  "extends": ["./tsconfig.json", "../../scripts/tsconfig.workspace-tests.json"],
   "compilerOptions": {
     "noEmit": true,
     "rootDir": "../..",

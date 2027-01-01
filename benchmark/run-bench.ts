@@ -3,9 +3,11 @@
 // Chromium, performs operations via button clicks, and measures framework
 // work after microtask flush plus forced layout.
 //
-// Usage: cd benchmark && npm run build-prod && npx vite preview & node --import tsx run-bench.ts
+// Run after npm run build and npm run preview in the benchmark workspace.
 
 import { chromium, type Browser, type Page } from 'playwright';
+import { verifySolidPreview } from './tools/solid-target.ts';
+import { checkFixtureStyles } from './tools/fixture-parity.ts';
 import {
   persistBenchRun,
   validateBenchRunInput,
@@ -929,6 +931,16 @@ async function main() {
     failBeforeMeasurements('settings', invalidSettings);
     return;
   }
+  if (FRAMEWORKS.includes('solid')) {
+    try {
+      await verifySolidPreview(BASE);
+    } catch (error) {
+      failBeforeMeasurements('solid-target', [
+        error instanceof Error ? error.message : String(error),
+      ]);
+      return;
+    }
+  }
 
   console.log('\nPurity Comprehensive Benchmark');
   console.log(`Frameworks: ${FRAMEWORKS.join(', ')}`);
@@ -986,6 +998,7 @@ async function main() {
         try {
           page = await browser.newPage();
           await page.goto(url, { waitUntil: 'networkidle', timeout: 30000 });
+          await checkFixtureStyles(page);
 
           for (let i = 0; i < WARMUP + ITERATIONS; i++) {
             if (op.setup?.length) await runSetup(page, op.setup);
@@ -1077,6 +1090,7 @@ async function main() {
         try {
           page = await browser.newPage();
           await page.goto(url, { waitUntil: 'networkidle', timeout: 30000 });
+          await checkFixtureStyles(page);
 
           for (let i = 0; i < MEM_ITERATIONS; i++) {
             // Ensure clean state

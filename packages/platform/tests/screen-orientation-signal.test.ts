@@ -6,8 +6,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vite-plus/test';
 
 import { screenOrientationSignal } from '../src/browser-signals/index.ts';
 import { _resetScreenOrientationSignal } from '../src/browser-signals/screen-orientation-signal.ts';
-import { popSSRRenderContext, pushSSRRenderContext } from '../../core/src/ssr-context.ts';
-import { makeSSRContext } from '../../core/tests/_helpers.ts';
+import { popSSRRenderContext, pushSSRRenderContext } from '@purityjs/core/ssr-bridge';
+import { makeSSRContext } from '@purity-test/core/helpers';
 
 function setViewport(w: number, h: number): void {
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: w });

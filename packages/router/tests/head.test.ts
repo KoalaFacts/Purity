@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { ensureSSRComponentRendererInstalled } from '../../ssr/src/component.ts';
+import { ensureSSRComponentRendererInstalled } from '@purity-test/ssr/component';
 
 ensureSSRComponentRendererInstalled();
 // Tests for `head()` — ADR 0008 Phase 1.
@@ -10,13 +10,13 @@ ensureSSRComponentRendererInstalled();
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 import { head } from '../src/index.ts';
-import { html } from '../../core/src/compiler/jit.ts';
+import { html } from '@purityjs/core/jit';
 import { markSSRHtml } from '@purityjs/ssr/runtime';
 import {
   popSSRRenderContext,
   pushSSRRenderContext,
   type SSRRenderContext,
-} from '../../core/src/ssr-context.ts';
+} from '@purityjs/core/ssr-bridge';
 
 function makeCtx(): SSRRenderContext {
   return {

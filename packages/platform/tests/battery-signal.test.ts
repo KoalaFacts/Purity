@@ -5,8 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 
 import { batterySignal } from '../src/browser-signals/index.ts';
 import { _resetBatterySignal } from '../src/browser-signals/battery-signal.ts';
-import { popSSRRenderContext, pushSSRRenderContext } from '../../core/src/ssr-context.ts';
-import { makeSSRContext } from '../../core/tests/_helpers.ts';
+import { popSSRRenderContext, pushSSRRenderContext } from '@purityjs/core/ssr-bridge';
+import { makeSSRContext } from '@purity-test/core/helpers';
 
 const flush = (): Promise<void> => new Promise<void>((r) => setTimeout(r, 0));
 

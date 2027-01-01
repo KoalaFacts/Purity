@@ -35,8 +35,8 @@ import {
   screenOrientationSignal,
 } from '../src/browser-signals/index.ts';
 import { query } from '../src/query-entry.ts';
-import { popSSRRenderContext, pushSSRRenderContext } from '../../core/src/ssr-context.ts';
-import { makeSSRContext } from '../../core/tests/_helpers.ts';
+import { popSSRRenderContext, pushSSRRenderContext } from '@purityjs/core/ssr-bridge';
+import { makeSSRContext } from '@purity-test/core/helpers';
 
 // Reset hooks for every module-state primitive, run between cases so a
 // stray client-path call in one test can't taint the next.

@@ -1,9 +1,9 @@
 // @vitest-environment jsdom
 import { each, hydrate, onDispose, onMount, resource, state, when } from '@purityjs/core';
 import { afterEach, expect, it, vi } from 'vite-plus/test';
-import { html } from '../../core/src/compiler/jit.ts';
-import { clearHydrationCache, consumeHydrationValue } from '../../core/src/ssr/hydration-cache.ts';
-import { html as ssr, renderToString } from '../../ssr/src/index.ts';
+import { html } from '@purityjs/core/jit';
+import { clearHydrationCache, consumeHydrationValue } from '@purity-test/core/hydration-cache';
+import { html as ssr, renderToString } from '@purityjs/ssr';
 import { asyncRoute, type AsyncRouteEntry, type LoaderContext } from '../src/async-route.ts';
 
 const cleanups: Array<() => void> = [];

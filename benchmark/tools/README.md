@@ -13,20 +13,20 @@ to check both built counters in Chromium. See the
 
 ## Prereqs
 
-The vite preview must be running on port 4173:
+For tools that use a preview on port 4173, start from the repository root
+with Node 24 and the root lock installed.
 
 ```bash
-cd benchmark
-npm run build       # uses development condition → no rebuild of @purityjs/core needed
-npm run preview &   # likewise
+npm run build:packages
+npm run build -w benchmark
+npm run preview -w benchmark -- --port 4173
 ```
 
-`npm run build` and `npm run preview` set `NODE_OPTIONS='--conditions=development'`,
-and `benchmark/vite.config.ts` aliases the `@purityjs/core` entries to their
-source files, so edits to core runtime source flow through one bench build. The
-Vite plugin loads `@purityjs/compiler` in Node, where its `development`
-condition resolves to `dist` (see `packages/compiler/package.json`), so after editing
-`packages/compiler/src/codegen.ts` run `npm run build -w @purityjs/compiler` first.
+Production builds consume the built package exports. Rebuild the affected
+packages and the benchmark after source changes. Only the development server
+uses local source aliases. Preview serves the existing output. An unminified
+`PROFILE_MINIFY=0` build is useful for profiling. Rebuild without that option
+before collecting production comparisons.
 
 Set `CHROMIUM_PATH` to use a system Chrome/Chromium instead of Playwright's
 bundled browser. `run-bench.ts`, `tools/profile.ts`, `tools/sanity.ts` and
@@ -45,7 +45,7 @@ node tools/profile.ts <framework> <scenario>
 node tools/analyze.ts <profile-dir>
 ```
 
-(Node 22+ runs `.ts` files natively — no bundler step.)
+Run these commands from `benchmark` using Node 24.
 
 Frameworks: `purity | solid | svelte | vue`
 Scenarios: `create | append | replace | update | swap | clear-after-create`
@@ -64,11 +64,36 @@ DOM deltas, and the top-N hot functions by self time.
 
 ## Cross-framework comparison
 
-Solid **v2** is the primary comparison target. See the [frozen rc.18 package identities](../solid-v2/target.json)
-and [SV2-001/SV2-015 acceptance requirements](../../docs/solid-v2-gap-analysis.md).
-The existing benchmark still resolves core/signals rc.15 and web/compiler rc.14;
-its historical results must retain those inputs. Target metadata does not itself
-upgrade the adapter, create an installed comparison lockfile, or produce new measurements.
+Use one Node 24 patch and a single root `npm ci` for both clients.
+[SV2-001 and SV2-015](../../docs/solid-v2-gap-analysis.md) share the
+[workspace target](../solid-v2/target.json). Each benchmark build verifies
+the runtime, compiler and plugin against the installed packages and root
+lock. Rebuild after changing the lock.
+
+From the repository root, with the three Playwright engines installed, run
+
+```bash
+npm run build:packages
+node benchmark/tools/solid-payload.ts
+npm run test:browser:binding -w purity-benchmark
+npm run test:browser:parity -w purity-benchmark
+node --experimental-vm-modules --test benchmark/solid-v2/workloads.test.ts
+node benchmark/tools/bench-solid.ts
+```
+
+Standalone comparisons use the same production [settings](../bundle-size/production.ts)
+for both framework plugins and the same page shell per workload. The check
+requires one self-contained client script per app, checks the included modules
+and verifies the interaction traces before reporting raw, gzip and Brotli
+bytes. It excludes CSS, HTML, server rendering and build tools.
+
+The Chromium timing runner uses both pages from the same multi-page benchmark
+build. Its `benchmark/dist/sv2-015-rows-binding-report.json` report counts each
+requested script once across rows and binding. Code shared with other pages
+can affect that measurement. Keep it separate from standalone production
+payloads. Archived reports retain their original versions.
+
+For a single scenario from the benchmark directory, run
 
 ```bash
 node tools/compare.ts <scenario>
@@ -85,8 +110,9 @@ samples remain available, including a create delta when subsequent destroy fails
 The runner's injected-browser regression tests use explicitly synthetic values;
 they are control-flow tests, not browser execution or performance measurements.
 
-After a successful production benchmark build and preview, run the existing
-Playwright orchestrator with Node 24:
+When Solid is selected, the runner checks the production settings and lock
+hash served by the preview port before launching a browser. After a successful
+production benchmark build and preview, run the Playwright orchestrator with Node 24.
 
 ```bash
 cd benchmark
@@ -101,13 +127,9 @@ created exclusively under ignored `benchmark/dist/benchmark-runs/`; the prior
 reports cannot be overwritten. Serialization happens **after** timed regions.
 Failed scenario results remain in the report and cause a nonzero exit status.
 
-This is a provenance and raw-sample retention improvement, **not a speed or
-allocation measurement**. The existing benchmark's lock still uses Solid
-core/signals rc.15, web rc.14 and Vite next.50, not the frozen rc.18 target.
-`solidV2Rc18Installed: false` makes that mismatch explicit. Used-heap deltas
-are not allocation samples; the runner does not yet capture paired startup,
-full application chunks, or rc.18 same-workload results. Keep these results
-out of whole-gap acceptance until those independent validations exist.
+The report records the locked Solid version. Recheck application parity
+before drawing performance conclusions. Used-heap deltas after forced GC
+cannot establish total allocation cost or paired startup time.
 
 ## Accessibility fixtures
 
@@ -141,6 +163,8 @@ update, a previous clear and recreation with the same numeric IDs. All 100
 inputs must have explicit associated labels; clicking a label must focus its
 input.
 
+These JS benchmarks use browser defaults and inline styles. The runner rejects
+external stylesheet links before sampling to keep layout inputs consistent.
 After building, `npm run test:browser:parity -w purity-benchmark` compares the
 row and binding fixtures' semantic DOM under `#main` after create, append, update, selection,
 removal, swap, clear, recreation and reload actions. Elements, attributes,

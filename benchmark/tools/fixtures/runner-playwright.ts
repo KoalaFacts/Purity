@@ -14,6 +14,7 @@ export const chromium = { async launch() {
    let timing=0, heap=0;
    return {
     async goto(){}, async fill(){}, async waitForTimeout(){},
+    locator() { return { async count() { return mode === 'stylesheet' ? 1 : 0; } }; },
     async close(){if(mode==='page-close')throw new Error('SYNTHETIC page.close');},
     async evaluate(fn,arg){
      if(Array.isArray(arg)) { timing++; if(mode==='partial-timing'&&timing===2)throw new Error('SYNTHETIC second timing'); return 5; }

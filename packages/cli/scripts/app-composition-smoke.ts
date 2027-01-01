@@ -15,6 +15,7 @@ import { promisify } from 'node:util';
 const execFileAsync = promisify(execFile);
 import type { BrowserType, Page } from 'playwright';
 import { browserEngines } from '../../../benchmark/tools/browser-engines.ts';
+import { verifySolidTarget } from '../../../benchmark/tools/solid-target.ts';
 
 const repo = resolve(import.meta.dirname, '../../..');
 const npmCli = process.env.npm_execpath;
@@ -889,16 +890,7 @@ try {
     const absReport = resolve(repo, reportPath);
     const { stdout: gitHead } = await execFileAsync('git', ['rev-parse', 'HEAD'], { cwd: repo });
     const sourceRef = gitHead.trim();
-    const targetJson = JSON.parse(
-      await readFile(join(repo, 'benchmark/solid-v2/target.json'), 'utf8'),
-    ) as {
-      baseline: string;
-      benchmarkWorkspaceComparator: { packages: Record<string, { version: string }> };
-    };
-    const appFixturePkg = JSON.parse(
-      await readFile(join(repo, 'benchmark/solid-v2/app-fixture/package.json'), 'utf8'),
-    ) as { dependencies: Record<string, string> };
-
+    const solidTarget = verifySolidTarget();
     const report = {
       schemaVersion: 1,
       gap: 'SV2-011',
@@ -914,15 +906,10 @@ try {
         note: 'Scaffolded --app starter defaults to document navigation; this app explicitly opts into configureNavigation() + keyed each() routeKey() outlet for in-app navigation and cancellation.',
       },
       pinnedSolidV2Comparator: {
-        baseline: targetJson.baseline,
-        appFixturePackages: appFixturePkg.dependencies,
+        baseline: solidTarget.baseline,
         benchmarkComparatorPackages: Object.fromEntries(
-          Object.entries(targetJson.benchmarkWorkspaceComparator.packages).map(([k, v]) => [
-            k,
-            v.version,
-          ]),
+          Object.entries(solidTarget.packages).map(([name, pkg]) => [name, pkg.version]),
         ),
-        excluded: ['@solidjs/start@2.1.0 (targets Solid 1, excluded from v2 baseline)'],
       },
       serverOnlyStrippingPassed: true,
       clientAssetCount: clientFiles.length,
@@ -934,7 +921,7 @@ try {
         'Enhanced SPA: outer #shell-note DOM identity & unsaved draft preserved; invalid 422 retains focus & input; aborted action retries with preserved input and invalidates only [notes] query; /items/1 -> /items/2 -> /items/2?tab=details + goBack/goForward + /broken -> back + /admin/missing + stale /slow cancellation; zero console/page errors',
       ],
       notClaimed: [
-        'Does not run a side-by-side Solid 2.0.0-rc.18 + @solidjs/router@2.0.0-next.42 server-function runtime comparison; pinned versions are recorded here for matched W4 benchmarking',
+        'This check exercises the Purity app only. It records workspace versions for reference and does not compare Solid Router or server functions.',
       ],
     };
     await writeFile(absReport, JSON.stringify(report, null, 2) + '\n');

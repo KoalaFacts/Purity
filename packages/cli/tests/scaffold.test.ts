@@ -12,6 +12,7 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vite-plus/test';
+import { workspaceAliases } from '../../../scripts/workspace-aliases.ts';
 
 const cliEntry = resolve(import.meta.dirname, '../src/index.ts');
 
@@ -155,21 +156,15 @@ describe('scaffold — --app mode', () => {
   it('uses source aliases when development exports also provide Node builds', () => {
     scaffold(['conditional-exports-app', '--app']);
     const config = readProjectFile('conditional-exports-app', 'vite.config.ts');
-    expect(config).toContain(
-      JSON.stringify(resolve(import.meta.dirname, '../../core/src/index.ts')),
-    );
-    expect(config).toContain(
-      JSON.stringify(resolve(import.meta.dirname, '../../platform/src/actions.ts')),
-    );
-    expect(config).toContain(
-      JSON.stringify(resolve(import.meta.dirname, '../../signals/src/index.ts')),
-    );
-    expect(config).toContain(
-      JSON.stringify(resolve(import.meta.dirname, '../../compiler/src/index.ts')),
-    );
-    expect(config).toContain(
-      JSON.stringify(resolve(import.meta.dirname, '../../ssr/src/runtime.ts')),
-    );
+    for (const { replacement } of workspaceAliases(
+      '@purityjs/core',
+      '@purityjs/platform/actions',
+      '@purityjs/signals',
+      '@purityjs/compiler',
+      '@purityjs/ssr/runtime',
+    )) {
+      expect(config).toContain(JSON.stringify(replacement));
+    }
     expect(config.indexOf("'@purityjs/ssr/runtime':")).toBeLessThan(
       config.indexOf("'@purityjs/ssr':"),
     );

@@ -47,6 +47,16 @@ function run(mode = 'valid', settings: Record<string, string | undefined> = {}) 
 }
 
 describe('benchmark runner evidence (synthetic browser)', () => {
+  it('rejects linked stylesheets before recording samples', () => {
+    const { exit, report } = run('stylesheet');
+    expect(exit).toBe(1);
+    expect(report.complete).toBe(false);
+    expect(report.errors[0].message).toContain('external stylesheets');
+    expect(report.timings[0].raw).toEqual([]);
+    expect(report.memory[0].createSamplesKB).toEqual([]);
+    expect(report.memory[0].retainedSamplesKB).toEqual([]);
+  });
+
   it('writes complete synthetic control data and labels disabled memory', () => {
     const { exit, report } = run('valid', { MEM_ITERATIONS: '0' });
     expect(exit).toBe(0);

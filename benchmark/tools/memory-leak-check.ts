@@ -6,6 +6,7 @@ import { resolve } from 'node:path';
 import { purity } from '@purityjs/vite-plugin';
 import { chromium, type Page } from 'playwright';
 import { build, preview } from 'vite';
+import { workspaceAliases } from '../../scripts/workspace-aliases.ts';
 
 type Scenario = 'keyed' | 'virtual';
 
@@ -47,70 +48,7 @@ const viteConfig = {
   configFile: false as const,
   base: '/Purity/',
   plugins: [purity({ hydratable: true })],
-  resolve: {
-    alias: [
-      {
-        find: /^@purityjs\/core\/jit$/,
-        replacement: resolve(benchmarkRoot, '../packages/core/src/compiler/jit.ts'),
-      },
-      {
-        find: /^@purityjs\/core\/runtime$/,
-        replacement: resolve(benchmarkRoot, '../packages/core/src/compiler/runtime.ts'),
-      },
-      {
-        find: /^@purityjs\/compiler$/,
-        replacement: resolve(benchmarkRoot, '../packages/compiler/src/index.ts'),
-      },
-      {
-        find: /^@purityjs\/core\/ssr-bridge$/,
-        replacement: resolve(benchmarkRoot, '../packages/core/src/ssr-bridge.ts'),
-      },
-      {
-        find: /^@purityjs\/platform\/signals$/,
-        replacement: resolve(benchmarkRoot, '../packages/platform/src/browser-signals/index.ts'),
-      },
-      {
-        find: /^@purityjs\/router$/,
-        replacement: resolve(benchmarkRoot, '../packages/router/src/index.ts'),
-      },
-      {
-        find: /^@purityjs\/platform\/actions$/,
-        replacement: resolve(benchmarkRoot, '../packages/platform/src/actions.ts'),
-      },
-      {
-        find: /^@purityjs\/platform\/islands$/,
-        replacement: resolve(benchmarkRoot, '../packages/platform/src/islands.ts'),
-      },
-      {
-        find: /^@purityjs\/core\/list-runtime$/,
-        replacement: resolve(benchmarkRoot, '../packages/core/src/control/list-runtime.ts'),
-      },
-      {
-        find: /^@purityjs\/platform\/query$/,
-        replacement: resolve(benchmarkRoot, '../packages/platform/src/query-entry.ts'),
-      },
-      {
-        find: /^@purityjs\/core\/virtual$/,
-        replacement: resolve(benchmarkRoot, '../packages/core/src/virtual.ts'),
-      },
-      {
-        find: /^@purityjs\/core\/csr-runtime$/,
-        replacement: resolve(benchmarkRoot, '../packages/core/src/runtime/csr-runtime.ts'),
-      },
-      {
-        find: /^@purityjs\/ssr\/runtime$/,
-        replacement: resolve(benchmarkRoot, '../packages/ssr/src/runtime.ts'),
-      },
-      {
-        find: /^@purityjs\/ssr$/,
-        replacement: resolve(benchmarkRoot, '../packages/ssr/src/index.ts'),
-      },
-      {
-        find: /^@purityjs\/core$/,
-        replacement: resolve(benchmarkRoot, '../packages/core/src/index.ts'),
-      },
-    ],
-  },
+  resolve: { alias: workspaceAliases() },
   build: {
     outDir: 'dist/memory-check',
     rolldownOptions: { input: pagePath },

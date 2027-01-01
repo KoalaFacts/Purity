@@ -1,22 +1,26 @@
-// Node DOM checks of actual built rc.18 modules; not browser or timing evidence.
+// Node DOM checks of the built workspace Solid modules; not browser or timing evidence.
 import assert from 'node:assert/strict';
 import { readFileSync, existsSync } from 'node:fs';
-import { resolve, dirname } from 'node:path';
+import { resolve, dirname, sep } from 'node:path';
 import { SourceTextModule } from 'node:vm';
 import { test } from 'node:test';
 import { JSDOM } from 'jsdom';
-
-const dist = resolve(import.meta.dirname, 'dist-workloads');
+import { verifySolidBuild } from '../tools/solid-target.ts';
+verifySolidBuild();
+const dist = resolve(import.meta.dirname, '../dist');
 async function load(scene: string) {
-  assert.ok(existsSync(resolve(dist, `${scene}.html`)), `Missing built ${scene} workload`);
-  const html = readFileSync(resolve(dist, `${scene}.html`), 'utf8');
+  assert.ok(
+    existsSync(resolve(dist, 'apps/solid', `${scene}.html`)),
+    `Missing built ${scene} workload`,
+  );
+  const html = readFileSync(resolve(dist, 'apps/solid', `${scene}.html`), 'utf8');
   const dom = new JSDOM(html, { runScripts: 'outside-only', url: 'http://fixture.invalid/' });
   const context = dom.getInternalVMContext();
   // jsdom does not load preload links; these fetches do not drive fixture state.
   dom.window.fetch = async () => new Response();
   const modules = new Map<string, SourceTextModule>();
   const module = (file: string): SourceTextModule => {
-    assert.ok(file.startsWith(dist + '/'), 'Module escaped built fixture');
+    assert.ok(file.startsWith(dist + sep), 'Module escaped built fixture');
     if (!modules.has(file)) {
       modules.set(
         file,
@@ -26,7 +30,7 @@ async function load(scene: string) {
     return modules.get(file)!;
   };
   const script = dom.window.document.querySelector('script[type="module"]')!;
-  const entry = module(resolve(dist, script.getAttribute('src')!.replace(/^\//, '')));
+  const entry = module(resolve(dist, script.getAttribute('src')!.replace(/^\/Purity\//, '')));
   await entry.link((specifier, parent) => module(resolve(dirname(parent.identifier), specifier)));
   await entry.evaluate();
   const settle = () => new Promise<void>((done) => setTimeout(done, 0));
@@ -41,8 +45,8 @@ async function load(scene: string) {
   return { dom, doc, click, settle };
 }
 
-test('rc18 rows retain nodes on label writes, preserve data sequence and reset on reload', async () => {
-  const { dom, doc, click } = await load('rows');
+test('Solid rows retain nodes on label writes, preserve data sequence and reset on reload', async () => {
+  const { dom, doc, click } = await load('index');
   try {
     await click('#run-10');
     const labels = () => Array.from(doc.querySelectorAll('.lbl'), (n) => n.textContent);
@@ -79,7 +83,7 @@ test('rc18 rows retain nodes on label writes, preserve data sequence and reset o
   } finally {
     dom.window.close();
   }
-  const reloaded = await load('rows');
+  const reloaded = await load('index');
   try {
     await reloaded.click('#run-10');
     assert.equal(reloaded.doc.querySelector('tbody tr td')!.textContent, '1');
@@ -89,7 +93,7 @@ test('rc18 rows retain nodes on label writes, preserve data sequence and reset o
   }
 });
 
-test('rc18 binding clears user input and owns fresh fields when numeric IDs repeat', async () => {
+test('Solid binding clears user input and owns fresh fields when numeric IDs repeat', async () => {
   const { dom, doc, click, settle } = await load('binding');
   try {
     await click('#create-100');

@@ -9,7 +9,7 @@ import { __purity_swap } from '@purityjs/core/ssr-bridge';
 import { island, mountIslands } from '@purityjs/platform/islands';
 import { state } from '@purityjs/signals';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
-import { clearHydrationCache } from '../../core/src/ssr/hydration-cache.ts';
+import { clearHydrationCache } from '@purity-test/core/hydration-cache';
 import { boundaryConcurrency } from '../src/concurrency.ts';
 import {
   html as ssrHtml,

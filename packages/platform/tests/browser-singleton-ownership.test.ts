@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 // SV2-002 / SV2-015: shared browser signals outlive their individual consumers.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
-import { mount } from '../../core/src/component.ts';
+import { mount } from '@purityjs/core';
 import {
   fullscreenSignal,
   _resetFullscreenSignal,

@@ -1,47 +1,10 @@
-import { resolve } from 'node:path';
 import { defineConfig } from 'vite-plus';
+import { workspaceTestAliases } from '../../scripts/workspace-aliases.ts';
 
 export default defineConfig({
   test: {
     clearMocks: false,
-    alias: [
-      {
-        find: /^@purityjs\/core\/transaction$/,
-        replacement: resolve(import.meta.dirname, '../core/src/transaction.ts'),
-      },
-      {
-        find: /^@purityjs\/core\/store$/,
-        replacement: resolve(import.meta.dirname, '../core/src/store.ts'),
-      },
-      {
-        find: /^@purityjs\/core\/ssr-bridge$/,
-        replacement: resolve(import.meta.dirname, '../core/src/ssr-bridge.ts'),
-      },
-      {
-        find: /^@purityjs\/core\/jit$/,
-        replacement: resolve(import.meta.dirname, '../core/src/compiler/jit.ts'),
-      },
-      {
-        find: /^@purityjs\/core\/runtime$/,
-        replacement: resolve(import.meta.dirname, '../core/src/compiler/runtime.ts'),
-      },
-      {
-        find: /^@purityjs\/core\/hydration-bridge$/,
-        replacement: resolve(import.meta.dirname, '../core/src/hydrate.ts'),
-      },
-      {
-        find: /^@purityjs\/core$/,
-        replacement: resolve(import.meta.dirname, '../core/src/index.ts'),
-      },
-      {
-        find: /^@purityjs\/ssr\/runtime$/,
-        replacement: resolve(import.meta.dirname, '../ssr/src/runtime.ts'),
-      },
-      {
-        find: /^@purityjs\/signals$/,
-        replacement: resolve(import.meta.dirname, '../signals/src/index.ts'),
-      },
-    ],
+    alias: workspaceTestAliases(),
   },
   build: {
     lib: {

@@ -4,7 +4,7 @@ import { html as clientHtml } from '@purityjs/core/jit';
 import { __purity_swap } from '@purityjs/core/ssr-bridge';
 import { reconcile, store, type StoreUpdate, type StoreView } from '@purityjs/core/store';
 import { beforeEach, describe, expect, it } from 'vite-plus/test';
-import { clearHydrationCache, primeHydrationCache } from '../../core/src/ssr/hydration-cache.ts';
+import { clearHydrationCache, primeHydrationCache } from '@purity-test/core/hydration-cache';
 import { html as ssrHtml, renderToStream, renderToString } from '../src/index.ts';
 
 const tick = () => new Promise<void>((r) => queueMicrotask(r));

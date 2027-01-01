@@ -1,0 +1,10 @@
+{
+  "compilerOptions": {
+    "paths": {
+      "@purity-test/core/helpers": ["../packages/core/tests/_helpers.ts"],
+      "@purity-test/core/hydration-cache": ["../packages/core/src/ssr/hydration-cache.ts"],
+      "@purity-test/ssr/component": ["../packages/ssr/src/component.ts"],
+      "@purity-test/vite-plugin/window-slide": ["../packages/vite-plugin/src/window-slide.ts"]
+    }
+  }
+}

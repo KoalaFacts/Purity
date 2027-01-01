@@ -3,11 +3,11 @@
 
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 
-import { component, mount, watch } from '../../core/src/index.ts';
+import { component, mount, watch } from '@purityjs/core';
 import { idleSignal, type IdleDetectorLike } from '../src/browser-signals/index.ts';
 import { _evictIdleSignal } from '../src/browser-signals/idle-signal.ts';
-import { popSSRRenderContext, pushSSRRenderContext } from '../../core/src/ssr-context.ts';
-import { makeSSRContext, tick } from '../../core/tests/_helpers.ts';
+import { popSSRRenderContext, pushSSRRenderContext } from '@purityjs/core/ssr-bridge';
+import { makeSSRContext, tick } from '@purity-test/core/helpers';
 
 class MockIdleDetector extends EventTarget implements IdleDetectorLike {
   userState: 'active' | 'idle' = 'active';

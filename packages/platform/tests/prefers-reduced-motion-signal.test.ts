@@ -5,13 +5,13 @@ import { afterEach, beforeEach, describe, expect, it } from 'vite-plus/test';
 
 import { prefersReducedMotionSignal } from '../src/browser-signals/index.ts';
 import { _resetMediaSignalCache } from '../src/browser-signals/media-signal.ts';
-import { popSSRRenderContext, pushSSRRenderContext } from '../../core/src/ssr-context.ts';
+import { popSSRRenderContext, pushSSRRenderContext } from '@purityjs/core/ssr-bridge';
 import {
   installMatchMediaMock,
   mockMqls,
   uninstallMatchMediaMock,
   makeSSRContext,
-} from '../../core/tests/_helpers.ts';
+} from '@purity-test/core/helpers';
 
 beforeEach(() => {
   _resetMediaSignalCache();

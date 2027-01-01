@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { suspense } from '@purityjs/core';
 import { describe, expect, it, vi } from 'vite-plus/test';
-import { html, renderToStreamResponse, renderToString } from '../../ssr/src/index.ts';
+import { html, renderToStreamResponse, renderToString } from '@purityjs/ssr';
 import {
   asyncRoute,
   routeData,

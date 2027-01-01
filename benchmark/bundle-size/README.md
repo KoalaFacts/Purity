@@ -7,8 +7,8 @@ npm run check:bundle
 npm run check:bundle -- --verify
 ```
 
-The first command rebuilds core, SSR, and the Vite plugin, measures each
-published package entry against its [budget](./budgets.json), and builds five
+The first command rebuilds the workspaces, measures each
+published package entry against its [budget](./budgets.json), and builds six
 fixture apps with and without AOT. Both CSR AOT counters, controls AOT and
 hydration AOT have size budgets. The second command verifies all 17
 production profiles in Chromium, Firefox and WebKit. Every
@@ -18,6 +18,19 @@ Install engines with `npx playwright install chromium firefox webkit` if needed.
 CI runs measurement after building the shipped packages. The browser job also
 runs the interaction checks. Both write a job summary and upload `report.json`
 and `report.md` as workflow artifacts, including on budget or browser failures.
+
+The `gzipProgress` table tracks goals of 8 KiB for core, 2 KiB for signals,
+6 KiB for compiler, 3.5 KiB for virtual and 35 KiB for runtime-all.
+Each KiB is 1,024 bytes. These goals use the same bytes as the enforced
+gzip budgets. Both gzip and Brotli limits remain mandatory.
+
+Each single package entry keeps other Purity packages external. The
+[runtime-all entry](./core-all.ts) bundles selected exports across packages
+including SSR and compiler. It excludes optional entries such as virtual.
+Do not add these figures together. For browser delivery, use the
+[matched standalone applications](../tools/README.md#cross-framework-comparison).
+The [npm archive budget](./core-install-budget.json) separately counts
+the compressed core, compiler and signals tarballs.
 
 The `@purityjs/core/forms/lifecycle` entry has a separate CI budget check:
 `node benchmark/bundle-size/verify-form-lifecycle-budget.mjs`. It bundles all

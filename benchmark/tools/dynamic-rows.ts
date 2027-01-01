@@ -246,8 +246,6 @@ try {
       });
     if (url === origin + 'app.ts')
       return route.fulfill({ contentType: 'text/javascript', body: code });
-    if (url === origin + 'css/currentStyle.css')
-      return route.fulfill({ contentType: 'text/css', body: '' });
     return route.abort();
   });
   const samples = values.measure || values.before || layout || values.clear ? 9 : 0;

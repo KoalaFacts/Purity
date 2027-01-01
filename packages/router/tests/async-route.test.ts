@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { ensureSSRComponentRendererInstalled } from '../../ssr/src/component.ts';
+import { ensureSSRComponentRendererInstalled } from '@purity-test/ssr/component';
 
 ensureSSRComponentRendererInstalled();
 // ADR 0025 — asyncRoute / asyncNotFound runtime composer.
@@ -8,7 +8,7 @@ ensureSSRComponentRendererInstalled();
 // loadStack composition (route + layouts + loaders + error boundary).
 
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
-import { mount } from '../../core/src/component.ts';
+import { mount } from '@purityjs/core';
 import { state, watch } from '@purityjs/signals';
 
 import {
@@ -22,8 +22,8 @@ import {
   popSSRRenderContext,
   pushSSRRenderContext,
   type SSRRenderContext,
-} from '../../core/src/ssr-context.ts';
-import { makeSSRContext } from '../../core/tests/_helpers.ts';
+} from '@purityjs/core/ssr-bridge';
+import { makeSSRContext } from '@purity-test/core/helpers';
 
 const cleanups: Array<() => void> = [];
 afterEach(() => {

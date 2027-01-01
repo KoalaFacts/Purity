@@ -14,10 +14,10 @@ import {
   navigate,
   onNavigate,
 } from '../src/index.ts';
-import { watch } from '../../core/src/index.ts';
+import { watch } from '@purityjs/core';
 import { _setNavigateWrapper } from '../src/router.ts';
-import { popSSRRenderContext, pushSSRRenderContext } from '../../core/src/ssr-context.ts';
-import { makeSSRContext } from '../../core/tests/_helpers.ts';
+import { popSSRRenderContext, pushSSRRenderContext } from '@purityjs/core/ssr-bridge';
+import { makeSSRContext } from '@purity-test/core/helpers';
 
 describe('matchRoute() — pattern matching', () => {
   it('matches exact literal paths', () => {
@@ -217,7 +217,7 @@ describe('currentSearch() / currentHash() — URL part signals (ADR 0014)', () =
   });
 
   it('search reads are reactive — watch fires on navigate', async () => {
-    const { watch } = await import('../../core/src/index.ts');
+    const { watch } = await import('@purityjs/core');
     const seen: string[] = [];
     navigate('/list?page=1');
     const dispose = watch(() => {
@@ -232,7 +232,7 @@ describe('currentSearch() / currentHash() — URL part signals (ADR 0014)', () =
   });
 
   it('hash reads are reactive — watch fires on hashchange', async () => {
-    const { watch } = await import('../../core/src/index.ts');
+    const { watch } = await import('@purityjs/core');
     const seen: string[] = [];
     navigate('/page');
     const dispose = watch(() => {

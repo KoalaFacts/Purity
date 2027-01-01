@@ -5,8 +5,8 @@ import { afterEach, beforeEach, describe, expect, it } from 'vite-plus/test';
 
 import { networkInformationSignal } from '../src/browser-signals/index.ts';
 import { _resetNetworkInformationSignal } from '../src/browser-signals/network-information-signal.ts';
-import { popSSRRenderContext, pushSSRRenderContext } from '../../core/src/ssr-context.ts';
-import { makeSSRContext } from '../../core/tests/_helpers.ts';
+import { popSSRRenderContext, pushSSRRenderContext } from '@purityjs/core/ssr-bridge';
+import { makeSSRContext } from '@purity-test/core/helpers';
 
 class MockConnection extends EventTarget {
   effectiveType: '4g' | '3g' | '2g' | 'slow-2g' = '4g';

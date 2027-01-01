@@ -5,8 +5,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test'
 
 import { fullscreenSignal } from '../src/browser-signals/index.ts';
 import { _resetFullscreenSignal } from '../src/browser-signals/fullscreen-signal.ts';
-import { popSSRRenderContext, pushSSRRenderContext } from '../../core/src/ssr-context.ts';
-import { makeSSRContext } from '../../core/tests/_helpers.ts';
+import { popSSRRenderContext, pushSSRRenderContext } from '@purityjs/core/ssr-bridge';
+import { makeSSRContext } from '@purity-test/core/helpers';
 
 function setFullscreenElement(el: Element | null): void {
   Object.defineProperty(document, 'fullscreenElement', { configurable: true, get: () => el });

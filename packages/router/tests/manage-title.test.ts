@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { ensureSSRComponentRendererInstalled } from '../../ssr/src/component.ts';
+import { ensureSSRComponentRendererInstalled } from '@purity-test/ssr/component';
 
 ensureSSRComponentRendererInstalled();
 // ADR 0030 — manageTitle() tests.
@@ -7,9 +7,9 @@ ensureSSRComponentRendererInstalled();
 import { afterEach, beforeEach, describe, expect, it } from 'vite-plus/test';
 
 import { manageTitle } from '../src/index.ts';
-import { state } from '../../core/src/index.ts';
-import { popSSRRenderContext, pushSSRRenderContext } from '../../core/src/ssr-context.ts';
-import { makeSSRContext } from '../../core/tests/_helpers.ts';
+import { state } from '@purityjs/core';
+import { popSSRRenderContext, pushSSRRenderContext } from '@purityjs/core/ssr-bridge';
+import { makeSSRContext } from '@purity-test/core/helpers';
 
 const tick = (): Promise<void> => new Promise<void>((r) => queueMicrotask(r));
 

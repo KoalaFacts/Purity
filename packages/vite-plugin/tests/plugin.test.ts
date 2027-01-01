@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test';
 import { purity } from '../src/index.ts';
-import { resolve } from 'node:path';
+import { workspaceAliases } from '../../../scripts/workspace-aliases.ts';
 
 describe('@purityjs/vite-plugin', () => {
   const plugin = purity({ hydratable: true, strictAot: false });
@@ -272,10 +272,9 @@ describe('@purityjs/vite-plugin', () => {
   it('skips framework-internal files', () => {
     const code = 'html`<p>x</p>`';
     expect(plugin.transform(code, '/x/node_modules/@purityjs/core/index.ts')).toBeNull();
-    expect(
-      plugin.transform(code, resolve(import.meta.dirname, '../../core/src/index.ts')),
-    ).toBeNull();
-    expect(plugin.transform(code, resolve(import.meta.dirname, '../src/index.ts'))).toBeNull();
+    for (const entry of workspaceAliases('@purityjs/core', '@purityjs/vite-plugin')) {
+      expect(plugin.transform(code, entry.replacement)).toBeNull();
+    }
   });
 
   it.each(['signals', 'compiler', 'router', 'platform'])(
@@ -283,9 +282,10 @@ describe('@purityjs/vite-plugin', () => {
     (name) => {
       const code = "import { html } from '@purityjs/core/jit'; const view = html`<p>x</p>`;";
       expect(plugin.transform(code, `/x/node_modules/@purityjs/${name}/index.ts`)).toBeNull();
-      expect(
-        plugin.transform(code, resolve(import.meta.dirname, `../../${name}/src/index.ts`)),
-      ).toBeNull();
+      const [source] = workspaceAliases(
+        name === 'platform' ? '@purityjs/platform/signals' : `@purityjs/${name}`,
+      );
+      expect(plugin.transform(code, source.replacement)).toBeNull();
       expect(plugin.transform(code, `/consumer/packages/${name}/index.ts`)).not.toBeNull();
     },
   );

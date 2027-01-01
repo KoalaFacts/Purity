@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vite-plus/test';
 import { enhanceForms } from '../src/actions.ts';
-import { mount } from '../../core/src/index.ts';
+import { mount } from '@purityjs/core';
 import { query } from '../src/query.ts';
 import type { EnhancedForms } from '../src/enhance-forms.ts';
 import { _resetQueryCache } from '../src/query.ts';

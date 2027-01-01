@@ -1,5 +1,5 @@
 // SV2-015: archive the existing runner's raw samples AFTER the timed regions.
-// This is a historical-locked benchmark report, not a matched Solid v2 rc.18 result.
+// Each record names the exact benchmark workspace lock.
 import { execFileSync } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -75,6 +75,7 @@ const PACKAGE_NAMES = [
   '@solidjs/signals',
   '@solidjs/web',
   '@solidjs/vite-plugin',
+  '@solidjs/compiler',
   '@purityjs/core',
   '@purityjs/vite-plugin',
   'vite-plus',
@@ -238,9 +239,9 @@ export function writeBenchEvidence(
   const capturedAtUTC = new Date().toISOString();
   const validationErrors = validateBenchRunInput(input);
   const report = {
-    schemaVersion: 1,
+    schemaVersion: 2,
     capturedAtUTC,
-    purpose: 'Historical production benchmark; not a matched Solid v2 rc.18 comparison',
+    purpose: 'Workspace benchmark with pinned framework and build inputs',
     provenance,
     environment: {
       node: process.version,
@@ -268,11 +269,7 @@ export function writeBenchEvidence(
         : input.executionOrder.some((order) => order.phase === 'memory')
           ? 'measured-or-failed'
           : 'not-selected',
-    solidV2Rc18Installed:
-      provenance.lockedVersions['solid-js'] === '2.0.0-rc.18' &&
-      provenance.lockedVersions['@solidjs/signals'] === '2.0.0-rc.18' &&
-      provenance.lockedVersions['@solidjs/web'] === '2.0.0-rc.18' &&
-      provenance.lockedVersions['@solidjs/vite-plugin'] === '3.0.0-next.51',
+    solidVersion: provenance.lockedVersions['solid-js'],
     measurementNotes: {
       timing: 'Each raw value is page-side click(s) + microtask flush + forced layout in ms.',
       memory: 'Raw values are usedJSHeapSize KB deltas after forced GC, not allocation sampling.',

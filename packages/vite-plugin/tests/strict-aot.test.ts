@@ -1,24 +1,24 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
+import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vite-plus/test';
 import { build, type Rolldown } from 'vite';
 import { purity } from '../src/index.ts';
 import { parseSync } from 'oxc-parser';
-import { renderToString } from '../../ssr/src/render-to-string.ts';
+import { renderToString } from '@purityjs/ssr';
+import { workspaceAliases } from '../../../scripts/workspace-aliases.ts';
 
-const core = resolve(import.meta.dirname, '../../core/src');
-const aliases = [
-  {
-    find: '@purityjs/ssr/runtime',
-    replacement: resolve(import.meta.dirname, '../../ssr/src/runtime.ts'),
-  },
-  { find: '@purityjs/core/csr-runtime', replacement: join(core, 'runtime/csr-runtime.ts') },
-  { find: '@purityjs/core/ssr-bridge', replacement: join(core, 'ssr-bridge.ts') },
-  { find: '@purityjs/ssr', replacement: resolve(import.meta.dirname, '../../ssr/src/html.ts') },
-  { find: '@purityjs/core/jit', replacement: join(core, 'compiler/jit.ts') },
-  { find: '@purityjs/core/runtime', replacement: join(core, 'compiler/runtime.ts') },
-];
+const aliases = workspaceAliases(
+  '@purityjs/compiler',
+  '@purityjs/core',
+  '@purityjs/core/csr-runtime',
+  '@purityjs/core/jit',
+  '@purityjs/core/runtime',
+  '@purityjs/core/ssr-bridge',
+  '@purityjs/signals',
+  '@purityjs/ssr',
+  '@purityjs/ssr/runtime',
+);
 
 describe('strict AOT diagnostics', () => {
   const source =
@@ -312,7 +312,11 @@ describe('strict production client output', () => {
       build: {
         outDir: join(packageDir, 'dist'),
         minify: true,
-        lib: { entry: join(core, 'compiler/jit.ts'), formats: ['es'], fileName: () => 'jit.js' },
+        lib: {
+          entry: workspaceAliases('@purityjs/core/jit')[0].replacement,
+          formats: ['es'],
+          fileName: () => 'jit.js',
+        },
       },
     });
     writeFileSync(
@@ -378,13 +382,6 @@ describe('strict production client output', () => {
   });
 });
 
-const pkgRoot = resolve(import.meta.dirname, '../..');
-const multiChunkAliases = [
-  ...aliases,
-  { find: '@purityjs/core', replacement: join(core, 'index.ts') },
-  { find: '@purityjs/signals', replacement: join(pkgRoot, 'signals/src/index.ts') },
-  { find: '@purityjs/compiler', replacement: join(pkgRoot, 'compiler/src/index.ts') },
-];
 const COMPILER_PATHS = [
   '@purityjs/core/jit',
   '@purityjs/core/jit-client',
@@ -464,7 +461,7 @@ describe('strict AOT across lazy routes and lazy islands (SV2-012)', () => {
       root: dir,
       configFile: false,
       logLevel: 'silent',
-      resolve: { alias: opts.external ? [] : multiChunkAliases },
+      resolve: { alias: opts.external ? [] : aliases },
       plugins: [purity({ hydratable: true })],
       build: {
         write: false,

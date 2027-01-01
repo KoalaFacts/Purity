@@ -11,7 +11,7 @@
 // implementation cleans up). Numbers are noisy by ±a few KB because of V8
 // internal bookkeeping; the trend across cycles is what matters.
 
-import { debounced, lazyResource, resource, state } from '../../packages/core/src/index.ts';
+import { debounced, lazyResource, resource, state } from '@purityjs/core';
 
 const tick = (): Promise<void> => new Promise((r) => queueMicrotask(() => r()));
 const sleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms));

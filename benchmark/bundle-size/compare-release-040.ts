@@ -7,7 +7,7 @@ import { pathToFileURL } from 'node:url';
 import { brotliCompressSync, constants, gzipSync } from 'node:zlib';
 import { build, type Plugin } from 'vite';
 import { chromium, firefox, webkit } from '../tools/playwright-engines.ts';
-import { purity as currentPlugin } from '../../packages/vite-plugin/dist/index.js';
+import { purity as currentPlugin } from '@purityjs/vite-plugin';
 
 // Install the published packages in this ignored directory before measuring.
 const root = resolve(import.meta.dirname, '../..');

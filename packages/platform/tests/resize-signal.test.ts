@@ -4,10 +4,10 @@
 
 import { afterEach, beforeEach, describe, expect, it } from 'vite-plus/test';
 
-import { mount, watch } from '../../core/src/index.ts';
+import { mount, watch } from '@purityjs/core';
 import { resizeSignal } from '../src/browser-signals/index.ts';
-import { popSSRRenderContext, pushSSRRenderContext } from '../../core/src/ssr-context.ts';
-import { makeSSRContext } from '../../core/tests/_helpers.ts';
+import { popSSRRenderContext, pushSSRRenderContext } from '@purityjs/core/ssr-bridge';
+import { makeSSRContext } from '@purity-test/core/helpers';
 
 const tick = (): Promise<void> => new Promise<void>((r) => queueMicrotask(r));
 

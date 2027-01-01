@@ -80,7 +80,7 @@
 
 - Frozen `Solid 2.0.0-rc.18` comparative rows/binding benchmark and payload
   harness (`SV2-001` / `SV2-015`): added
-  [bench-rc18.ts](./benchmark/tools/bench-rc18.ts), extended
+  [bench-rc18.ts](https://github.com/KoalaFacts/Purity/blob/e966a7c7c5295380efdcff293a58e5c1acd166a3/benchmark/tools/bench-rc18.ts), extended
   [profile.ts](./benchmark/tools/profile.ts) with `filter-10k`,
   `clear-filter-10k`, `sort-label-10k`, `create-10k-bound`, and `tmpdir()`
   output, and archived

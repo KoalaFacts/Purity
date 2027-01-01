@@ -8,7 +8,7 @@ import {
   popSSRRenderContext,
   pushSSRRenderContext,
   type SSRRenderContext,
-} from '../../core/src/ssr-context.ts';
+} from '@purityjs/core/ssr-bridge';
 
 function makeCtx(extra: Partial<SSRRenderContext> = {}): SSRRenderContext {
   return {

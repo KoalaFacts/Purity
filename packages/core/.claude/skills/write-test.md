@@ -5,13 +5,13 @@ When asked to write tests for Purity components or features:
 ## Setup
 
 ```ts
-import { describe, expect, it, vi } from 'vitest';
-import { state, compute, watch, component, mount, onMount, onDestroy, onDispose } from '../../core/src/index.ts'; import { html } from '../../core/src/compiler/jit.ts';
+import { describe, expect, it, vi } from 'vite-plus/test';
+import { state, compute, watch, component, mount, onMount, onDestroy, onDispose } from '@purityjs/core';
+import { html } from '@purityjs/core/jit';
 // Or for compiler tests:
-import { parse } from '../../compiler/src/parser.ts';
-import { generate } from '../../compiler/src/codegen.ts';
+import { parse, generate } from '@purityjs/compiler';
 
-const tick = () => new Promise((r) => queueMicrotask(r));
+const tick = () => new Promise<void>((r) => queueMicrotask(r));
 ```
 
 ## Patterns

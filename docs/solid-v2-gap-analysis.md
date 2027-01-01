@@ -1,6 +1,8 @@
 # PurityJS versus Solid v2: gaps that drive the next work
 
-**Audit date:** 2026-10-25, Australia/Sydney. **Purity source:** [`58ff714`](https://github.com/KoalaFacts/Purity/tree/58ff714a336ee1fb34a3d9f77f4e0601e64a2d8f), unreleased 0.5.0. **Primary comparator:** Solid **2.0.0-rc.18**, upstream [`225014b`](https://github.com/solidjs/solid/tree/225014bf8757421a2ea0a9c6ddc148b965eed000).
+Use **one Solid v2 version per checkout** for behavior, payload and performance comparisons. The [root lockfile](../package-lock.json) determines that version. The source audit and archived observations below retain their original inputs. Recheck each contract against the installed version before claiming current parity.
+
+**Audit date:** 2026-10-25, Australia/Sydney. **Purity source:** [`58ff714`](https://github.com/KoalaFacts/Purity/tree/58ff714a336ee1fb34a3d9f77f4e0601e64a2d8f), unreleased 0.5.0. **Comparator at audit:** Solid **2.0.0-rc.18**, upstream [`225014b`](https://github.com/solidjs/solid/tree/225014bf8757421a2ea0a9c6ddc148b965eed000).
 
 **2026-12-03 status refresh (Purity [`668e62a`](https://github.com/KoalaFacts/Purity/tree/668e62af998b4e6c8eb420e8580be35360ffe14b), `0.6.0`):** `solid-v2-gaps.json` and the table below were synced to reflect slices merged through `0.6.0` (`SV2-001`–`SV2-009`, `SV2-013`–`SV2-015`, `SV2-017` now `in_progress`, with `SV2-010`–`SV2-012`, `SV2-016` still `open`), plus the [2026-12-03 exploratory Purity 0.6.0 vs Solid 2.0.4 benchmark snapshot](../benchmark/solid-v2/exploratory/2026-12-03/README.md). No row is marked accepted without all acceptance items verified.
 
@@ -8,21 +10,22 @@ The main competitive capability gaps are async derivation and coherent client bo
 
 This is a source-and-contract audit with explicitly attached observations. It is **not** a complete framework conformance run, a new performance ranking, or a parity percentage. Existing Purity tests and CI runs retain their own scopes. The [machine-readable ledger](./solid-v2-gaps.json) is the status source; the [roadmap](./solid-competitor-roadmap.md) selects the sequence.
 
-## 1. Freeze the thing being compared
+## 1. Use one Solid v2 baseline
 
-The user selected **Solid v2** as the primary target on 2026-10-25. The earlier roadmap's stable-1.9-primary strategy is superseded. v1 can inform an explicitly labelled compatibility discussion; it is not this acceptance baseline.
+The [target manifest](../benchmark/solid-v2/target.json) names the packages and version constraints. [`verifySolidTarget()`](../benchmark/tools/solid-target.ts) checks the installation against [`package-lock.json`](../package-lock.json). Each benchmark build records the resolved package versions, npm integrity values and hashes of the lockfile and target manifest in `benchmark/dist/solid-target.json`. Use that record to identify the exact comparison inputs.
 
-| Layer                               | Selected comparison input                                       | Existing benchmark input at this audit            |
-| ----------------------------------- | --------------------------------------------------------------- | ------------------------------------------------- |
-| Framework / reactive engine         | `solid-js` and `@solidjs/signals` **2.0.0-rc.18**               | Both rc.15                                        |
-| DOM / SSR                           | `@solidjs/web` **2.0.0-rc.18**                                  | rc.14                                             |
-| Compiler / Babel transform          | `@solidjs/compiler` and `@solidjs/babel-plugin` **2.0.0-rc.18** | Both rc.14                                        |
-| Vite integration / start mode       | `@solidjs/vite-plugin` **3.0.0-next.51**                        | next.50                                           |
-| Router, when that workload needs it | `@solidjs/router` **2.0.0-next.42**                             | Must be added to an explicit ecosystem comparison |
+The table shows the **Solid 2.0.6** snapshot when the comparison tracks were unified. Later dependency updates follow the root lockfile automatically.
 
-The [target manifest](../benchmark/solid-v2/target.json) records official registry URLs, publication times, package integrity, upstream commits when supplied, and the existing resolved benchmark tuple. The selected release is a **prerelease**, published on 2026-10-23. This manifest is identity evidence, **not an installed comparison lockfile**. An executable app comparison must also freeze its resolved transitive and platform compiler packages. The existing benchmark manifest and lockfile are unchanged by this audit.
+| Layer                         | Locked package                    | Version |
+| ----------------------------- | --------------------------------- | ------- |
+| Framework and reactive engine | `solid-js` and `@solidjs/signals` | 2.0.6   |
+| DOM and SSR                   | `@solidjs/web`                    | 2.0.6   |
+| Compiler                      | `@solidjs/compiler`               | 2.0.5   |
+| Vite integration              | `@solidjs/vite-plugin`            | 3.0.1   |
 
-Do not select packages by a floating tag or a major number alone. For example, registry `@solidjs/start@2.1.0` declares Solid 1 peers; the Solid 2 fullstack surface instead includes web server functions, the Vite plugin's start mode, and separately versioned routing. The manifest records Start only to document its exclusion. [Official v2 migration](https://v2.solidjs.com/migration/from-solid-1) · [v2 build integration](https://v2.solidjs.com/reference/vite-plugin-solid) · [v2 router](https://v2.solidjs.com/reference/solid-router)
+The compiler and plugin have their own release versions. A router comparison still needs an explicitly pinned, compatible router and server setup. The browser workloads alone cannot establish routing, SSR or hydration parity.
+
+The [rc.18 audit manifest](../benchmark/solid-v2/observations/rc18-target.json) preserves the original registry metadata and separately selected build and router versions. The [isolated application fixture](https://github.com/KoalaFacts/Purity/tree/e966a7c7c5295380efdcff293a58e5c1acd166a3/benchmark/solid-v2/app-fixture) belongs to that historical comparison. Keep every result tied to its own source, toolchain and lockfile.
 
 Mutable preview documentation is secondary to the selected release's actual source when they disagree. In rc.18, effect application is not gated by equality of the compute result, and `from(source)` exists even though an older migration summary describes Observable adapters as removed. Resolve such contradictions before adding a gap or a test expectation. [Release](https://github.com/solidjs/solid/releases/tag/solid-js@2.0.0-rc.18) · [Effect source](https://github.com/solidjs/solid/blob/225014bf8757421a2ea0a9c6ddc148b965eed000/packages/signals/src/core/effect.ts)
 
@@ -41,7 +44,7 @@ Priorities reflect application impact, prerequisites and regression risk. They a
 
 | ID                  | Work to close                                                       | Classification                                                     | Priority | Acceptance workload |
 | ------------------- | ------------------------------------------------------------------- | ------------------------------------------------------------------ | -------- | ------------------- |
-| [SV2-001](#sv2-001) | Frozen comparator and reproducible comparison inputs                | Evidence gap — in progress (`app-fixture`, `#430`, `bench-rc18`)   | P0       | W0                  |
+| [SV2-001](#sv2-001) | Frozen comparator and reproducible comparison inputs                | Evidence gap — in progress (`solid-target.ts`, `#430`)             | P0       | W0                  |
 | [SV2-002](#sv2-002) | Reactive correctness, scheduling and effect observations            | Partial / contract work — in progress (`#294`/`#299`)              | P0       | W0                  |
 | [SV2-003](#sv2-003) | Async derivation through the reactive graph                         | Partial / contract work — in progress (slices 1–3, `#450`)         | P1       | W1                  |
 | [SV2-004](#sv2-004) | Client loading, retained content and coordinated reveal             | Partial / contract work — in progress (slices 1–3, `#449`)         | P1       | W1                  |
@@ -55,7 +58,7 @@ Priorities reflect application impact, prerequisites and regression risk. They a
 | [SV2-012](#sv2-012) | Compiler-free client builds and complete CSP application evidence   | Evidence gap — in progress (`strictAot` + installed CSP smoke)     | P1       | W4                  |
 | [SV2-013](#sv2-013) | Source/owner diagnostics and predictable HMR                        | Partial / contract work — in progress (`slices 1–2`, `#460`)       | P2       | W4                  |
 | [SV2-014](#sv2-014) | Enforced public declaration and negative typing contracts           | Evidence gap — in progress (slices 1–5)                            | P1       | W0                  |
-| [SV2-015](#sv2-015) | Matched current runtime, allocation, retention and payload evidence | Evidence gap — in progress (`#452`, `bench-rc18`, `KeyedEntry._o`) | P0       | W5                  |
+| [SV2-015](#sv2-015) | Matched current runtime, allocation, retention and payload evidence | Evidence gap — in progress (`#452`, `bench-solid`, `solid-target`) | P0       | W5                  |
 | [SV2-016](#sv2-016) | Published consumer, host and accessibility acceptance               | Evidence gap — in progress (`#458`, `03244d6`)                     | P2       | W4                  |
 | [SV2-017](#sv2-017) | Public owner composition and external-source lifetime               | Partial / contract work — in progress (slices 1–2)                 | P2       | W1                  |
 
@@ -88,29 +91,17 @@ The cleanup case compares source-free Purity watches with nested Solid roots. It
 
 ### SV2-001 — Frozen comparator and reproducible comparison inputs
 
-**P0; Evidence gap; open.** Prerequisites: none. Workload: W0.
+**P0. Evidence gap in progress.** No prerequisites. Workload W0.
 
-**Solid v2 target:** The selected target is rc.18 for core, signals and web, with separately versioned build and router packages.
+The [benchmark workspace](../benchmark/package.json), [standalone app comparison](../benchmark/tools/solid-payload.ts) and [rows and binding runner](../benchmark/tools/bench-solid.ts) share the same locked Solid target. [Check the installed packages](../benchmark/tools/solid-target.ts) against the root lockfile before collecting measurements. A changed Solid version can alter the result even with identical Purity code.
 
-**Comparator drift (recorded 2026-11-05, kept current since):** the general benchmark workspace does not use the frozen rc.18 target; it resolves the Solid versions recorded under `benchmarkWorkspaceComparator` in [`target.json`](../benchmark/solid-v2/target.json), which `benchmark/tools/comparator-record.test.ts` checks against `package-lock.json` (rc.20 from #345, rc.21 from #390/#392, stable 2.0.4 from #430). `benchmark/run-bench.ts` results against it are exploratory, not baseline evidence; the frozen rc.18 target is unchanged.
+**Acceptance**
 
-**Purity at the audited source:** Existing benchmark resolves core/signals rc.15, web/compiler/babel-plugin rc.14 and Vite plugin next.50. Its historical results remain valid only for those inputs.
+- Check the five framework and build packages above against the root lockfile and preserve their exact versions, integrity values and source revision with each run.
+- Verify client and server entry selection and observable behavior for the workload under test.
+- Keep old results under their original inputs. Measure a comparator upgrade separately from any Purity change.
 
-**Application consequence:** Without matched versioned inputs, changes cannot establish progress against the agreed Solid v2 target.
-
-**Acceptance:**
-
-- Resolve and archive exact rc.18 framework/build package versions and integrities in an executable comparison lockfile.
-- Verify selected client/server export conditions and baseline behavior before collecting results.
-- Keep old result identities; record changes caused by upgrading the comparator separately from Purity improvements.
-
-**Next bounded action:** Create an isolated rc.18 comparison fixture using the target metadata; retain the existing benchmark until its adapter and parity checks pass.
-
-Purity evidence paths: [benchmark/package.json](https://github.com/KoalaFacts/Purity/blob/58ff714a336ee1fb34a3d9f77f4e0601e64a2d8f/benchmark/package.json) · [package-lock.json](https://github.com/KoalaFacts/Purity/blob/58ff714a336ee1fb34a3d9f77f4e0601e64a2d8f/package-lock.json) · [benchmark/tools/README.md](https://github.com/KoalaFacts/Purity/blob/58ff714a336ee1fb34a3d9f77f4e0601e64a2d8f/benchmark/tools/README.md).
-
-Solid / comparison references: [1](https://github.com/solidjs/solid/releases/tag/solid-js@2.0.0-rc.18).
-
-Executed bounded evidence: [four-observation trace](../benchmark/solid-v2/observations/trace.json) and [reproduction instructions](../benchmark/solid-v2/observations/README.md). Two fixed rc.18 tarballs and their actual client/engine entries execute four Node observations; the full application/compiler fixture and transitive lockfile remain open.
+**Remaining work** includes repeating the [four historical observations](../benchmark/solid-v2/observations/trace.json) on the locked release and verifying the server, streaming and router workloads. The [original replay instructions](../benchmark/solid-v2/observations/README.md) and [rows and binding report](../benchmark/solid-v2/sv2-015-rc18-rows-binding-report.json) describe rc.18 only.
 
 <a id="sv2-002"></a>
 
@@ -438,11 +429,13 @@ Solid / comparison references: [1](https://v2.solidjs.com/reference/solid-js) ·
 
 **P0; Evidence gap; in_progress.** Prerequisites: SV2-001. Workload: W5.
 
-**Solid v2 target:** Performance must be measured for the exact rc.18 application and workload; no release-level universal speed/size claim is used.
+Use the verified Solid versions in [SV2-001](#sv2-001) for each matched application. Compare the same behavior, build mode and compression settings. Keep the following measurements separate.
 
-**Purity at the audited source:** Historical #280 measurements show mixed outcomes at older versions. Row/binding semantic parity and internal bundle/memory gates exist. The normal timing runner does not persist its raw arrays, and no new matched rc.18 result was produced by this audit.
+- `node benchmark/tools/solid-payload.ts` measures standalone production JavaScript for a counter, rows and input binding. Compare each application separately. Summing standalone outputs would count shared code more than once.
+- `node benchmark/tools/bench-solid.ts` compares rows and binding using one benchmark build. Its combined script inventory counts each shared chunk once per framework. Timing and forced-GC memory results describe those workloads only.
+- [Purity package budgets](../benchmark/bundle-size/README.md) cover published entries and selected fixtures. They serve as regression gates. A package entry can have a different export surface from a deployed application.
 
-**Purity now (2026-12-03):** Raw sample archival (`benchmark/tools/run-evidence.ts`) and per-entry Brotli/gzip budgets (`benchmark/bundle-size/measure.ts`) are active. After Chromium DOM/binding parity checks passed, an exploratory full 13-page / 111-op timing + 5-op memory run comparing Purity `0.6.0` (`668e62a`) against `benchmarkWorkspaceComparator` stable **Solid `2.0.4`** was archived in [the 2026-12-03 exploratory snapshot](../benchmark/solid-v2/exploratory/2026-12-03/README.md) (Purity faster on 69 ops, Solid faster on 36, 6 ties). Frozen `rc.18` `app-fixture` timing/allocation runs and lazy-route full-app payloads remain open.
+Follow the [benchmark setup and parity checks](../benchmark/tools/README.md) before timing. The [December 2026 exploratory snapshot](../benchmark/solid-v2/exploratory/2026-12-03/README.md) used Purity `668e62a` and Solid 2.0.4. The [older matched rows and binding report](../benchmark/solid-v2/sv2-015-rc18-rows-binding-report.json) used rc.18. Both retain their original scope.
 
 **Application consequence:** Without current comparable samples, the next performance optimization has no defensible bottleneck or regression baseline.
 
@@ -452,7 +445,7 @@ Solid / comparison references: [1](https://v2.solidjs.com/reference/solid-js) ·
 - Archive raw samples, dispersion, run order, full environment and separate uninstrumented timing, allocation and retained-heap evidence.
 - Record initial-route plus full lazy application raw/gzip/Brotli totals and publish regressions as well as improvements.
 
-**Next bounded action:** Persist existing runner samples after the timed region, refresh a matched rc.18 row/binding baseline, then select one measured bottleneck.
+**Next bounded action** — Repeat the wider workload suite on the same clean revision with the same locked Solid packages. Measure the initial route and the complete lazy application independently.
 
 Purity evidence paths: [benchmark/run-bench.ts](https://github.com/KoalaFacts/Purity/blob/58ff714a336ee1fb34a3d9f77f4e0601e64a2d8f/benchmark/run-bench.ts) · [benchmark/tools/fixture-parity-browser-check.ts](https://github.com/KoalaFacts/Purity/blob/58ff714a336ee1fb34a3d9f77f4e0601e64a2d8f/benchmark/tools/fixture-parity-browser-check.ts) · [benchmark/tools/binding-browser-check.ts](https://github.com/KoalaFacts/Purity/blob/58ff714a336ee1fb34a3d9f77f4e0601e64a2d8f/benchmark/tools/binding-browser-check.ts) · [benchmark/tools/README.md](https://github.com/KoalaFacts/Purity/blob/58ff714a336ee1fb34a3d9f77f4e0601e64a2d8f/benchmark/tools/README.md) · [benchmark/bundle-size/measure.ts](https://github.com/KoalaFacts/Purity/blob/58ff714a336ee1fb34a3d9f77f4e0601e64a2d8f/benchmark/bundle-size/measure.ts).
 
@@ -511,7 +504,7 @@ Executed bounded evidence: [four-observation trace](../benchmark/solid-v2/observ
 ## 5. The first work sequence
 
 1. **Finish the existing correctness slice, SV2-002 / #294.** At the audit checkpoint it is still open on `e22120e`. [CI #961](https://github.com/KoalaFacts/Purity/actions/runs/40115313478) failed the original size gate in both full jobs: core-all Brotli **40,747 B > 40,704 B**; core-actions **5,248 B** meets its **5,248 B** cap. These are actual job-log results, not a pending workflow-summary assumption. Repair this same PR without relaxing the gate. Re-read current head, all reviews and actual CI before normal merge/main verification.
-2. **Make SV2-001 and SV2-015 executable.** Use the pinned rc.18 tuple, prove adapter/DOM/data/state parity, and persist raw samples after the existing timed region. This produces a defensible optimization baseline. Add the small public-declaration gate from SV2-014 as a bounded API-confidence slice.
+2. **Verify SV2-001 and SV2-015 together.** Use the locked Solid inputs, check DOM, data and state parity, and persist raw samples after the timed region. Add the small public-declaration gate from SV2-014 as a bounded API-confidence slice.
 3. **Deliver W1 in small capability slices: SV2-003, SV2-006, then SV2-004.** Start with one owned async derivation and failure path, then complete the visible loading/retained-content journey. Write down lifecycle and update semantics before changing the graph.
 4. **Deliver W2: SV2-005 and the required SV2-008 behavior.** Prove nested update isolation and stateful row editing; then tackle the transaction scope in SV2-007 using that application's actual mutation needs.
 5. **Deliver W3: SV2-009, then SV2-010.** Independent server progress precedes a broader early-hydration promise. Keep existing request isolation, backpressure, deadlines and retention gates.
@@ -561,4 +554,4 @@ Each substantive monitor result and competitive PR should name:
 
 Move a whole row to accepted only after all its stated acceptance conditions have executed evidence, intentional differences are explicit, independent review is addressed, normal CI passes, and the merged main is verified. A documentation change, API addition, test count or one microbenchmark cannot do that.
 
-Keep the **5,248 B core-actions / 40,704 B core-all Brotli** limits and the existing correctness, memory and security gates. Update comparator versions deliberately in a separate baseline change, preserving prior reports. Re-audit the source and active PRs before each run; the snapshot's open/merged labels are dated facts, not permanent instructions.
+Keep the [current package and fixture budgets](../benchmark/bundle-size/budgets.json) and the existing correctness, memory and security gates. The historical `core-actions` and `core-all` limits apply to their original entries. Preserve reports when changing the comparator and recheck the source before each run.

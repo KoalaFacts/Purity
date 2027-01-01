@@ -69,6 +69,12 @@ The scheduled development task follows `.claude/skills/advance-purity/SKILL.md` 
 
 ## Commands
 
+Import sibling packages by their `@purityjs/*` names and public subpaths.
+Use `workspaceAliases` from `scripts/workspace-aliases.ts` for workspace
+source builds and tests. Private test helpers are opt-in through
+`scripts/tsconfig.workspace-tests.json`. Production payload checks resolve
+the published entry points through the workspace packages.
+
 ```bash
 npm test --workspaces           # all tests
 npm test -w packages/core       # one package
@@ -84,7 +90,7 @@ npx vitest run -t "aborts in-flight"       # by test-name pattern
 npm run bench -w packages/core             # vitest micro-benchmarks
 ```
 
-- **Node >= 24** required (`.nvmrc` pins `24`; tooling uses native TS strip + `--conditions=development`).
+- **Node >= 24** required for native TypeScript stripping and `--conditions=development`. Use the latest Node 24 locally. Workflows read the major version from `.nvmrc` and use `check-latest: true` on each run, including releases. Record `node --version` with benchmark results.
 - Tooling is **oxfmt + oxlint** (via `vite-plus`), not Prettier/ESLint. `check` runs `--deny-warnings`, so warnings fail CI — run `check:fix` before pushing.
 - Tests run on **vitest + jsdom**. For async signal updates use `const tick = () => new Promise(r => queueMicrotask(r))`.
 

@@ -246,6 +246,87 @@ describe('virtualEach() current position (SV2-008 slice 2)', () => {
 });
 
 describe('fixed-height windows (SV2-008, SV2-015)', () => {
+  it('observes only surviving inferred rows across filter commits in the same frame', async () => {
+    const observe = vi.fn();
+    const unobserve = vi.fn();
+    const disconnect = vi.fn();
+    const observer = vi.fn(
+      class {
+        observe = observe;
+        unobserve = unobserve;
+        disconnect = disconnect;
+      },
+    );
+    vi.stubGlobal('ResizeObserver', observer);
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => frames.push(fn));
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    const paint = () => frames.splice(0).forEach((fn) => fn(0));
+    const host = document.createElement('div');
+    host.style.cssText = 'height:96px;overflow:auto';
+    let height = 96;
+    Object.defineProperty(host, 'clientHeight', { get: () => height });
+    document.body.append(host);
+    const all = rowsOf(5).map((item) => Object.freeze(item));
+    const rows = state(Object.freeze(all.slice(0, 3)));
+    const app = mount(
+      () =>
+        stableEach(32, undefined, 3)(
+          rows,
+          (item, _, position) => {
+            const el = document.createElement('span');
+            el.textContent = item().label;
+            el.getBoundingClientRect = () => new DOMRect(0, position() * 32, 100, 32);
+            return el;
+          },
+          (item) => item.id,
+        ),
+      host,
+    );
+    try {
+      await tick();
+      paint();
+      const [first, retained, third] = host.querySelectorAll('span');
+      expect(observer).toHaveBeenCalledTimes(1);
+      expect(observe).toHaveBeenCalledTimes(4);
+      observe.mockClear();
+
+      // Allow both reconciliations to commit before the next frame.
+      height = 0;
+      rows(Object.freeze([all[1], all[3], all[4]]));
+      await tick();
+      expect(texts(host)).toEqual(['r1', 'r3', 'r4']);
+      const survivor = host.querySelectorAll('span')[2];
+      rows(Object.freeze([all[1], all[4]]));
+      await tick();
+      expect(texts(host)).toEqual(['r1', 'r4']);
+      expect(host.querySelector('span')).toBe(retained);
+      expect(host.querySelectorAll('span')[1]).toBe(survivor);
+      paint();
+      expect(unobserve).toHaveBeenCalledTimes(2);
+      expect(unobserve).toHaveBeenCalledWith(first);
+      expect(unobserve).toHaveBeenCalledWith(third);
+      expect(observe).toHaveBeenCalledTimes(1);
+      expect(observe).toHaveBeenCalledWith(survivor, { box: 'border-box' });
+
+      height = 96;
+      host.dispatchEvent(new Event('scroll'));
+      paint();
+      expect(observe).toHaveBeenCalledTimes(1);
+      rows(Object.freeze([all[2], all[4]]));
+      await tick();
+      expect(texts(host)).toEqual(['r2', 'r4']);
+    } finally {
+      app.unmount();
+      host.remove();
+    }
+    paint();
+    expect(disconnect).toHaveBeenCalledTimes(1);
+    expect(observe).toHaveBeenCalledTimes(1);
+  });
+
   it('reads only the initial slice of a stable snapshot and follows frozen filter results', async () => {
     const all = Array.from({ length: 10_000 }, (_, i) => Object.freeze({ id: 50_000 - i }));
     Object.freeze(all);

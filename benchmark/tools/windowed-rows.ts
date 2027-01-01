@@ -459,9 +459,61 @@ try {
       assert(scroll.observes <= entering, 'Scrolling registered retained rows');
       assert(scroll.unobserves <= entering, 'Scrolling unregistered retained rows');
       assert(scroll.movingSpacers <= 2 * scroll.steps, 'Scrolling remeasured spacers');
-      assert(scroll.rowAdds <= entering, 'Scrolling reindexed observed rows');
+      assert.equal(scroll.rowAdds, 0, 'Scrolling reindexed observed rows');
     }
     if (variant === inferred) {
+      // Multiple filtered results can commit before a single measurement.
+      // Track real row subscriptions separately from the scroll timing trial.
+      await page.goto('https://purity.test/');
+      const filters = await page.evaluateHandle(trackWindowCosts);
+      const churn = await filters.evaluate(async (read) => {
+        const root = document.createElement('main');
+        document.body.append(root);
+        const app = window.inferredRows(root);
+        const port = root.querySelector<HTMLElement>('[data-purity-window]')!;
+        const settle = async () => {
+          for (let i = 0; i < 5; i++) await new Promise(requestAnimationFrame);
+        };
+        await settle();
+        const initial = read();
+        for (const first of [100, 200, 300]) {
+          app.filter(first);
+          await Promise.resolve();
+          if (port.querySelector('[data-row]')?.getAttribute('data-row') !== String(first))
+            throw Error('Expected a distinct filter commit for ' + first);
+        }
+        await settle();
+        const final = read(true);
+
+        // CSSOM edits can redistribute height without changing the container,
+        // scroll extent, or any DOM attribute. The new roots still need coverage.
+        const sheet = document.createElement('style');
+        document.head.append(sheet);
+        sheet.sheet!.insertRule('[data-row="308"]{height:80px!important}');
+        sheet.sheet!.insertRule('[data-row="309"],[data-row="310"]{height:8px!important}');
+        await settle();
+        const rows = () => [port.querySelectorAll('[data-row]').length, port.scrollHeight];
+        const changed = rows();
+        sheet.remove();
+        await settle();
+        const restored = rows();
+        app.unmount();
+        return {
+          observes: final.observes - initial.observes,
+          unobserves: final.unobserves - initial.unobserves,
+          changed,
+          restored,
+        };
+      });
+      await filters.dispose();
+      console.log({ churn });
+      assert.deepEqual(churn, {
+        observes: 18,
+        unobserves: 18,
+        changed: [17, 9700 * 32],
+        restored: [18, 9700 * 32],
+      });
+
       // Opposite margin changes preserve both the total and every observed
       // box. The leading correction must survive its row leaving the slice.
       style = '[data-row] {height:16px !important; margin-bottom:16px}';

@@ -1,0 +1,197 @@
+// SV2-008, SV2-015. Run node benchmark/tools/window-scroll.ts --before <commit>
+// after package builds. Only virtual.ts varies for the historical control.
+// Report timings separately from the instrumented windowed-rows.ts checks.
+import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
+import { resolve } from 'node:path';
+import { parseArgs } from 'node:util';
+import { purity } from '@purityjs/vite-plugin';
+import { build, normalizePath } from 'vite';
+import { chromium } from './playwright-engines.ts';
+import type {} from './fixtures/inferred-rows.ts';
+
+const {
+  values: { before },
+} = parseArgs({ options: { before: { type: 'string' } } });
+const input = normalizePath(resolve(import.meta.dirname, 'fixtures/inferred-rows.ts'));
+const runtime = 'packages/core/src/virtual.ts';
+
+async function bundle(fixed: boolean, revision?: string) {
+  if (revision) assert.match(revision, /^[\da-f]{7,40}$/i);
+  let loaded = false;
+  let compiled = false;
+  const result = await build({
+    configFile: false,
+    envDir: false,
+    publicDir: false,
+    mode: 'production',
+    logLevel: 'warn',
+    // Resolve all runtime entries to source for one consistent ownership graph.
+    resolve: { conditions: ['module', 'browser', 'development'] },
+    define: { __SSR__: 'false' },
+    plugins: [
+      {
+        name: 'matched-window-input',
+        enforce: 'pre',
+        transform(code, id) {
+          if (normalizePath(id).endsWith('/' + runtime)) {
+            loaded = true;
+            if (revision)
+              return execFileSync('git', ['show', revision + ':' + runtime], {
+                cwd: import.meta.dirname,
+                encoding: 'utf8',
+              });
+          }
+          if (fixed && normalizePath(id) === input)
+            return code.replace(
+              'data-purity-window',
+              'data-purity-window data-purity-row-height="32"',
+            );
+        },
+      },
+      purity({ windowedEach: true }),
+      {
+        name: 'verify-window-mode',
+        enforce: 'post',
+        transform(code, id) {
+          if (normalizePath(id) === input)
+            compiled = code.includes(fixed ? 'fixedEach' : 'stableEach');
+        },
+      },
+    ],
+    build: { write: false, rolldownOptions: { input } },
+  });
+  assert(loaded && compiled, 'Expected the source runtime and matching compiled renderer');
+  assert(!Array.isArray(result) && 'output' in result);
+  const [chunk] = result.output;
+  assert(result.output.length === 1 && chunk.type === 'chunk');
+  return chunk.code;
+}
+
+async function prepare() {
+  const root = document.createElement('main');
+  document.body.append(root);
+  window.inferredRows(root);
+  const port = root.querySelector<HTMLElement>('[data-purity-window]')!;
+  const frame = () => new Promise<void>((done) => requestAnimationFrame(() => done()));
+  await frame();
+  port.scrollTop = 5000 * 32;
+  for (let i = 0; i < 3; i++) await frame();
+
+  // Capture the first child-list delivery after each native scroll. The two
+  // clocks end at DOM availability, before paint. Avoid forcing layout.
+  let dispatched = 0;
+  port.addEventListener(
+    'scroll',
+    () => {
+      dispatched = performance.now();
+    },
+    { passive: true },
+  );
+  return async (steps: number) => {
+    const latency = [];
+    const update = [];
+    for (let i = 1; i <= steps; i++) {
+      const index = 5000 + Math.min(i, steps - i);
+      await frame();
+      const changed = new Promise<number>((done) => {
+        const observer = new MutationObserver(() => {
+          done(performance.now());
+          observer.disconnect();
+        });
+        observer.observe(port, { childList: true });
+      });
+      const start = performance.now();
+      port.scrollTop = index * 32;
+      const end = await Promise.race([
+        changed,
+        frame()
+          .then(frame)
+          .then(() => 0),
+      ]);
+      if (!end || dispatched < start) throw Error('Missing native scroll or row update');
+      latency.push(end - start);
+      update.push(end - dispatched);
+      const rows = port.querySelectorAll<HTMLElement>('[data-row]');
+      if (
+        rows.length !== 26 ||
+        Array.from(rows).some((row, j) => Number(row.dataset.row) !== index - 8 + j)
+      )
+        throw Error('Incorrect buffered rows at ' + index);
+    }
+    await frame();
+    return { latency, update };
+  };
+}
+
+const variants = [
+  ...(before ? [{ name: before, code: await bundle(false, before) }] : []),
+  { name: 'inferred', code: await bundle(false) },
+  { name: 'fixed', code: await bundle(true) },
+].map((variant) => ({
+  ...variant,
+  latency: [] as number[],
+  update: [] as number[],
+  task: [] as number[],
+}));
+const browser = await chromium.launch();
+try {
+  const page = await browser.newPage();
+  page.setDefaultTimeout(10_000);
+  const errors: Error[] = [];
+  page.on('pageerror', (e) => errors.push(e));
+  let code = '';
+  await page.route('https://purity.test/', (route) =>
+    route.fulfill({
+      contentType: 'text/html',
+      headers: {
+        'Cross-Origin-Opener-Policy': 'same-origin',
+        'Cross-Origin-Embedder-Policy': 'require-corp',
+      },
+      body: '<!doctype html><script type="module" src="/app.js"></script>',
+    }),
+  );
+  await page.route('https://purity.test/app.js', (route) =>
+    route.fulfill({ contentType: 'text/javascript', body: code }),
+  );
+  const cdp = await page.context().newCDPSession(page);
+  await cdp.send('Performance.enable');
+  // TaskDuration includes browser and harness work. Collect one mean per
+  // round, keeping the CDP round trips outside the individual scrolls.
+  const task = async () =>
+    (await cdp.send('Performance.getMetrics')).metrics.find((m) => m.name === 'TaskDuration')!
+      .value;
+  const steps = 24;
+  const rounds = 6;
+  for (let i = 0; i < rounds; i++) {
+    for (const variant of variants) {
+      code = variant.code;
+      await page.goto('https://purity.test/');
+      const run = await page.evaluateHandle(prepare);
+      await run.evaluate((move) => move(10));
+      const start = await task();
+      const result = await run.evaluate((move, count) => move(count), steps);
+      variant.task.push((((await task()) - start) * 1000) / steps);
+      variant.latency.push(...result.latency);
+      variant.update.push(...result.update);
+      await run.dispose();
+      assert.deepEqual(errors, []);
+    }
+    variants.push(variants.shift()!);
+  }
+  function summary(ms: number[]) {
+    ms.sort((a, b) => a - b);
+    const pct = (p: number) => +ms[Math.ceil(ms.length * p) - 1].toFixed(3);
+    return { p50: pct(0.5), p95: pct(0.95) };
+  }
+  console.log({ chromium: browser.version(), rounds, steps });
+  for (const v of variants)
+    console.log({
+      mode: v.name,
+      scrollToDomMs: summary(v.latency),
+      eventToDomMs: summary(v.update),
+      taskMsPerStep: summary(v.task),
+    });
+} finally {
+  await browser.close();
+}

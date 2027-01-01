@@ -1493,7 +1493,7 @@ function ownsText(node: ASTNode, index: number): boolean {
 
 // A bare accessor in a text slot is read by the renderer. In a property,
 // event or two-way binding it can escape or be called with arbitrary data.
-// Only simple roots create Text nodes directly. Nested template results
+// Cloned templates also benefit from known callable children. Nested template results
 // can be inserted once even when their parent uses a cloned template.
 function childCandidates(nodes: HtmlTemplateNode[]): Expression[] {
   const slots: Expression[] = [];
@@ -1527,10 +1527,10 @@ function isCandidate(expr: Expression, simple: boolean) {
   if (expr.type === 'TaggedTemplateExpression')
     return expr.tag.type === 'Identifier' && expr.tag.name === 'html';
   if (expr.type === 'CallExpression') return !expr.optional && expr.callee.type === 'Identifier';
-  if (!simple) return false;
   return (
     expr.type === 'Identifier' ||
-    (expr.type === 'ArrowFunctionExpression' &&
+    (simple &&
+      expr.type === 'ArrowFunctionExpression' &&
       expr.body.type === 'CallExpression' &&
       expr.body.callee.type === 'Identifier' &&
       !expr.body.arguments.length)

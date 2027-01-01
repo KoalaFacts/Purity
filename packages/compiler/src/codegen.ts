@@ -1016,7 +1016,9 @@ function genPositionalBindings(slots: Slot[], root: string, ctx?: Bindings): str
 function addExpression(ctx: Bindings, slotVar: string, index: number, createdText = false): void {
   const id = bindVarCounter++;
   const xv = `_xv${id}`;
-  const tn = `_tn${id}`;
+  // Cloned templates already have a distinct local per slot. All paths
+  // are resolved before binding, so updates can replace that local directly.
+  const tn = createdText ? `_tn${id}` : slotVar;
   const getter = ctx.getters?.[index];
   const fl = getter ? '' : xv;
   const val = `_v[${index}]`;
@@ -1041,7 +1043,7 @@ function addExpression(ctx: Bindings, slotVar: string, index: number, createdTex
   // Retain only callable values in the watch closure. Its guard is the
   // getter itself, so static children need neither a flag nor a retained value.
   const setup =
-    `var ${xv}=${read},${tn}=${slotVar};` +
+    `var ${xv}=${read}${createdText ? `,${tn}=${slotVar}` : ''};` +
     (fl ? `if(typeof ${xv}!=='function'){__purity_sw__(${tn},${xv});${xv}=0}` : '');
   const reactive = text ? `__purity_tx__(${tn},${xv}());` : slotUpdate(xv, tn);
   addBinding(ctx, index, { setup, reactive, flag: fl });
@@ -1094,18 +1096,20 @@ function genAttrBinding(
     };
   };
 
+  // Once ordinary attributes pay for the shared writer, boolean getters
+  // can use it too. Cache the coerced value, as in the inline path.
+  if (ctx.sharedAttrs && (shareableAttribute(attr, ctx) || (attr.kind === 'bool' && getter))) {
+    return {
+      setup: `var ${av}=${val},${last}=0/0;`,
+      reactive: `${last}=_attr(${el},${qname},${attr.kind === 'bool' ? '!!' : ''}${av}(),${last});`,
+      flag: '',
+    };
+  }
   switch (attr.kind) {
     case 'event':
       return { setup: `${el}.addEventListener(${qname},${val});`, reactive: '' };
 
     case 'dynamic': {
-      if (ctx.sharedAttrs && shareableAttribute(attr, ctx)) {
-        return {
-          setup: `var ${av}=${val},${last}=0/0;`,
-          reactive: `${last}=_attr(${el},${qname},${av}(),${last});`,
-          flag: '',
-        };
-      }
       const set = (x: string) =>
         `${el}.setAttribute(${qname},${x}===true?'':String(${safeBindingValue(attr.name, x, deps)}));`;
       return memo(

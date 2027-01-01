@@ -5,7 +5,12 @@
 // height-index trees, ResizeObserver row tracking, and spacer management.
 // ---------------------------------------------------------------------------
 
-import { addDisposer, getCurrentContext, state, watchEffectInternal } from '@purityjs/signals';
+import {
+  addDisposer,
+  getCurrentContext,
+  itemSignalInternal,
+  watchEffectInternal,
+} from '@purityjs/signals';
 import {
   type EachMapFn,
   type EachState,
@@ -21,8 +26,6 @@ import {
 } from './control.ts';
 import { warnDuplicateKey } from './control/keys.ts';
 import type { SSRHtml } from './hooks.ts';
-
-type EachWindowRange<T> = [start: number, end: number, rows: WindowData<T>];
 
 type WindowEntry = KeyedEntry & { observed?: boolean };
 
@@ -45,6 +48,8 @@ interface WindowData<T> {
   indices?: number[];
 }
 
+type WindowState = { entries: KeyedEntry[]; head?: number };
+
 interface WindowHeights {
   start: number;
   estimate: number;
@@ -53,7 +58,7 @@ interface WindowHeights {
   indexAt(offset: number): number;
   uniform?: boolean;
   measure?(
-    entries: KeyedEntry[],
+    state: WindowState,
     parent: Element,
     view: Window,
     observer: ResizeObserver | undefined,
@@ -197,7 +202,7 @@ function measuredHeights(
       // the viewport edge lies inside this row.
       return offset > 0 ? index + 0.5 : index;
     },
-    measure(entries, parent, view, observer, viewportHeight) {
+    measure({ entries, head = 0 }, parent, view, observer, viewportHeight) {
       heights.uniform = false;
       if (heights.start < 0) return false;
       // Fragment roots can change under a retained key. Track them as we measure.
@@ -209,11 +214,14 @@ function measuredHeights(
         viewportHeight && entries.length && (parseFloat(view.getComputedStyle(parent).rowGap) || 0);
       let nextTop: number | undefined;
       for (let i = entries.length - 1; i >= 0; i--) {
-        if (!observed && observer) observeRow(entries[i], observer);
+        // A measured neighbour is the next row in DOM order, including
+        // across a ring wrap. No need to rotate either backing array.
+        const entry = entries[(head + i) % entries.length];
+        if (!observed && observer) observeRow(entry, observer);
         let top = Infinity,
           bottom = -Infinity;
         let last: Element | undefined;
-        for (const node of entries[i].nodes) {
+        for (const node of entry.nodes) {
           if (node.nodeType !== 1) continue;
           const row = node as Element;
           if (next) {
@@ -275,13 +283,11 @@ function measuredHeights(
   return heights;
 }
 
-function spacerTag(parentTag = '') {
-  if (/^[uo]l$/.test(parentTag)) return 'li';
-  return /^t(body|head|foot)$/.test(parentTag) ? 'tr' : 'div';
-}
-
-function createEachSpacer(doc: Document, tag: string): HTMLElement {
-  const spacer = doc.createElement(tag);
+function createEachSpacer(parent: Node, host?: string, old?: HTMLElement) {
+  const name = (parent as Element).localName ?? host ?? '';
+  const tag = /^[uo]l$/.test(name) ? 'li' : /^t(body|head|foot)$/.test(name) ? 'tr' : 'div';
+  if (old?.localName === tag) return old;
+  const spacer = (parent.ownerDocument ?? document).createElement(tag);
   spacer.setAttribute('aria-hidden', 'true');
   spacer.setAttribute('data-purity-window-spacer', '');
   const reset = 'box-sizing:border-box;height:0;padding:0;border:0;';
@@ -293,6 +299,11 @@ function createEachSpacer(doc: Document, tag: string): HTMLElement {
     const cell = (spacer as HTMLTableRowElement).insertCell();
     cell.colSpan = 1000;
     cell.style.cssText = reset;
+  }
+  if (old) {
+    sizeEachSpacer(spacer, parseFloat(old.style.height));
+    old.replaceWith(spacer);
+    replaceOwnedNodes([old], [spacer]);
   }
   return spacer;
 }
@@ -331,16 +342,20 @@ type WindowRenderer = <T>(
 ) => DocumentFragment;
 
 // The strict client compiler can supply a one-row edit for a proven window.
-// Keep the row lifecycle and observation policy here, including on fallback.
+// With no edit, restore DOM order before the ordinary disposer runs.
 type WindowSlide = <T>(
-  state: EachState<T>,
-  items: T[],
-  start: number,
-  end: number,
-  previous: number,
-  bottom: HTMLElement,
-  key: (item: T, index: number) => unknown,
-  rows: ReturnType<typeof eachRowOps<T>>,
+  state: EachState<T> & WindowState,
+  ...change:
+    | []
+    | [
+        items: T[],
+        start: number,
+        end: number,
+        previous: number,
+        bottom: HTMLElement,
+        key: (item: T, index: number) => unknown,
+        rows: ReturnType<typeof eachRowOps<T>>,
+      ]
 ) => boolean;
 
 function windowRenderer(
@@ -356,10 +371,7 @@ function windowRenderer(
     finish(eachState, getList, mapFn, getKey, containerNode, endMarker) {
       // AOT knows the host before the fragment is attached. Recheck the
       // actual parent at mount in case the fragment has been moved.
-      let top = createEachSpacer(
-        containerNode.ownerDocument ?? document,
-        spacerTag((containerNode as Element).localName ?? host),
-      );
+      let top = createEachSpacer(containerNode, host);
       let bottom = top.cloneNode(true) as HTMLElement;
       const firstNode = eachState.entries[0]?.nodes[0];
       containerNode.insertBefore(
@@ -374,57 +386,59 @@ function windowRenderer(
       let observer: ResizeObserver | undefined;
       // A compiled viewport can only reduce the detached window. Always check
       // the actual range on attach because style and scroll position can differ.
-      const initialEnd = Math.min(
+      let from = 0;
+      let to = Math.min(
         EACH_WINDOW_INITIAL_ROWS,
         (visible || EACH_WINDOW_INITIAL_ROWS) + EACH_WINDOW_OVERSCAN,
         Math.max(EACH_WINDOW_OVERSCAN, Math.ceil(EACH_WINDOW_INITIAL_HEIGHT / heights.estimate)),
       );
-      // Publish one coherent snapshot for both source and viewport updates.
-      const range = state<EachWindowRange<any>>([0, initialEnd, { items: [] }]);
+      // Publish the source and both range bounds together, without allocating
+      // a new range tuple or row adapters on each scroll.
+      let data: WindowData<any>;
+      let offset: number;
+      let revision = 0;
+      const changed = itemSignalInternal(0);
       const ops = eachRowOps(mapFn);
-
+      const position = (i: number) => data.indices?.[offset + i] ?? offset + i;
+      const windowKey = (item: any, index: number) =>
+        data.keys ? data.keys[offset + index] : getKey(item, offset + index);
+      const rows: typeof ops = {
+        create(item, index) {
+          const entry = ops.create(item, position(index));
+          if (heights.uniform) observeRow(entry, observer!);
+          return entry;
+        },
+        update: (entry, item, index) => ops.update(entry, item, position(index)),
+        release(entry) {
+          if ((entry as WindowEntry).observed) observer!.unobserve(entry.nodes[0] as Element);
+          ops.release(entry);
+        },
+      };
       const disposeItems = watchEffectInternal(() => {
         const items = getList() || [];
-        const rows = heights.rebuild?.(items, getKey) ?? { items };
+        data = heights.rebuild?.(items, getKey) ?? { items };
         // A clear followed by a refill can occur before the next measurement.
-        const [from, to] = range.peek();
-        range(rows.items.length ? [from, to, rows] : [0, to - from, rows]);
+        if (!data.items.length) {
+          to -= from;
+          from = 0;
+        }
+        changed(++revision);
       });
 
       try {
         watchEffectInternal(() => {
-          const [from, to, { items, keys, indices }] = range();
+          changed();
+          const { items } = data;
           const container = bottom.parentNode;
           if (!container) return;
           const { length } = items;
           const end = Math.min(length, to);
-          const start = from >= length ? Math.max(0, length - (to - from)) : from;
-          // Positions refer to the source list, including skipped duplicates.
-          const position = (i: number) => (indices ? indices[start + i] : start + i);
-          const rows: typeof ops = {
-            create(item, index) {
-              const entry = ops.create(item, position(index));
-              if (heights.uniform) observeRow(entry, observer!);
-              return entry;
-            },
-            update: (entry, item, index) => ops.update(entry, item, position(index)),
-            release(entry) {
-              if ((entry as WindowEntry).observed) observer!.unobserve(entry.nodes[0] as Element);
-              ops.release(entry);
-            },
-          };
-          if (!slide?.(eachState, items, start, end, heights.start, bottom, getKey, rows))
-            reconcileEach(
-              eachState,
-              items.slice(start, end),
-              container,
-              bottom,
-              (item, index) => (keys ? keys[start + index] : getKey(item, start + index)),
-              rows,
-            );
-          sizeEachSpacer(top, heights.prefix(start));
+          offset = from >= length ? Math.max(0, length - to + from) : from;
+          if (!slide?.(eachState, items, offset, end, heights.start, bottom, getKey, rows))
+            reconcileEach(eachState, items.slice(offset, end), container, bottom, windowKey, rows);
+          sizeEachSpacer(top, heights.prefix(offset));
           sizeEachSpacer(bottom, heights.prefix(length) - heights.prefix(end));
-          heights.start = start;
+          heights.start = offset;
           schedule?.();
         });
       } catch (error) {
@@ -454,18 +468,8 @@ function windowRenderer(
         if (!parent) return;
         pendingObserver?.disconnect();
         pendingObserver = undefined;
-        const tag = spacerTag(parent.localName);
-        if (tag !== top.localName) {
-          const swap = (spacer: HTMLElement) => {
-            const expected = createEachSpacer(doc, tag);
-            sizeEachSpacer(expected, parseFloat(spacer.style.height));
-            spacer.replaceWith(expected);
-            replaceOwnedNodes([spacer], [expected]);
-            return expected;
-          };
-          top = swap(top);
-          bottom = swap(bottom);
-        }
+        top = createEachSpacer(parent, host, top);
+        bottom = createEachSpacer(parent, host, bottom);
 
         const scrollport = findEachScrollport(parent, view);
         const viewport = scrollport ?? view;
@@ -477,39 +481,40 @@ function windowRenderer(
         const updateRange = () => {
           frame = undefined;
           if (cleanup === null) return;
-          const { entries } = eachState;
           const height =
             scrollport?.clientHeight ?? (view.innerHeight || EACH_WINDOW_INITIAL_HEIGHT);
-          const [from, to, rows] = range.peek();
-          const { length } = rows.items;
+          const { length } = data.items;
           const viewportTop = scrollport ? y(scrollport) + scrollport.clientTop : 0;
           const scroll = heights.measure ? (scrollport?.scrollTop ?? view.scrollY) : 0;
-          let offset = scroll - origin;
-          let changed;
+          let distance = scroll - origin;
+          let corrected;
           // A uniform slice ends at its predicted position relative to the
           // scrollport. Re-anchor when the list moves or the space changes.
           if (
             !heights.uniform ||
-            y(bottom) !== viewportTop - offset + (heights.start + entries.length) * heights.estimate
+            y(bottom) !==
+              viewportTop - distance + (heights.start + eachState.entries.length) * heights.estimate
           ) {
-            offset = viewportTop - y(top);
-            origin = scroll - offset;
-            changed = heights.measure?.(entries, parent, view, observer, height);
+            distance = viewportTop - y(top);
+            origin = scroll - distance;
+            corrected = heights.measure?.(eachState, parent, view, observer, height);
           }
           if (!height) return;
-          let start = 0;
-          let end;
-          if (length) {
-            start = Math.max(
-              0,
-              Math.min(length, Math.floor(heights.indexAt(offset))) - EACH_WINDOW_OVERSCAN,
-            );
-            end = Math.min(
-              length,
-              Math.ceil(heights.indexAt(Math.max(0, offset + height))) + EACH_WINDOW_OVERSCAN,
-            );
-          } else end = Math.ceil(height / heights.estimate) + EACH_WINDOW_OVERSCAN;
-          if (changed || start !== from || end !== to) range([start, end, rows]);
+          const start = Math.max(
+            0,
+            Math.min(length, Math.floor(heights.indexAt(distance))) - EACH_WINDOW_OVERSCAN,
+          );
+          const end = length
+            ? Math.min(
+                length,
+                Math.ceil(heights.indexAt(Math.max(0, distance + height))) + EACH_WINDOW_OVERSCAN,
+              )
+            : Math.ceil(height / heights.estimate) + EACH_WINDOW_OVERSCAN;
+          if (corrected || start !== from || end !== to) {
+            from = start;
+            to = end;
+            changed(++revision);
+          }
         };
         schedule = () => {
           frame ??= useFrame
@@ -549,6 +554,7 @@ function windowRenderer(
         pendingObserver?.disconnect();
         cleanup?.();
         cleanup = null;
+        slide?.(eachState);
       });
       registerEachAutoDispose(eachState, endMarker, disposeEntry, () => {
         top.remove();

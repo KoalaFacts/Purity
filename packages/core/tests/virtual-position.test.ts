@@ -251,9 +251,13 @@ describe('fixed-height windows (SV2-008, SV2-015)', () => {
   it('slides stable windows by one row in either direction and resumes keyed updates after filtering', async () => {
     const frames: FrameRequestCallback[] = [];
     vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => frames.push(fn));
+    let resize!: () => void;
     vi.stubGlobal(
       'ResizeObserver',
       class {
+        constructor(notify: (entries: { target: Element }[]) => void) {
+          resize = () => notify([{ target: host }]);
+        }
         observe = vi.fn();
         unobserve = vi.fn();
         disconnect = vi.fn();
@@ -266,7 +270,8 @@ describe('fixed-height windows (SV2-008, SV2-015)', () => {
     });
     const host = document.createElement('div');
     host.style.cssText = 'height:320px;overflow:auto';
-    Object.defineProperty(host, 'clientHeight', { value: 320 });
+    let height = 320;
+    Object.defineProperty(host, 'clientHeight', { get: () => height });
     document.body.append(host);
     const all = rowsOf(10_001).map((item) => Object.freeze(item));
     const rows = state(Object.freeze(all.slice(0, -1)));
@@ -274,9 +279,15 @@ describe('fixed-height windows (SV2-008, SV2-015)', () => {
     const created: number[] = [];
     const disposed: number[] = [];
     const failure = new Error('failed to render an incoming row');
-    const slide = new Function('return ' + windowSlide('slide'))() as Parameters<
-      typeof stableEach
-    >[3];
+    type Slide = NonNullable<Parameters<typeof stableEach>[3]>;
+    const compiled = new Function('return ' + windowSlide('slide'))() as Slide;
+    let live!: Pick<control.EachState<unknown, control.KeyedEntry>, 'entries' | 'keys'>;
+    const adapters = new Set<unknown>();
+    const slide: Slide = (state, ...change) => {
+      live = state;
+      if (change.length) adapters.add(change[6]);
+      return compiled(state, ...change);
+    };
     let failOnce = true;
     const app = mount(
       () =>
@@ -339,16 +350,38 @@ describe('fixed-height windows (SV2-008, SV2-015)', () => {
       // Return to the last committed offset before retrying the failed step.
       await scroll(5000);
       const update = vi.spyOn(factory.mock.results[0].value, 'update');
-      for (const [index, entering, leaving] of [
-        [5001, 5018, 4992],
-        [5000, 4992, 5018],
-        [4999, 4991, 5017],
-      ]) {
-        const forward = entering > leaving;
+      const writes = { entries: 0, keys: 0 };
+      function countWrites<T>(array: T[], name: keyof typeof writes) {
+        return new Proxy(array, {
+          set(target, key, value) {
+            if (key !== 'length') writes[name]++;
+            return Reflect.set(target, key, value);
+          },
+        });
+      }
+      live.entries = countWrites(live.entries, 'entries');
+      live.keys = countWrites(live.keys, 'keys');
+      const { entries, keys: ids } = live;
+      const perStep = new Set<string>();
+      adapters.clear();
+      let index = 5000;
+      // Cross each end of the backing storage before returning to the filter case.
+      for (let step = 0; step < 55; step++) {
+        const forward = step < 27;
+        index += forward ? 1 : -1;
+        const entering = forward ? index + 17 : index - 8;
+        const leaving = forward ? index - 9 : index + 18;
         const count = created.length;
         const releases = disposed.length;
         keys.length = 0;
+        writes.entries = writes.keys = 0;
+        // Force a measurement with a wrapped head. It must read logical
+        // neighbours without linearizing either backing array.
+        if (step === 25) resize();
         const after = await scroll(index);
+        expect(live.entries).toBe(entries);
+        expect(live.keys).toBe(ids);
+        perStep.add(`${writes.entries}/${writes.keys}`);
         expect(after).toHaveLength(26);
         expect(created.slice(count)).toEqual([entering]);
         expect(disposed.slice(releases)).toEqual([leaving]);
@@ -362,6 +395,9 @@ describe('fixed-height windows (SV2-008, SV2-015)', () => {
         before = after;
       }
 
+      expect.soft([...perStep]).toEqual(['1/1']);
+      expect.soft(adapters.size).toBe(1);
+
       // A new snapshot can have the same length yet shift and reorder retained keys.
       const filtered = all.slice(1);
       [filtered[4991], filtered[4992]] = [filtered[4992], filtered[4991]];
@@ -372,10 +408,21 @@ describe('fixed-height windows (SV2-008, SV2-015)', () => {
       expect(reordered[1]).toBe(before[1]);
       expect(texts(host).slice(0, 2)).toEqual(['4993:4993:4991', '4992:4992:4992']);
       expect((await scroll(8000))[0].textContent).toBe('7993:7992:7992');
+      const rotated = await scroll(8001);
+      height = 64;
+      resize();
+      const smaller = await scroll(8001);
+      expect(smaller).toHaveLength(18);
+      smaller.forEach((node, i) => expect(node).toBe(rotated[i]));
+      expect(bottom.style.height).toBe(`${(10_000 - 7993 - 18) * 32}px`);
+      const final = await scroll(8002);
+      expect(final[0]).toBe(smaller[1]);
+      expect(final.at(-1)?.textContent).toBe('8012:8011:8011');
     } finally {
       app.unmount();
       host.remove();
     }
+    expect(disposed.slice(-18)).toEqual(Array.from({ length: 18 }, (_, i) => 7995 + i));
     expect(disposed.sort()).toEqual(created.sort());
   });
 

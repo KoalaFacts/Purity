@@ -27,6 +27,7 @@ function inferredRows(root: HTMLElement) {
 declare global {
   interface Window {
     inferredRows: typeof inferredRows;
+    windowKeys: number;
   }
 }
 

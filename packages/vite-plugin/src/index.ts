@@ -37,6 +37,7 @@ import { keyedSelections, type KeyedList, type KeyedRow, type WindowHost } from 
 import { analyzeBindings, type FilterMode, type ModuleBindings } from './module-bindings.ts';
 import { bindingTarget, foldStaticBindings, getterKind } from './static-bindings.ts';
 import { readWindowStyles, rowStride, windowCapacity, type WindowStyles } from './window-styles.ts';
+import { windowSlide } from './window-slide.ts';
 
 import {
   attachLoaderInfo,
@@ -1767,8 +1768,6 @@ function renderNode(
 ): string {
   if ('windowed' in node) {
     if (node.height) {
-      if (node.stable) ctx.stableWindow = true;
-      else ctx.fixedWindow = true;
       const host = node.tag === 'tr' ? ',"tbody"' : node.tag === 'li' ? ',"ul"' : '';
       let visible = node.visible;
       if (typeof visible === 'string') {
@@ -1777,8 +1776,15 @@ function renderNode(
         const value = `globalThis.getComputedStyle(globalThis.document.documentElement).getPropertyValue(${JSON.stringify(visible)})`;
         visible = `globalThis.Math.ceil(${value}.match(/^(\\d+(?:\\.\\d+)?)px$/)?.[1]/${node.height})`;
       } else if (typeof visible === 'object') visible = visible.expression;
+      if (node.stable) {
+        const slide = `${ctx.prefix}_slide__`;
+        if (!ctx.stableWindow) ctx.hoists.push(windowSlide(slide));
+        ctx.stableWindow = true;
+        return `${ctx.prefix}_stable__(${node.height}${host || ',void 0'},${visible ?? 'void 0'},${slide})`;
+      }
+      ctx.fixedWindow = true;
       const args = visible ? `${host || ',void 0'},${visible}` : host;
-      return `${ctx.prefix}_${node.stable ? 'stable' : 'fixed'}__(${node.height}${args})`;
+      return `${ctx.prefix}_fixed__(${node.height}${args})`;
     }
     ctx.windowed = true;
     return `${ctx.prefix}_window__`;

@@ -97,14 +97,15 @@ building the packages to check all 26 mounted records at every step.
 | Spacer rectangle reads, ten steps              |                    40 |           20 |                 20 |
 | Row additions to observation sets, ten steps   |                   260 |            0 |                  0 |
 | Row observe / unobserve calls, ten steps       |               10 / 10 |      10 / 10 |              0 / 0 |
-| Orders and shared runtime, gzip bytes          |                13,561 |       13,402 |             12,645 |
+| Orders and shared runtime, gzip bytes          |                13,561 |       13,645 |             12,654 |
 
 The inferred window still observes each entering row and checks the
 trailing spacer against the scroll offset. The counts exclude scrollport
 reads and do not measure elapsed time. Production sizes sum the two
 individually gzipped scripts at level 9. Sharing repeated ordinary AOT
 attribute writes alone took the inferred build to 13,442 B. The window
-changes took it to 13,424 B at `78e1a28`, then 13,402 B.
+changes took it to 13,424 B at `78e1a28`, then 13,402 B at `0e1152b`.
+The single-row update adds 243 B to that inferred build.
 
 When three filters replaced all 18 rows before one animation frame,
 observation calls dropped from 54 to 18 and removals from 54 to 18
@@ -112,16 +113,22 @@ against `78e1a28`. Only the final rows needed new subscriptions. Moving
 height between three of those rows kept the total at 310,400 px. The
 window correctly shrank to 17 rows and returned to 18 after restoration.
 
-Run `node benchmark/tools/window-scroll.ts --before 78e1a28` separately
-to measure uninstrumented row geometry on the same 10,000-row template.
-The control replaces only `virtual.ts`. Each mode warms up for ten steps
-before each of six rotating rounds of 24 steps. The clocks start at the
-scroll position write and the native scroll event respectively, and end
-at the buffered DOM update before paint. In two Chromium 159 runs the
-event-to-DOM median was 0.67–0.70 ms inferred, 0.68–0.69 ms on the
-previous runtime and 0.65 ms fixed. The small differences varied across
-runs. These results establish fewer subscriptions on repeated filtering
-without establishing a speedup for ordinary scrolling.
+For SV2-008 and SV2-015, ten one-row moves across the middle of the
+10,000-row fixture read 10 keys, down from 260 at `0e1152b`. Each step kept
+25 of 26 DOM nodes. The focused `virtual-position.test.ts` check also
+counts retained row updates, down from 25 to zero per step. The two
+ordered arrays still shift references. The compiler skips the per-row
+work, and the next general diff restores its order numbers once.
+
+Run `node benchmark/tools/window-scroll.ts --before 0e1152b` separately.
+The control loads the previous `virtual.ts` and omits the new compiler
+argument. Each mode warms up for ten steps before each of six rotating
+rounds of 24 steps. In one isolated Chromium 159 run, median native event
+to DOM update was 0.640 ms before, 0.585 ms inferred and 0.625 ms fixed.
+From the scroll position write, all three took about 17 ms before paint.
+Median task time per step, including the harness, rose from 4.365 to
+4.902 ms for inferred rows. These timings do not establish an overall
+scrolling speedup.
 
 The following Chromium 159 production comparison at `bef18d3` kept the same
 desk and search code and swapped only the generated window renderer. At

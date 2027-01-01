@@ -47,9 +47,9 @@ describe('stylesheet window sizing', () => {
       .replace('<div>${item}', '<div class="item">${item}');
     const css = fixed + '.item {height:32px}';
     const { compile, sheet } = fixture(css);
-    expect(compile(list)).toContain('__purity_stable__(32,void 0,10)');
+    expect(compile(list)).toContain('__purity_stable__(32,void 0,10,__purity_slide__)');
     writeFileSync(sheet, css.replace('32px', '40px'));
-    expect(compile(list)).toContain('__purity_stable__(40,void 0,8)');
+    expect(compile(list)).toContain('__purity_stable__(40,void 0,8,__purity_slide__)');
     for (const rule of [
       '.item {height:2rem}',
       '.item {height:32px !important}',

@@ -87,6 +87,36 @@ try {
         samples.sort((a, b) => a - b);
         return { p50: samples[49], p95: samples[94] };
       });
+      // Select the incoming row, slide it out and back, then select a
+      // retained row. This exercises the compiled key lookup on both edges.
+      await viewport.evaluate(async (port) => {
+        const move = async (index: number) => {
+          port.scrollTop = index * 60;
+          for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
+          return Array.from(port.querySelectorAll<HTMLElement>('tr[data-order]'));
+        };
+        const select = async (row: HTMLElement) => {
+          row.querySelector('button')!.click();
+          await Promise.resolve();
+          if (port.querySelector('tr.selected[aria-current="true"]') !== row)
+            throw Error('Selection missed a mounted order');
+        };
+        const before = await move(5000);
+        const next = await move(5001);
+        if (next.length !== before.length || next[0] !== before[1])
+          throw Error('Expected a one-row window shift');
+        await select(next.at(-1)!);
+        const back = await move(5000);
+        if (port.querySelector('tr.selected') || back[1] !== before[1])
+          throw Error('Selection or identity lost on reverse scroll');
+        const again = await move(5001);
+        if (port.querySelector('tr.selected') !== again.at(-1))
+          throw Error('Re-entering order lost its selection');
+        await select(before[1]);
+        if (port.querySelectorAll('tr.selected').length !== 1)
+          throw Error('Stale selection in the shifted window');
+        await move(0);
+      });
       await order(49999).click();
       assert.match(await page.locator('#details').innerText(), /49999/);
       const selected = viewport.locator('tr.selected[aria-current="true"]');
@@ -298,7 +328,9 @@ try {
         );
         assert.equal(await rows.count(), capacity + 8);
         assert.deepEqual(
-          await page.evaluate(() => (window as Window & { mountStats(): number[] }).mountStats()),
+          await page.evaluate(() =>
+            (window as typeof window & { mountStats(): number[] }).mountStats(),
+          ),
           [0, 0],
         );
         await viewport.evaluate((el) => (el.scrollTop = el.scrollHeight));

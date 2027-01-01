@@ -386,6 +386,36 @@ try {
       assert.equal(scroll.indexes, 0);
       assert.equal(scroll.stationary, 0);
       assert(scroll.moving <= 2 * scroll.steps, 'Scrolling remeasured retained rows');
+
+      // Opposite margin changes preserve both the total and every observed
+      // box. The leading correction must survive its row leaving the slice.
+      style = '[data-row] {height:16px !important; margin-bottom:16px}';
+      await page.goto('https://purity.test/');
+      const spacing = await page.evaluate(async () => {
+        const root = document.createElement('main');
+        document.body.append(root);
+        window.inferredRows(root);
+        const port = root.querySelector<HTMLElement>('[data-purity-window]')!;
+        port.style.overflowAnchor = 'none';
+        const row = (id: number) => port.querySelector<HTMLElement>(`[data-row="${id}"]`)!;
+        const settle = async (frames = 6) => {
+          for (let i = 0; i < frames; i++)
+            await new Promise((resolve) => requestAnimationFrame(resolve));
+        };
+        await settle();
+        port.scrollTop = 5000 * 32;
+        await settle();
+        row(4992).style.marginBottom = '0px';
+        row(5010).style.marginBottom = '32px';
+        port.dispatchEvent(new Event('scroll'));
+        await settle();
+        const rows = port.querySelectorAll('[data-row]').length;
+        port.scrollTop += 32;
+        await settle(8);
+        const offset = row(5000).getBoundingClientRect().top - port.getBoundingClientRect().top;
+        return { rows, extent: port.scrollHeight, offset };
+      });
+      assert.deepEqual(spacing, { rows: 27, extent: 320000, offset: -48 });
     }
     if (variant === measured || variant === inferred) {
       // A fraction of a pixel on every row can put the requested item

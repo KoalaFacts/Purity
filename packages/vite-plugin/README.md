@@ -482,8 +482,9 @@ full pass. Once all known exceptions return to the estimated stride, the
 runtime releases the index. The correction code ships with the inferred
 renderer so it works without a second request.
 
-After a uniform measurement, browsers with `ResizeObserver` can scroll
-an inferred window without reading each row rectangle again. Purity checks
+When measured row boxes and the uniform stride match, browsers with
+`ResizeObserver` can scroll an inferred window without reading each row
+rectangle again. Rows with extra spacing keep full measurement. Purity checks
 the distance between the two spacers and watches row border boxes. A
 change in that distance, an unexpected row size or a container resize
 triggers measurement. Without an observer, scrolling still measures the

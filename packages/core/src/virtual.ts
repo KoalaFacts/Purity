@@ -234,6 +234,7 @@ function measuredHeights(
       if (heights.start < 0 || !entries.length) return false;
       let changed = false;
       let uniform = 0;
+      let tight = !!watching;
       const gap = parseFloat(view.getComputedStyle(parent).rowGap) || 0;
       let nextTop: number | undefined;
       for (let i = entries.length - 1; i >= 0; i--) {
@@ -255,6 +256,9 @@ function measuredHeights(
           ? (nextTop ??
               bottom + gap + (parseFloat(view.getComputedStyle(last).marginBottom) || 0)) - top
           : 0;
+        // A constant stride can include margins outside the observed box.
+        // Keep probing those rows even when spacing changes cancel out.
+        if (bottom - top !== height) tight = false;
         nextTop = last && top;
         uniform = i === entries.length - 1 || uniform === height ? height : 0;
         sizes[i] = height;
@@ -272,7 +276,7 @@ function measuredHeights(
         return true;
       }
       if (!generic && !measured && uniform === estimate) {
-        uniformRows = !!watching;
+        uniformRows = tight;
         return false;
       }
       for (let i = 0; i < entries.length; i++) {

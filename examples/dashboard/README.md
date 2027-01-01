@@ -88,11 +88,23 @@ omits that code and requires a guaranteed stride.
 In the 10,000-row Chromium fixture, five stationary scroll events and ten
 32 px steps across the middle of the list previously read 90 and 650 row
 rectangles respectively (`d1761cf`). Both counts fell to zero with observed
-row sizes and a check of the space between the spacers. The test verifies
-all 26 mounted records at every step. It counts row reads, excluding the
-scrollport and spacers. Run `node benchmark/tools/windowed-rows.ts` after
-building the packages. The production desk and shared runtime grew from
-13,437 to 13,561 B gzip in the same comparison.
+row sizes (`4bcc385`). Run `node benchmark/tools/windowed-rows.ts` after
+building the packages to check all 26 mounted records at every step.
+
+| Chromium 159, 10,000 rows                      | Inferred at `4bcc385` | Inferred now | Explicit fixed now |
+| ---------------------------------------------- | --------------------: | -----------: | -----------------: |
+| Spacer rectangle reads, five stationary events |                    10 |            5 |                  5 |
+| Spacer rectangle reads, ten steps              |                    40 |           20 |                 20 |
+| Row additions to observation sets, ten steps   |                   260 |            0 |                  0 |
+| Row observe / unobserve calls, ten steps       |               10 / 10 |      10 / 10 |              0 / 0 |
+| Orders and shared runtime, gzip bytes          |                13,561 |       13,424 |             12,666 |
+
+The inferred window still observes each entering row and checks the
+trailing spacer against the scroll offset. The counts exclude scrollport
+reads and do not measure elapsed time. Production sizes sum the two
+individually gzipped scripts at level 9. Sharing repeated ordinary AOT
+attribute writes alone took the inferred build to 13,442 B. The window
+changes brought it below the earlier 13,437 B size.
 
 The following Chromium 159 production comparison at `bef18d3` kept the same
 desk and search code and swapped only the generated window renderer. At

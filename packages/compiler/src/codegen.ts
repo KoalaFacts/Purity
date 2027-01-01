@@ -267,12 +267,24 @@ function linkClient(
   return deps ? { code, ...deps } : code;
 }
 
+function shareableAttribute(attr: AttributeNode, ctx: Bindings): boolean {
+  if (attr.kind !== 'dynamic') return false;
+  const getter = ctx.getters?.[attr.index];
+  return (getter === true || getter === 'text') && !URL_BINDINGS.has(attr.name.toLowerCase());
+}
+
 function emitClient(ast: FragmentNode, ctx: Bindings): string {
   const root =
     ast.children.length === 1 && ast.children[0].type === 'element' ? ast.children[0] : null;
   const dynamic = hasDynamic(ast);
-  if (root && !root.raw && (dynamic || ctx.cloneElement) && root.children.every(isTextSlot))
+  // A shared writer only pays for its factory overhead at three AOT bindings.
+  // Count the actual DOM targets across elements, without another AST walk.
+  let writes = 0;
+  const repeated = (a: AttributeNode) => shareableAttribute(a, ctx) && ++writes === 3;
+  if (root && !root.raw && (dynamic || ctx.cloneElement) && root.children.every(isTextSlot)) {
+    if (ctx.getters) ctx.sharedAttrs = root.attributes.some(repeated);
     return genSimpleTemplate(root, ctx, dynamic);
+  }
   if (!dynamic) {
     // Only an empty or whitespace-only fragment vanishes. No serialization
     // pass is needed for the DOM API path.
@@ -295,6 +307,7 @@ function emitClient(ast: FragmentNode, ctx: Bindings): string {
   const slots: Slot[] = [];
   const html = buildHtml(singleRoot ? root : ast, slots);
 
+  if (ctx.getters) ctx.sharedAttrs = slots.some((s) => s.type === 'attr' && s.attrs.some(repeated));
   ctx.deps?.helpers.add('tmpl');
   const bindCode = genPositionalBindings(slots, '_r', ctx);
   // Convert comment markers (adjacent text, expressions and table slots)
@@ -314,7 +327,7 @@ function emitClient(ast: FragmentNode, ctx: Bindings): string {
   // `bindCode` interpolates
   // only validated names through JSON.stringify and bracket notation.
   const init = `var _t=__purity_tmpl__(${jsString(html)}${singleArg}${prepArg});`;
-  return withGroupHelper(ctx, `function(_v,_w,_d){var _r=_t();${bindCode}return _r;}`, init);
+  return withBindingHelpers(ctx, `function(_v,_w,_d){var _r=_t();${bindCode}return _r;}`, init);
 }
 
 // ---------------------------------------------------------------------------
@@ -341,6 +354,7 @@ function emitClient(ast: FragmentNode, ctx: Bindings): string {
 
 interface Bindings extends Partial<ClientOptions> {
   sharedSlots?: boolean;
+  sharedAttrs?: boolean;
   deps?: ClientDependencies;
   setup: string[];
   runs: Array<{ id?: number; flags: string[]; bodies: string[] }>;
@@ -449,11 +463,12 @@ function emitHydrateFactory(ast: FragmentNode, bindings: Bindings): string {
   // Parsed indices are numeric; names are validated above and literal text
   // is emitted with JSON.stringify.
   // codeql[js/bad-code-sanitization]
-  return withGroupHelper(ctx, `function(_v,_w,_r,_i,_c,_e,_m,_s,_p){${body}}`);
+  return withBindingHelpers(ctx, `function(_v,_w,_r,_i,_c,_e,_m,_s,_p){${body}}`);
 }
 
-function withGroupHelper(ctx: Bindings, factory: string, init = ''): string {
+function withBindingHelpers(ctx: Bindings, factory: string, init = ''): string {
   if (ctx.groupBinding) init += GROUP_BINDING_HELPER;
+  if (ctx.sharedAttrs) init += ATTRIBUTE_HELPER;
   return init ? `(function(){${init}return ${factory};})()` : factory;
 }
 
@@ -717,7 +732,7 @@ function genSimpleTemplate(tpl: ElementNode, ctx: Bindings, dynamic: boolean): s
   // SAFE_NAME / assertSafeName at the top of this file. All names and
   // values spliced into `body` are regex-validated and/or JSON.stringify'd
   // before reaching this point; user input cannot escape the literal.
-  return withGroupHelper(ctx, `function(${dynamic ? '_v,_w,_d' : ''}){${body}}`);
+  return withBindingHelpers(ctx, `function(${dynamic ? '_v,_w,_d' : ''}){${body}}`);
 }
 
 // ---------------------------------------------------------------------------
@@ -919,6 +934,11 @@ interface BindingParts {
   flag?: string; // omitted for setup only, empty for unconditional reads
 }
 
+// Keep the original value in each binding, and commit it only after a successful write.
+const ATTRIBUTE_HELPER =
+  'function _attr(e,k,v,last){if(v!==last){if(v==null||v===false)e.removeAttribute(k);' +
+  "else e.setAttribute(k,v===true?'':String(v));}return v;}";
+
 // Share the handler logic once per factory. Read v[i] at each use, as
 // callers may replace the accessor after mounting.
 const GROUP_BINDING_HELPER =
@@ -1079,6 +1099,13 @@ function genAttrBinding(
       return { setup: `${el}.addEventListener(${qname},${val});`, reactive: '' };
 
     case 'dynamic': {
+      if (ctx.sharedAttrs && shareableAttribute(attr, ctx)) {
+        return {
+          setup: `var ${av}=${val},${last}=0/0;`,
+          reactive: `${last}=_attr(${el},${qname},${av}(),${last});`,
+          flag: '',
+        };
+      }
       const set = (x: string) =>
         `${el}.setAttribute(${qname},${x}===true?'':String(${safeBindingValue(attr.name, x, deps)}));`;
       return memo(

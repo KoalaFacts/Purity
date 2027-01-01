@@ -19,6 +19,85 @@ const ssrHelpers = {
 };
 
 describe('compiler linkage metadata', () => {
+  it('shares one AOT writer only across three or more ordinary reactive attributes', () => {
+    const ast = parse([
+      '<a title=',
+      ' data-id=',
+      ' class=',
+      ' HREF=',
+      ' ?hidden=',
+      ' .value=',
+      ' data-init=',
+      ' role=',
+      '></a>',
+    ]);
+    const options = {
+      metadata: true,
+      getters: [true, 'text', true, true, true, true, false],
+    } as const;
+    const { code, helpers } = generateLinked(ast, options);
+    expect(code.match(/function _attr\(/g)).toHaveLength(1);
+    expect(code.match(/=_attr\(/g)).toHaveLength(3);
+    expect(helpers).toEqual(new Set(['url']));
+    const check = vi.fn(() => 'checked');
+    const render = new Function('__purity_url__', `return ${code}`)(check);
+    const el = render(
+      [() => 't', () => 2, () => true, () => 'raw', () => true, () => 7, 'once', 'link'],
+      immediate,
+    );
+    expect(check).toHaveBeenCalledWith('raw');
+    expect(el.getAttribute('href')).toBe('checked');
+    expect(el.hidden).toBe(true);
+    expect(el.value).toBe(7);
+    expect(el.getAttribute('data-init')).toBe('once');
+    expect(el.getAttribute('role')).toBe('link');
+    for (const getters of [[true], [true, true, false, true, true, true, false]]) {
+      expect(generateLinked(ast, { metadata: true, getters }).code).not.toContain('_attr(');
+    }
+    expect(generateLinked(ast)).not.toContain('_attr(');
+    expect(generateHydrateLinked(ast, options).code).not.toContain('_attr(');
+  });
+
+  it('keeps independent attribute caches and retries a failed write in a shared AOT factory', () => {
+    const ast = parse(['<p title=', '><i data-id=', ' class=', '></i></p>']);
+    const { code } = generateLinked(ast, { metadata: true, getters: [true, true, true] });
+    expect(code.match(/=_attr\(/g)).toHaveLength(3);
+    const render = new Function('__purity_tmpl__', `return ${code}`)((html: string) => () => {
+      const t = document.createElement('template');
+      t.innerHTML = html;
+      return t.content.firstChild;
+    });
+    let run!: () => void;
+    let id: number | null = 0;
+    let active = true;
+    const values = [() => 'title', () => id, () => active];
+    const root = render(values, (effect: () => void) => {
+      run = effect;
+      run();
+    }) as HTMLElement;
+    expect(root.outerHTML).toBe('<p title="title"><i data-id="0" class=""></i></p>');
+    expect(render(values, immediate).outerHTML).toBe(root.outerHTML);
+    const child = root.firstElementChild!;
+    const set = vi.spyOn(child, 'setAttribute');
+    const remove = vi.spyOn(child, 'removeAttribute');
+    run();
+    expect(set).not.toHaveBeenCalled();
+    id = 1;
+    set.mockImplementationOnce(() => {
+      throw new Error('interrupted');
+    });
+    expect(run).toThrow('interrupted');
+    run();
+    expect(child.getAttribute('data-id')).toBe('1');
+    expect(set).toHaveBeenCalledTimes(2);
+    id = null;
+    active = false;
+    run();
+    run();
+    expect(remove.mock.calls).toEqual([['data-id'], ['class']]);
+    expect(child.outerHTML).toBe('<i></i>');
+  });
+
   it('reads a shared ancestor once even when the first two targets lie in the same branch', () => {
     const render = compile(
       generate(

@@ -5,19 +5,12 @@
 // height-index trees, ResizeObserver row tracking, and spacer management.
 // ---------------------------------------------------------------------------
 
-import {
-  addDisposer,
-  getCurrentContext,
-  state,
-  type StateAccessor,
-  watchEffectInternal,
-} from '@purityjs/signals';
+import { addDisposer, getCurrentContext, state, watchEffectInternal } from '@purityjs/signals';
 import {
   type EachMapFn,
   type EachHydrationAdapter,
   disposeEntry,
   eachRowOps,
-  type EachState,
   type KeyedEntry,
   reconcileEach,
   registerEachAutoDispose,
@@ -35,12 +28,6 @@ const EACH_WINDOW_OVERSCAN = 8;
 const EACH_WINDOW_ESTIMATED_ROW_HEIGHT = 32;
 const EACH_WINDOW_INITIAL_HEIGHT = EACH_WINDOW_INITIAL_ROWS * EACH_WINDOW_ESTIMATED_ROW_HEIGHT;
 
-interface EachWindowSpacers {
-  top: HTMLElement;
-  bottom: HTMLElement;
-  schedule?: () => void;
-}
-
 interface WindowData<T> {
   items: T[];
   keys?: unknown[];
@@ -53,15 +40,19 @@ interface WindowHeights {
   rebuild?<T>(input: T[], getKey: (item: T, index: number) => unknown): WindowData<T> | undefined;
   prefix(count: number): number;
   indexAt(offset: number): number;
-  observe?(entries: KeyedEntry[], observer: ResizeObserver): void;
-  measureRows?(
+  observed?: Set<Element>;
+  uniform?: boolean;
+  measure?(
     entries: KeyedEntry[],
     parent: Element,
     view: Window,
-    endSpacer: HTMLElement,
-    start: number,
+    observer: ResizeObserver | undefined,
+    viewportHeight: number,
   ): boolean;
-  ignoreResize?(entries: ResizeObserverEntry[]): boolean;
+}
+
+function warnWindowKey(key: unknown, index: number) {
+  warnDuplicateKey(key, index, 'virtualEach()');
 }
 
 // Only unknown inputs need a full key pass. Publish a snapshot after all
@@ -78,7 +69,7 @@ function keyedSnapshot<T>(
   for (let i = 0; i < input.length; i++) {
     const key = getKey(input[i], i);
     if (seen.has(key)) {
-      warnDuplicateKey(key, i, 'virtualEach()');
+      warnWindowKey(key, i);
       continue;
     }
     seen.add(key);
@@ -103,14 +94,13 @@ function sampleHeight(measured: Map<unknown, number>, length: number) {
 // inferred path until a row actually deviates from the declared stride.
 function measuredHeights(
   estimate: number,
-  generic?: { snapshot: typeof keyedSnapshot; sample: typeof sampleHeight },
+  snapshot?: typeof keyedSnapshot,
+  sample?: typeof sampleHeight,
 ): WindowHeights {
   let keys: unknown[];
   let measured: Map<unknown, number> | undefined;
   let tree: Float64Array | undefined;
-  let observed = new Set<Element>();
-  let watching: KeyedEntry[] | undefined;
-  let uniformRows = false;
+
   const sizes: number[] = [];
 
   // Rebuild in linear time only when keys move or the estimate changes.
@@ -119,8 +109,7 @@ function measuredHeights(
     tree = undefined;
     if (!measured?.size) return;
     for (let i = 1; i <= keys.length; i++) {
-      const height = measured.get(keys[i - 1]);
-      const delta = (height ?? estimate) - estimate;
+      const delta = (measured.get(keys[i - 1]) ?? estimate) - estimate;
       if (!tree && !delta) continue;
       tree ??= new Float64Array(keys.length + 1);
       tree[i] += delta;
@@ -133,9 +122,9 @@ function measuredHeights(
     const key = keys[index];
     const previous = measured?.get(key);
     const delta = height - (previous ?? estimate);
-    if (previous && (generic ? Math.abs(delta) < 0.5 : !delta)) return false;
+    if (previous && (snapshot ? Math.abs(delta) < 0.5 : !delta)) return false;
 
-    if (!generic && height === estimate) {
+    if (!snapshot && height === estimate) {
       if (!measured?.delete(key)) return false;
       if (!measured.size) {
         tree = measured = undefined;
@@ -143,7 +132,7 @@ function measuredHeights(
       }
     } else {
       (measured ??= new Map()).set(key, height);
-      const next = !heights.start && !previous && generic?.sample(measured, keys.length);
+      const next = !heights.start && !previous && sample?.(measured, keys.length);
       if (next && next !== estimate) {
         estimate = next;
         rebuildTree();
@@ -165,10 +154,10 @@ function measuredHeights(
     rebuild(input, getKey) {
       // AOT proved every snapshot is a frozen subset of the same distinct
       // records. Use record identity to retain exceptions through filters.
-      const data = generic?.snapshot(input, getKey, measured);
+      const data = snapshot?.(input, getKey, measured);
       keys = data?.keys ?? input;
       // Do not associate old DOM with new data after a failed reconcile.
-      uniformRows = false;
+      heights.uniform = false;
       heights.start = -1;
       rebuildTree();
       return data;
@@ -196,46 +185,18 @@ function measuredHeights(
       }
       return index;
     },
-    observe(entries, observer) {
-      // Strict AOT roots stay put until reconciliation replaces the slice.
-      if (!generic && watching === entries) return;
-      watching = entries;
-      const next = new Set<Element>();
-      for (const { nodes } of entries)
-        for (const node of nodes)
-          if (node.nodeType === 1) {
-            const row = node as Element;
-            next.add(row);
-            if (!observed.delete(row))
-              observer.observe(row, generic ? undefined : { box: 'border-box' });
-          }
-      for (const row of observed) observer.unobserve(row);
-      observed = next;
-    },
-    ignoreResize(entries) {
-      // Ignore a final zero-size delivery from a row that just left the window.
-      // Opposite changes can preserve the total extent, so check each size.
-      if (uniformRows)
-        uniformRows = entries.every(
-          (e) =>
-            !e.target.parentNode ||
-            (observed.has(e.target) && e.borderBoxSize?.[0]?.blockSize === estimate),
-        );
-      return uniformRows;
-    },
-    measureRows(entries, parent, view, endSpacer, start) {
-      // Check for margins and gaps, which border box sizes exclude.
-      if (
-        uniformRows &&
-        endSpacer.getBoundingClientRect().top - start === entries.length * estimate
-      )
-        return false;
-      uniformRows = false;
-      if (heights.start < 0 || !entries.length) return false;
+    observed: snapshot && new Set<Element>(),
+    measure(entries, parent, view, observer, viewportHeight) {
+      heights.uniform = false;
+      if (heights.start < 0) return false;
+      // Fragment roots can change under a retained key. Track them as we measure.
+      const { observed } = heights;
+      const next = observed && observer && new Set<Element>();
       let changed = false;
       let uniform = 0;
-      let tight = !!watching;
-      const gap = parseFloat(view.getComputedStyle(parent).rowGap) || 0;
+      let tight = true;
+      const gap =
+        viewportHeight && entries.length && (parseFloat(view.getComputedStyle(parent).rowGap) || 0);
       let nextTop: number | undefined;
       for (let i = entries.length - 1; i >= 0; i--) {
         let top = Infinity,
@@ -244,6 +205,11 @@ function measuredHeights(
         for (const node of entries[i].nodes) {
           if (node.nodeType !== 1) continue;
           const row = node as Element;
+          if (next) {
+            next.add(row);
+            if (!observed!.delete(row)) observer!.observe(row);
+          }
+          if (!viewportHeight) continue;
           const rect = row.getBoundingClientRect();
           if (!rect.width && !rect.height) continue;
           top = Math.min(top, rect.top);
@@ -263,6 +229,10 @@ function measuredHeights(
         uniform = i === entries.length - 1 || uniform === height ? height : 0;
         sizes[i] = height;
       }
+      if (next) {
+        for (const row of observed!) observer!.unobserve(row);
+        heights.observed = next;
+      }
       // Subpixel differences compound over long lists. Only calibrate
       // at the start, never from a distant block of locally uniform rows.
       if (
@@ -275,8 +245,8 @@ function measuredHeights(
         tree = measured = undefined;
         return true;
       }
-      if (!generic && !measured && uniform === estimate) {
-        uniformRows = tight;
+      if (!snapshot && !measured && uniform === estimate) {
+        heights.uniform = tight;
         return false;
       }
       for (let i = 0; i < entries.length; i++) {
@@ -303,22 +273,27 @@ function createEachSpacer(doc: Document, tag: string): HTMLElement {
   const spacer = doc.createElement(tag);
   spacer.setAttribute('aria-hidden', 'true');
   spacer.setAttribute('data-purity-window-spacer', '');
+  const reset = 'box-sizing:border-box;height:0;padding:0;border:0;';
   spacer.style.cssText =
-    'box-sizing:border-box;display:block;flex:none;height:0;min-height:0;margin:0;padding:0;border:0;list-style:none;overflow:hidden;pointer-events:none;';
+    reset +
+    'display:block;flex:none;min-height:0;margin:0;list-style:none;overflow:hidden;pointer-events:none;';
   if (tag === 'tr') {
     spacer.style.display = 'table-row';
     const cell = (spacer as HTMLTableRowElement).insertCell();
     cell.colSpan = 1000;
-    cell.style.cssText = 'box-sizing:border-box;height:0;padding:0;border:0;';
+    cell.style.cssText = reset;
   }
   return spacer;
 }
 
 function sizeEachSpacer(spacer: HTMLElement, height: number): void {
   const value = `${Math.max(0, height)}px`;
-  const cell = spacer.firstElementChild as HTMLElement | null;
-  spacer.style.minHeight = spacer.style.height = value;
-  if (cell) cell.style.height = cell.style.minHeight = value;
+  for (
+    let node: HTMLElement | null = spacer;
+    node;
+    node = node.firstElementChild as HTMLElement | null
+  )
+    node.style.minHeight = node.style.height = value;
 }
 
 function findEachScrollport(parent: Element, view: Window): HTMLElement | undefined {
@@ -327,127 +302,15 @@ function findEachScrollport(parent: Element, view: Window): HTMLElement | undefi
     const style = view.getComputedStyle(current);
     // Resolved dimensions can force layout. Only read them on scroll candidates.
     if (/^(auto|scroll|overlay)$/.test(style.overflowY)) {
-      const height = style.height;
-      if (height && height !== 'auto') return current as HTMLElement;
-      const max = style.maxHeight;
-      if ((max && max !== 'none') || current.scrollHeight > current.clientHeight)
+      if (
+        (style.height || 'auto') !== 'auto' ||
+        (style.maxHeight || 'none') !== 'none' ||
+        current.scrollHeight > current.clientHeight
+      )
         return current as HTMLElement;
     }
     current = current.parentElement ?? (current.parentNode as ShadowRoot | null)?.host;
   }
-}
-
-function registerEachWindow<T>(
-  eachState: EachState<T>,
-  range: StateAccessor<EachWindowRange<T>>,
-  heights: WindowHeights,
-  spacers: EachWindowSpacers,
-): void {
-  let cancelled = false;
-  let cleanup: (() => void) | undefined;
-  let pendingObserver: MutationObserver | undefined;
-  const ownerCtx = getCurrentContext();
-
-  const initialize = () => {
-    const { top } = spacers;
-    const parentNode = top.parentNode;
-    const doc = top.ownerDocument;
-    const view = doc.defaultView;
-    if (cancelled || cleanup || !parentNode || !view) return;
-    if (!ownerCtx && !top.isConnected) {
-      if (!pendingObserver && view.MutationObserver) {
-        pendingObserver = new view.MutationObserver(initialize);
-        for (const root of [parentNode, doc])
-          pendingObserver.observe(root, { childList: true, subtree: root === doc });
-      }
-      return;
-    }
-    const parent = top.parentElement ?? (parentNode as ShadowRoot).host;
-    if (!parent) return;
-    pendingObserver?.disconnect();
-    pendingObserver = undefined;
-    const tag = spacerTag(parent.localName);
-    for (const side of ['top', 'bottom'] as const) {
-      const spacer = spacers[side];
-      if (tag !== spacer.localName) {
-        const expected = createEachSpacer(doc, tag);
-        // The post-mount range can equal the initial one, skipping a resize.
-        sizeEachSpacer(expected, parseFloat(spacer.style.height));
-        spacer.replaceWith(expected);
-        replaceOwnedNodes([spacer], [expected]);
-        spacers[side] = expected;
-      }
-    }
-
-    const scrollport = findEachScrollport(parent, view);
-    const viewport = scrollport ?? view;
-    let frame: number | undefined;
-    const useFrame = !!view.requestAnimationFrame;
-
-    const updateRange = () => {
-      frame = undefined;
-      if (cancelled) return;
-      const { entries } = eachState;
-      if (resizeObserver) heights.observe?.(entries, resizeObserver);
-      const height = scrollport?.clientHeight ?? (view.innerHeight || EACH_WINDOW_INITIAL_HEIGHT);
-      if (!height) return;
-      const rect = spacers.top.getBoundingClientRect();
-      const changed = heights.measureRows?.(entries, parent, view, spacers.bottom, rect.bottom);
-      // Keep a usable range through an empty snapshot so refills paint immediately.
-      const [from, to, rows] = range.peek();
-      const length = rows.items.length;
-      let start = 0;
-      let end;
-      if (length) {
-        // The viewport and spacer already use the same coordinate space.
-        const viewportTop = scrollport
-          ? scrollport.getBoundingClientRect().top + scrollport.clientTop
-          : 0;
-        const offset = viewportTop - rect.top;
-        start = Math.max(0, Math.min(length, heights.indexAt(offset)) - EACH_WINDOW_OVERSCAN);
-        const bottom = Math.max(0, offset + height);
-        const last = heights.indexAt(bottom);
-        end = Math.min(
-          length,
-          last + (heights.prefix(last) < bottom ? 1 : 0) + EACH_WINDOW_OVERSCAN,
-        );
-      } else end = Math.ceil(height / heights.estimate) + EACH_WINDOW_OVERSCAN;
-      if (changed || start !== from || end !== to) range([start, end, rows]);
-    };
-    const scheduleUpdate = () => {
-      frame ??= useFrame
-        ? view.requestAnimationFrame(updateRange)
-        : view.setTimeout(updateRange, 16);
-    };
-    spacers.schedule = scheduleUpdate;
-    const resizeObserver =
-      view.ResizeObserver &&
-      new view.ResizeObserver((entries) => {
-        if (!heights.ignoreResize?.(entries)) scheduleUpdate();
-      });
-    viewport.addEventListener('scroll', scheduleUpdate);
-    view.addEventListener('resize', scheduleUpdate);
-    resizeObserver?.observe(parent);
-    if (scrollport && scrollport !== parent) resizeObserver?.observe(scrollport);
-    updateRange();
-
-    cleanup = () => {
-      viewport.removeEventListener('scroll', scheduleUpdate);
-      view.removeEventListener('resize', scheduleUpdate);
-      resizeObserver?.disconnect();
-      if (frame !== undefined) {
-        if (useFrame) view.cancelAnimationFrame(frame);
-        else view.clearTimeout(frame);
-      }
-    };
-  };
-  queueMicrotask(initialize);
-
-  addDisposer(() => {
-    cancelled = true;
-    pendingObserver?.disconnect();
-    cleanup?.();
-  });
 }
 
 type WindowRenderer = <T>(
@@ -464,20 +327,29 @@ function windowRenderer(
   const adapter: EachHydrationAdapter = {
     track: trackEntry,
     release: disposeEntry,
-    warnDuplicateKey(key, index) {
-      warnDuplicateKey(key, index, 'virtualEach()');
-    },
-    finish(eachState, getList, mapFn, getKey, parent, endMarker) {
-      const doc = parent.ownerDocument ?? document;
+    warnDuplicateKey: warnWindowKey,
+    finish(eachState, getList, mapFn, getKey, containerNode, endMarker) {
+      const initialDocument = containerNode.ownerDocument ?? document;
       // AOT knows the host before the fragment is attached. Recheck the
       // actual parent at mount in case the fragment has been moved.
-      const top = createEachSpacer(doc, spacerTag((parent as Element).localName ?? host));
-      const bottom = top.cloneNode(true) as HTMLElement;
+      let top = createEachSpacer(
+        initialDocument,
+        spacerTag((containerNode as Element).localName ?? host),
+      );
+      let bottom = top.cloneNode(true) as HTMLElement;
       const firstNode = eachState.entries[0]?.nodes[0];
-      parent.insertBefore(top, firstNode?.parentNode === parent ? firstNode : endMarker);
-      parent.insertBefore(bottom, endMarker);
-      const spacers: EachWindowSpacers = { top, bottom };
+      containerNode.insertBefore(
+        top,
+        firstNode?.parentNode === containerNode ? firstNode : endMarker,
+      );
+      containerNode.insertBefore(bottom, endMarker);
+      let schedule: (() => void) | undefined;
       const heights = createHeights();
+      // Only strict AOT rows keep a single root until release.
+      let rowObserver: ResizeObserver | undefined;
+      function observeRow(entry: KeyedEntry) {
+        rowObserver?.observe(entry.nodes[0] as Element, { box: 'border-box' });
+      }
       // A compiled viewport can only reduce the detached window. Always check
       // the actual range on attach because style and scroll position can differ.
       const initialEnd = Math.min(
@@ -500,39 +372,174 @@ function windowRenderer(
       try {
         watchEffectInternal(() => {
           const [from, to, { items, keys, indices }] = range();
-          const container = spacers.bottom.parentNode;
+          const container = bottom.parentNode;
           if (!container) return;
           const { length } = items;
           const end = Math.min(length, to);
           const start = from >= length ? Math.max(0, length - (to - from)) : from;
           // Positions refer to the source list, including skipped duplicates.
-          const position = (i: number) => (indices ? indices[start + i] : start + i);
+          const position = (i: number) => indices?.[start + i] ?? start + i;
           reconcileEach(
             eachState,
             items.slice(start, end),
             container,
-            spacers.bottom,
+            bottom,
             (item, index) => (keys ? keys[start + index] : getKey(item, start + index)),
             {
-              create: (item, index) => ops.create(item, position(index)),
+              create(item, index) {
+                const entry = ops.create(item, position(index));
+                observeRow(entry);
+                return entry;
+              },
               update: (entry, item, index) => ops.update(entry, item, position(index)),
-              release: ops.release,
+              release(entry) {
+                rowObserver?.unobserve(entry.nodes[0] as Element);
+                ops.release(entry);
+              },
             },
           );
-          sizeEachSpacer(spacers.top, heights.prefix(start));
-          sizeEachSpacer(spacers.bottom, heights.prefix(length) - heights.prefix(end));
+          sizeEachSpacer(top, heights.prefix(start));
+          sizeEachSpacer(bottom, heights.prefix(length) - heights.prefix(end));
           heights.start = start;
-          spacers.schedule?.();
+          schedule?.();
         });
       } catch (error) {
         disposeItems();
         throw error;
       }
 
-      registerEachWindow(eachState, range, heights, spacers);
+      // Undefined while waiting for attachment, null after disposal.
+      let cleanup: (() => void) | undefined | null;
+      let pendingObserver: MutationObserver | undefined;
+      const ownerCtx = getCurrentContext();
+
+      const initialize = () => {
+        const parentNode = top.parentNode;
+        const doc = top.ownerDocument;
+        const view = doc.defaultView;
+        if (cleanup !== undefined || !parentNode || !view) return;
+        if (!ownerCtx && !top.isConnected) {
+          if (!pendingObserver && view.MutationObserver) {
+            pendingObserver = new view.MutationObserver(initialize);
+            for (const root of [parentNode, doc])
+              pendingObserver.observe(root, { childList: true, subtree: root === doc });
+          }
+          return;
+        }
+        const parent = top.parentElement ?? (parentNode as ShadowRoot).host;
+        if (!parent) return;
+        pendingObserver?.disconnect();
+        pendingObserver = undefined;
+        const tag = spacerTag(parent.localName);
+        if (tag !== top.localName) {
+          const swap = (spacer: HTMLElement) => {
+            const expected = createEachSpacer(doc, tag);
+            sizeEachSpacer(expected, parseFloat(spacer.style.height));
+            spacer.replaceWith(expected);
+            replaceOwnedNodes([spacer], [expected]);
+            return expected;
+          };
+          top = swap(top);
+          bottom = swap(bottom);
+        }
+
+        const scrollport = findEachScrollport(parent, view);
+        const viewport = scrollport ?? view;
+        let frame: number | undefined;
+        const useFrame = !!view.requestAnimationFrame;
+
+        const y = (node: Element) => node.getBoundingClientRect().top;
+        let origin = 0;
+        const updateRange = () => {
+          frame = undefined;
+          if (cleanup === null) return;
+          const { entries } = eachState;
+          const height =
+            scrollport?.clientHeight ?? (view.innerHeight || EACH_WINDOW_INITIAL_HEIGHT);
+          // Hidden lists still need to synchronize fragment roots after a data change.
+          if (!height && !heights.observed) return;
+          const [from, to, rows] = range.peek();
+          const length = rows.items.length;
+          const viewportTop = scrollport ? y(scrollport) + scrollport.clientTop : 0;
+          const scroll = rowObserver ? (scrollport?.scrollTop ?? view.scrollY) : 0;
+          let offset = scroll - origin;
+          let changed;
+          // A uniform slice ends at its predicted position relative to the
+          // scrollport. Re-anchor when the list moves or the space changes.
+          if (
+            !rowObserver ||
+            !heights.uniform ||
+            y(bottom) !== viewportTop - offset + (heights.start + entries.length) * heights.estimate
+          ) {
+            offset = viewportTop - y(top);
+            origin = scroll - offset;
+            changed = heights.measure?.(entries, parent, view, resizeObserver, height);
+          }
+          if (!height) return;
+          let start = 0;
+          let end;
+          if (length) {
+            start = Math.max(0, Math.min(length, heights.indexAt(offset)) - EACH_WINDOW_OVERSCAN);
+            const limit = Math.max(0, offset + height);
+            const last = heights.indexAt(limit);
+            end = Math.min(
+              length,
+              last + (heights.prefix(last) < limit ? 1 : 0) + EACH_WINDOW_OVERSCAN,
+            );
+          } else end = Math.ceil(height / heights.estimate) + EACH_WINDOW_OVERSCAN;
+          if (changed || start !== from || end !== to) range([start, end, rows]);
+        };
+        const scheduleUpdate = () => {
+          frame ??= useFrame
+            ? view.requestAnimationFrame(updateRange)
+            : view.setTimeout(updateRange, 16);
+        };
+        schedule = scheduleUpdate;
+        const resizeObserver =
+          view.ResizeObserver &&
+          new view.ResizeObserver((entries) => {
+            // Border boxes exclude margins. Check the aggregate separately.
+            if (
+              heights.uniform &&
+              entries.every(
+                (e) =>
+                  e.target.parentNode === parentNode &&
+                  e.borderBoxSize?.[0]?.blockSize === heights.estimate,
+              )
+            )
+              return;
+            heights.uniform = false;
+            scheduleUpdate();
+          });
+        viewport.addEventListener('scroll', scheduleUpdate);
+        view.addEventListener('resize', scheduleUpdate);
+        resizeObserver?.observe(parent);
+        if (scrollport && scrollport !== parent) resizeObserver?.observe(scrollport);
+        if (resizeObserver && heights.measure && !heights.observed) {
+          rowObserver = resizeObserver;
+          eachState.entries.forEach(observeRow);
+        }
+        cleanup = () => {
+          viewport.removeEventListener('scroll', scheduleUpdate);
+          view.removeEventListener('resize', scheduleUpdate);
+          resizeObserver?.disconnect();
+          if (frame !== undefined) {
+            if (useFrame) view.cancelAnimationFrame(frame);
+            else view.clearTimeout(frame);
+          }
+        };
+        updateRange();
+      };
+      queueMicrotask(initialize);
+
+      addDisposer(() => {
+        pendingObserver?.disconnect();
+        cleanup?.();
+        cleanup = null;
+      });
       registerEachAutoDispose(eachState, endMarker, disposeEntry, () => {
-        spacers.top.remove();
-        spacers.bottom.remove();
+        top.remove();
+        bottom.remove();
       });
       this.bind?.((key) => eachState.keyToEntry.get(key)?.nodes[0]);
     },
@@ -576,8 +583,5 @@ export function fixedEach(
  * O(log n) Fenwick-tree prefix offsets with top/bottom spacers.
  */
 export const virtualEach = /* @__PURE__ */ windowRenderer(() =>
-  measuredHeights(EACH_WINDOW_ESTIMATED_ROW_HEIGHT, {
-    snapshot: keyedSnapshot,
-    sample: sampleHeight,
-  }),
+  measuredHeights(EACH_WINDOW_ESTIMATED_ROW_HEIGHT, keyedSnapshot, sampleHeight),
 );

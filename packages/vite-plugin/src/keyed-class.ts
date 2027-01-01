@@ -13,8 +13,7 @@ export interface KeyedRow {
   call: CallExpression;
   template: TaggedTemplateExpression;
   keyText?: number[];
-  name: string;
-  field: string;
+  keyRead: string;
   selected: string;
   bindings: { slot: number; active: string | number; inactive: string | number }[];
 }
@@ -237,7 +236,8 @@ function matchRow(
     bindings.push({ slot, active: binding.active, inactive: binding.inactive });
   }
   if (!selected) return;
-  return { call, template, name, field, keyText, selected, bindings };
+  const keyRead = name + '()' + (field ? '.' + field : '');
+  return { call, template, keyRead, keyText, selected, bindings };
 }
 
 function matchList(call: CallExpression): KeyedList | undefined {

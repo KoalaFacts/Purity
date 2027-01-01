@@ -2020,8 +2020,8 @@ function renderTemplate(
       // A primitive key is stable for this row's lifetime. Object coercion
       // can itself read signals. Hydration must also repair stale SSR text.
       const key = `${p}_key__`;
-      const { name, field } = node.selection;
-      const keyRead = name + (node.row ? '' : '()') + (field ? '.' + field : '');
+      // keyRead is the compiler's own item() or item().field projection.
+      const keyRead = node.row ? node.selection.keyRead.replace('()', '') : node.selection.keyRead;
       slots.push(
         `${p}_untracked__(()=>{const ${key}=${keyRead};return ${key}!==null&&(typeof ${key}==="object"||typeof ${key}==="function")?()=>String(${keyRead}):String(${key})})`,
       );

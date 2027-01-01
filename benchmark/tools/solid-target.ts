@@ -75,3 +75,14 @@ export function verifySolidBuild(
   );
   return expected;
 }
+
+// The general runner uses an external preview. Its port may serve a different
+// checkout or an older build than the files on disk.
+export async function verifySolidPreview(base: string) {
+  const response = await fetch(base + '/solid-target.json', {
+    redirect: 'error',
+    signal: AbortSignal.timeout(5000),
+  });
+  assert(response.ok, `Cannot read the preview build settings (HTTP ${response.status})`);
+  return verifySolidBuild(await response.json());
+}

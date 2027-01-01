@@ -110,8 +110,9 @@ samples remain available, including a create delta when subsequent destroy fails
 The runner's injected-browser regression tests use explicitly synthetic values;
 they are control-flow tests, not browser execution or performance measurements.
 
-After a successful production benchmark build and preview, run the existing
-Playwright orchestrator with Node 24:
+When Solid is selected, the runner checks the production settings and lock
+hash served by the preview port before launching a browser. After a successful
+production benchmark build and preview, run the Playwright orchestrator with Node 24.
 
 ```bash
 cd benchmark

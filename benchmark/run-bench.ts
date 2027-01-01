@@ -6,7 +6,7 @@
 // Run after npm run build and npm run preview in the benchmark workspace.
 
 import { chromium, type Browser, type Page } from 'playwright';
-import { verifySolidBuild } from './tools/solid-target.ts';
+import { verifySolidPreview } from './tools/solid-target.ts';
 import {
   persistBenchRun,
   validateBenchRunInput,
@@ -932,7 +932,7 @@ async function main() {
   }
   if (FRAMEWORKS.includes('solid')) {
     try {
-      verifySolidBuild();
+      await verifySolidPreview(BASE);
     } catch (error) {
       failBeforeMeasurements('solid-target', [
         error instanceof Error ? error.message : String(error),

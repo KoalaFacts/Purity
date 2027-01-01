@@ -921,7 +921,7 @@ try {
         'Enhanced SPA: outer #shell-note DOM identity & unsaved draft preserved; invalid 422 retains focus & input; aborted action retries with preserved input and invalidates only [notes] query; /items/1 -> /items/2 -> /items/2?tab=details + goBack/goForward + /broken -> back + /admin/missing + stale /slow cancellation; zero console/page errors',
       ],
       notClaimed: [
-        'Does not run a side-by-side Solid 2.0.0-rc.18 + @solidjs/router@2.0.0-next.42 server-function runtime comparison; pinned versions are recorded here for matched W4 benchmarking',
+        'This check exercises the Purity app only. It records workspace versions for reference and does not compare Solid Router or server functions.',
       ],
     };
     await writeFile(absReport, JSON.stringify(report, null, 2) + '\n');

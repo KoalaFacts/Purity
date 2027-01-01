@@ -206,6 +206,37 @@ describe('AOT output runs correctly under jsdom', () => {
     },
   );
 
+  it('tracks a String replacement through a computed global key', async () => {
+    const source = stableSource('>Row ${() => String(item().id)}')
+      .replace(' data-id=${() => String(item().id)}', ' data-row')
+      .replace(
+        'const matches',
+        [
+          'const native = window["String"];',
+          'window[`String`] = n => n === 1 ? native(n) + "-" + chosen() : native(n);',
+          'const matches',
+        ].join(' '),
+      );
+    const original = window.String;
+    const { make } = evalAot(source, windowCompiler);
+    const expose = vi.fn(),
+      host = document.createElement('main');
+    try {
+      const app = mount(() => make(expose), host);
+      try {
+        const [[, , chosen]] = expose.mock.calls;
+        const row = host.querySelectorAll('[data-row]')[1];
+        expect(row.textContent).toBe('Row 1-0');
+        chosen(2);
+        await vi.waitFor(() => expect(row.textContent).toBe('Row 1-2'));
+      } finally {
+        app.unmount();
+      }
+    } finally {
+      window.String = original;
+    }
+  });
+
   it('retains a direct record, tracks its current position and disposes its nested reads', async () => {
     const source = stableSource(
       'class=${() => chosen() === item().id ? "yes" : "no"} ' +

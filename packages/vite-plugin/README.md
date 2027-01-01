@@ -493,6 +493,9 @@ their shared DOM prototype. Each row still has its normal lifetime.
 One unproven read keeps the shared watch. This includes mutable fields,
 nested signals, custom conversions and reactive positions. Event handlers,
 form bindings, URL attributes, SSR and hydration keep their existing paths.
+As with `Array.from` and `Object.freeze`, the proof assumes standard
+intrinsics. The compiler opts out if it sees a replacement for `String`
+or cannot rule one out through a computed global access in the module.
 
 For the initial range, give the row a single inline `height:32px` or use a
 static class with a matching pixel height in the imported stylesheet below.

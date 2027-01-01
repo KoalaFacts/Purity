@@ -196,6 +196,15 @@ describe('windowed each', () => {
       'String = format;',
       'window.String = format;',
       'window["String"] = format;',
+      'window[`String`] = format;',
+      'window[key] = format;',
+      'const target = window; target[key] = format;',
+      '({ format: window["String"] } = obj);',
+      'Reflect.set(window, "String", format);',
+      'Reflect.set(self, "String", format);',
+      'window.self[key] = format;',
+      'document.defaultView[key] = format;',
+      'document["defaultView"][key] = format;',
       '({String} = format);',
     ]) {
       expect(compile(setup + text)).toContain('__purity_watch__');

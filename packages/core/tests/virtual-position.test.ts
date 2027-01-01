@@ -1,6 +1,8 @@
 import { describe, expect, it, onTestFinished, vi } from 'vite-plus/test';
 import { state, watch } from '@purityjs/signals';
 import { mount, onDispose } from '../src/component.ts';
+import { windowSlide } from '../../vite-plugin/src/window-slide.ts';
+import * as control from '../src/control.ts';
 import { fixedEach, stableEach, virtualEach } from '../src/virtual.ts';
 
 const tick = () => new Promise<void>((resolve) => queueMicrotask(resolve));
@@ -246,6 +248,137 @@ describe('virtualEach() current position (SV2-008 slice 2)', () => {
 });
 
 describe('fixed-height windows (SV2-008, SV2-015)', () => {
+  it('slides stable windows by one row in either direction and resumes keyed updates after filtering', async () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => frames.push(fn));
+    vi.stubGlobal(
+      'ResizeObserver',
+      class {
+        observe = vi.fn();
+        unobserve = vi.fn();
+        disconnect = vi.fn();
+      },
+    );
+    const factory = vi.spyOn(control, 'eachRowOps');
+    onTestFinished(() => {
+      factory.mockRestore();
+      vi.unstubAllGlobals();
+    });
+    const host = document.createElement('div');
+    host.style.cssText = 'height:320px;overflow:auto';
+    Object.defineProperty(host, 'clientHeight', { value: 320 });
+    document.body.append(host);
+    const all = rowsOf(10_001).map((item) => Object.freeze(item));
+    const rows = state(Object.freeze(all.slice(0, -1)));
+    const keys: number[] = [];
+    const created: number[] = [];
+    const disposed: number[] = [];
+    const failure = new Error('failed to render an incoming row');
+    const slide = new Function('return ' + windowSlide('slide'))() as Parameters<
+      typeof stableEach
+    >[3];
+    let failOnce = true;
+    const app = mount(
+      () =>
+        stableEach(
+          32,
+          undefined,
+          10,
+          slide,
+        )(
+          rows,
+          (item, index, position) => {
+            const { id } = item();
+            created.push(id);
+            onDispose(() => disposed.push(id));
+            if (failOnce && id === 5018) {
+              failOnce = false;
+              throw failure;
+            }
+            const el = document.createElement('span');
+            el.getBoundingClientRect = () =>
+              new DOMRect(0, position() * 32 - host.scrollTop, 100, 32);
+            watch(() => {
+              el.textContent = `${id}:${index}:${position()}`;
+            });
+            return el;
+          },
+          ({ id }) => {
+            keys.push(id);
+            return id;
+          },
+        ),
+      host,
+    );
+    const [top, bottom] = host.querySelectorAll<HTMLElement>('[data-purity-window-spacer]');
+    top.getBoundingClientRect = () => new DOMRect(0, -host.scrollTop, 100, 0);
+    bottom.getBoundingClientRect = () =>
+      new DOMRect(0, 320000 - parseFloat(bottom.style.height) - host.scrollTop, 100, 0);
+    const scroll = async (index: number) => {
+      host.scrollTop = index * 32;
+      host.dispatchEvent(new Event('scroll'));
+      frames.splice(0).forEach((fn) => fn(0));
+      await tick();
+      return [...host.querySelectorAll('span')];
+    };
+    try {
+      await tick();
+      let before = await scroll(5000);
+      expect(before).toHaveLength(26);
+      const report = vi.spyOn(console, 'error').mockImplementation(() => {});
+      try {
+        const count = disposed.length;
+        const unchanged = await scroll(5001);
+        expect(report).toHaveBeenCalledWith(expect.any(String), failure);
+        expect(disposed.slice(count)).toEqual([5018]);
+        expect(unchanged).toHaveLength(before.length);
+        unchanged.forEach((node, i) => expect(node).toBe(before[i]));
+      } finally {
+        report.mockRestore();
+      }
+      // Return to the last committed offset before retrying the failed step.
+      await scroll(5000);
+      const update = vi.spyOn(factory.mock.results[0].value, 'update');
+      for (const [index, entering, leaving] of [
+        [5001, 5018, 4992],
+        [5000, 4992, 5018],
+        [4999, 4991, 5017],
+      ]) {
+        const forward = entering > leaving;
+        const count = created.length;
+        const releases = disposed.length;
+        keys.length = 0;
+        const after = await scroll(index);
+        expect(after).toHaveLength(26);
+        expect(created.slice(count)).toEqual([entering]);
+        expect(disposed.slice(releases)).toEqual([leaving]);
+        for (let i = 0; i < 25; i++)
+          expect(after[forward ? i : i + 1]).toBe(before[forward ? i + 1 : i]);
+        expect(after[forward ? 25 : 0].textContent).toBe(`${entering}:${entering}:${entering}`);
+        expect
+          .soft({ keys, updates: update.mock.calls.length })
+          .toEqual({ keys: [entering], updates: 0 });
+        update.mockClear();
+        before = after;
+      }
+
+      // A new snapshot can have the same length yet shift and reorder retained keys.
+      const filtered = all.slice(1);
+      [filtered[4991], filtered[4992]] = [filtered[4992], filtered[4991]];
+      rows(Object.freeze(filtered));
+      await tick();
+      const reordered = host.querySelectorAll('span');
+      expect(reordered[0]).toBe(before[2]);
+      expect(reordered[1]).toBe(before[1]);
+      expect(texts(host).slice(0, 2)).toEqual(['4993:4993:4991', '4992:4992:4992']);
+      expect((await scroll(8000))[0].textContent).toBe('7993:7992:7992');
+    } finally {
+      app.unmount();
+      host.remove();
+    }
+    expect(disposed.sort()).toEqual(created.sort());
+  });
+
   it('observes only surviving inferred rows across filter commits in the same frame', async () => {
     const observe = vi.fn();
     const unobserve = vi.fn();

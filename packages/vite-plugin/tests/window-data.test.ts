@@ -24,11 +24,11 @@ function compile(input: string, incrementalFilter = false) {
 describe('stable window sources', () => {
   it('retains a frozen filter with or without the filter transform', () => {
     for (const input of [app, app.replace(`id ? ${filtered} : rows`, filtered)]) {
-      expect(compile(input)).toContain('__purity_stable__(32,void 0,10)(matches');
+      expect(compile(input)).toContain('__purity_stable__(32,void 0,10,__purity_slide__)(matches');
       const refined = compile(input, true);
       expect(refined).toContain('__purity_refine__');
       expect(refined).toContain('Object.freeze((__purity_filter__');
-      expect(refined).toContain('__purity_stable__(32,void 0,10)(matches');
+      expect(refined).toContain('__purity_stable__(32,void 0,10,__purity_slide__)(matches');
     }
   });
 

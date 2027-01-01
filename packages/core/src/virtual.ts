@@ -8,6 +8,7 @@
 import { addDisposer, getCurrentContext, state, watchEffectInternal } from '@purityjs/signals';
 import {
   type EachMapFn,
+  type EachState,
   type EachHydrationAdapter,
   disposeEntry,
   eachRowOps,
@@ -329,10 +330,24 @@ type WindowRenderer = <T>(
   keyFn?: (item: T, index: number) => unknown,
 ) => DocumentFragment;
 
+// The strict client compiler can supply a one-row edit for a proven window.
+// Keep the row lifecycle and observation policy here, including on fallback.
+type WindowSlide = <T>(
+  state: EachState<T>,
+  items: T[],
+  start: number,
+  end: number,
+  previous: number,
+  bottom: HTMLElement,
+  key: (item: T, index: number) => unknown,
+  rows: ReturnType<typeof eachRowOps<T>>,
+) => boolean;
+
 function windowRenderer(
   createHeights: () => WindowHeights,
   host?: string,
   visible?: number,
+  slide?: WindowSlide,
 ): WindowRenderer {
   const adapter: EachHydrationAdapter = {
     track: trackEntry,
@@ -385,26 +400,28 @@ function windowRenderer(
           const end = Math.min(length, to);
           const start = from >= length ? Math.max(0, length - (to - from)) : from;
           // Positions refer to the source list, including skipped duplicates.
-          const position = (i: number) => indices?.[start + i] ?? start + i;
-          reconcileEach(
-            eachState,
-            items.slice(start, end),
-            container,
-            bottom,
-            (item, index) => (keys ? keys[start + index] : getKey(item, start + index)),
-            {
-              create(item, index) {
-                const entry = ops.create(item, position(index));
-                if (heights.uniform) observeRow(entry, observer!);
-                return entry;
-              },
-              update: (entry, item, index) => ops.update(entry, item, position(index)),
-              release(entry) {
-                if ((entry as WindowEntry).observed) observer!.unobserve(entry.nodes[0] as Element);
-                ops.release(entry);
-              },
+          const position = (i: number) => (indices ? indices[start + i] : start + i);
+          const rows: typeof ops = {
+            create(item, index) {
+              const entry = ops.create(item, position(index));
+              if (heights.uniform) observeRow(entry, observer!);
+              return entry;
             },
-          );
+            update: (entry, item, index) => ops.update(entry, item, position(index)),
+            release(entry) {
+              if ((entry as WindowEntry).observed) observer!.unobserve(entry.nodes[0] as Element);
+              ops.release(entry);
+            },
+          };
+          if (!slide?.(eachState, items, start, end, heights.start, bottom, getKey, rows))
+            reconcileEach(
+              eachState,
+              items.slice(start, end),
+              container,
+              bottom,
+              (item, index) => (keys ? keys[start + index] : getKey(item, start + index)),
+              rows,
+            );
           sizeEachSpacer(top, heights.prefix(start));
           sizeEachSpacer(bottom, heights.prefix(length) - heights.prefix(end));
           heights.start = start;
@@ -428,8 +445,8 @@ function windowRenderer(
         if (!ownerCtx && !top.isConnected) {
           if (!pendingObserver && view.MutationObserver) {
             pendingObserver = new view.MutationObserver(initialize);
-            for (const root of [parentNode, doc])
-              pendingObserver.observe(root, { childList: true, subtree: root === doc });
+            pendingObserver.observe(parentNode, { childList: true });
+            pendingObserver.observe(doc, { childList: true, subtree: true });
           }
           return;
         }
@@ -494,12 +511,11 @@ function windowRenderer(
           } else end = Math.ceil(height / heights.estimate) + EACH_WINDOW_OVERSCAN;
           if (changed || start !== from || end !== to) range([start, end, rows]);
         };
-        const scheduleUpdate = () => {
+        schedule = () => {
           frame ??= useFrame
             ? view.requestAnimationFrame(updateRange)
             : view.setTimeout(updateRange, 16);
         };
-        schedule = scheduleUpdate;
         const matchesRow = (e: ResizeObserverEntry) =>
           e.target.parentNode === parentNode &&
           e.borderBoxSize?.[0]?.blockSize === heights.estimate;
@@ -509,16 +525,16 @@ function windowRenderer(
             // Border boxes exclude margins. Check the aggregate separately.
             if (heights.uniform && entries.every(matchesRow)) return;
             heights.uniform = false;
-            scheduleUpdate();
+            schedule!();
           });
-        viewport.addEventListener('scroll', scheduleUpdate);
-        view.addEventListener('resize', scheduleUpdate);
+        viewport.addEventListener('scroll', schedule);
+        view.addEventListener('resize', schedule);
         observer?.observe(parent);
         if (scrollport && scrollport !== parent) observer?.observe(scrollport);
 
         cleanup = () => {
-          viewport.removeEventListener('scroll', scheduleUpdate);
-          view.removeEventListener('resize', scheduleUpdate);
+          viewport.removeEventListener('scroll', schedule!);
+          view.removeEventListener('resize', schedule!);
           observer?.disconnect();
           if (frame !== undefined) {
             if (useFrame) view.cancelAnimationFrame(frame);
@@ -551,8 +567,9 @@ export function stableEach(
   height: number,
   host: 'ul' | 'tbody' | undefined,
   visible: number,
+  slide?: WindowSlide,
 ): typeof virtualEach {
-  return windowRenderer(() => measuredHeights(height), host, visible);
+  return windowRenderer(() => measuredHeights(height), host, visible, slide);
 }
 
 /** @internal Strict client AOT. Dense arrays with stable unique keys and a

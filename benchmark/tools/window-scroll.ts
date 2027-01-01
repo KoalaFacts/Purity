@@ -1,5 +1,5 @@
 // SV2-008, SV2-015. Run node benchmark/tools/window-scroll.ts --before <commit>
-// after package builds. Only virtual.ts varies for the historical control.
+// after package builds. Pair older virtual.ts with its three-argument factory.
 // Report timings separately from the instrumented windowed-rows.ts checks.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -20,6 +20,12 @@ async function bundle(fixed: boolean, revision?: string) {
   if (revision) assert.match(revision, /^[\da-f]{7,40}$/i);
   let loaded = false;
   let compiled = false;
+  const source =
+    revision &&
+    execFileSync('git', ['show', revision + ':' + runtime], {
+      cwd: import.meta.dirname,
+      encoding: 'utf8',
+    });
   const result = await build({
     configFile: false,
     envDir: false,
@@ -36,11 +42,7 @@ async function bundle(fixed: boolean, revision?: string) {
         transform(code, id) {
           if (normalizePath(id).endsWith('/' + runtime)) {
             loaded = true;
-            if (revision)
-              return execFileSync('git', ['show', revision + ':' + runtime], {
-                cwd: import.meta.dirname,
-                encoding: 'utf8',
-              });
+            if (source) return source;
           }
           if (fixed && normalizePath(id) === input)
             return code.replace(
@@ -54,8 +56,13 @@ async function bundle(fixed: boolean, revision?: string) {
         name: 'verify-window-mode',
         enforce: 'post',
         transform(code, id) {
-          if (normalizePath(id) === input)
-            compiled = code.includes(fixed ? 'fixedEach' : 'stableEach');
+          if (normalizePath(id) !== input) return;
+          compiled = code.includes(fixed ? 'fixedEach' : 'stableEach');
+          if (!fixed) {
+            const arg = /,\s*__purity_slide__\)/;
+            assert.match(code, arg);
+            if (source && !source.includes('WindowSlide')) return code.replace(arg, ')');
+          }
         },
       },
     ],

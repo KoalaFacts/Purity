@@ -54,7 +54,13 @@ describe('windowed each', () => {
       )
       .replace('data-purity-window', 'data-purity-window style="height:320px;overflow:auto"')
       .replace('<div>${item}', '<div style="height:32px">${item}');
-    const inferred = '__purity_stable__(32,void 0,10)';
+    const inferred = '__purity_stable__(32,void 0,10,__purity_slide__)';
+    const twice = compile(
+      input + input.slice(input.indexOf('export const view')).replace('view', 'other'),
+    );
+    expect(twice.split(inferred)).toHaveLength(3);
+    expect(twice.match(/function __purity_slide__/g)).toHaveLength(1);
+    expect(compile(fixed)).not.toContain('_slide__');
     expect(compile(input)).toContain(inferred);
     expect(
       compile(input.replace('x.id', 'x'), {
@@ -89,7 +95,9 @@ describe('windowed each', () => {
       input.replace('x.id', 'x.unknown'),
       input.replace('Object.freeze({id: i + 1})', 'shared').replace('x.id', 'x'),
     ]) {
-      expect(compile(unknown), unknown).toContain('__purity_window__(rows');
+      const fallback = compile(unknown);
+      expect(fallback, unknown).toContain('__purity_window__(rows');
+      expect(fallback, unknown).not.toContain('_slide__');
     }
     expect(compile(input.replace('data-purity-window', ''))).not.toContain('/virtual');
     expect(compile(input, { windowedEach: true, hydratable: true })).not.toContain('/virtual');

@@ -44,6 +44,13 @@ async function bundle(mode: Mode | 'inferred', stylesheet = false) {
           if (mode === 'inferred' && normalizePath(id) === input) {
             assert.match(code, /\bstableEach\b/);
             inferred = true;
+            // Count real key calls only after the compiler has proved purity.
+            // The timing fixture stays uninstrumented.
+            const key = /\(row\)\s*=>\s*row\.id(?=\s*[,)])/;
+            assert.match(code, key);
+            return (
+              'window.windowKeys=0;\n' + code.replace(key, '(row) => (++window.windowKeys, row.id)')
+            );
           }
         },
       },
@@ -355,6 +362,8 @@ try {
         port.scrollTop = 5000 * 32;
         await settle();
         const before = read();
+        let previous = Array.from(port.querySelectorAll<HTMLElement>('[data-row]'));
+        if (infer) window.windowKeys = 0;
         const steps = [1, 2, 3, 4, 5, 4, 3, 2, 1, 0];
         for (const step of steps) {
           const index = 5000 + step;
@@ -368,6 +377,9 @@ try {
             rows.some((row, i) => Number(row.dataset.row) !== index - 8 + i)
           )
             throw Error(`Incorrect window at row ${index}`);
+          if (rows.filter((row) => previous.includes(row)).length !== 25)
+            throw Error(`Lost retained rows at ${index}`);
+          previous = rows;
         }
         const moved = read(true);
         const counters = {
@@ -376,6 +388,7 @@ try {
           stationaryObservers:
             idle.observes - initial.observes + idle.unobserves - initial.unobserves,
           steps: steps.length,
+          keys: infer ? window.windowKeys : undefined,
           moving: moved.rowRects - before.rowRects,
           movingSpacers: moved.spacerRects - before.spacerRects,
           observes: moved.observes - before.observes,
@@ -451,6 +464,7 @@ try {
       await tracking.dispose();
       console.log({ mode: variant.mode, scroll });
       assert.equal(scroll.indexes, 0);
+      if (variant === inferred) assert.equal(scroll.keys, scroll.steps, 'Retained rows read keys');
       assert.equal(scroll.stationary, 0);
       assert(scroll.stationarySpacers <= 5, 'Stationary scroll remeasured spacers');
       assert.equal(scroll.stationaryObservers, 0);

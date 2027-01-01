@@ -7,7 +7,13 @@
 // free of `control.ts` (`lis`, `reconcileEach`, `list`).
 // ---------------------------------------------------------------------------
 
-import { getCurrentContext, popContext, pushContext, untracked } from '@purityjs/signals';
+import {
+  getCurrentContext,
+  itemSignalInternal,
+  popContext,
+  pushContext,
+  untracked,
+} from '@purityjs/signals';
 import { captureHydrationCache } from '../ssr/hydration-cache.ts';
 import type {
   EachHydrationAdapter,
@@ -115,7 +121,8 @@ export function inflateDeferredEach<T>(
       const serialized = String(key);
       const ssrRow = ssrByKey.get(serialized);
       if (ssrRow) ssrByKey.delete(serialized);
-      const entry = createRow(item, i, eachState.entries.length + 1);
+      const data = itemSignalInternal(item);
+      const entry = createRow(data, i, eachState.entries.length + 1);
       eachState.entries.push(entry);
       eachState.keyToEntry.set(key, entry);
       eachState.keys.push(key);
@@ -123,10 +130,7 @@ export function inflateDeferredEach<T>(
       try {
         // Rows added during loading have no server nodes to adopt. Render
         // their controls live instead of capturing handles for a walker.
-        const content = withHydration(
-          () => mapFn(entry.data, i, rowPosition(entry)),
-          !!ssrRow?.length,
-        );
+        const content = withHydration(() => mapFn(data, i, rowPosition(entry)), !!ssrRow?.length);
         const template = isDeferred(content);
         let nodes: Node[];
         if (template || isControl(content)) {

@@ -473,6 +473,15 @@ and larger jumps restore that order before normal keyed reconciliation.
 Each new row still gets its own DOM and reactive scope.
 Explicit height hints alone do not prove that keys are safe to skip.
 
+In inferred client windows a key always identifies the same record.
+When every use of `item` is a direct `item()` read, the compiler passes the
+record itself and skips its signal. It also skips the position accessor
+when the row never uses it. Passing `item` to another function preserves
+the accessor. The ordinary client backend can fold expression getters
+into the existing watch in the row and its containing template. Nested
+signals and current positions still update, and click handlers still run
+on click. Explicit JS and Wasm execution plans keep their own bindings.
+
 For the initial range, give the row a single inline `height:32px` or use a
 static class with a matching pixel height in the imported stylesheet below.
 For a zero-spacing table with one static header, use `tbody td { height: 60px }`.

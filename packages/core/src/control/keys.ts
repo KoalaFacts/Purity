@@ -1,8 +1,8 @@
-import { itemSignalInternal } from '@purityjs/signals';
+import type { ItemSignal } from '@purityjs/signals';
 import type { EachEntry, EachState, KeyedEntry } from '../control.ts';
 
-export function createRow<T>(item: T, i: number, order = 0): EachEntry<T> {
-  return { nodes: [], data: itemSignalInternal(item), disposers: null, i, _o: order };
+export function createRow<T>(data: ItemSignal<T> | undefined, i: number, order = 0): EachEntry<T> {
+  return { nodes: [], data, disposers: null, i, _o: order };
 }
 
 export function resetRows<T, E extends KeyedEntry>(state: EachState<T, E>): void {

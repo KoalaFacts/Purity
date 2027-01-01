@@ -363,6 +363,7 @@ function windowRenderer(
   host?: string,
   visible?: number,
   slide?: WindowSlide,
+  direct?: 1 | 2,
 ): WindowRenderer {
   const adapter: EachHydrationAdapter = {
     track: trackEntry,
@@ -398,7 +399,7 @@ function windowRenderer(
       let offset: number;
       let revision = 0;
       const changed = itemSignalInternal(0);
-      const ops = eachRowOps(mapFn);
+      const ops = eachRowOps(mapFn, direct);
       const position = (i: number) => data.indices?.[offset + i] ?? offset + i;
       const windowKey = (item: any, index: number) =>
         data.keys ? data.keys[offset + index] : getKey(item, offset + index);
@@ -574,8 +575,9 @@ export function stableEach(
   host: 'ul' | 'tbody' | undefined,
   visible: number,
   slide?: WindowSlide,
+  direct?: 1 | 2,
 ): typeof virtualEach {
-  return windowRenderer(() => measuredHeights(height), host, visible, slide);
+  return windowRenderer(() => measuredHeights(height), host, visible, slide, direct);
 }
 
 /** @internal Strict client AOT. Dense arrays with stable unique keys and a

@@ -13,6 +13,16 @@ const fixed = source.replace(
   'data-purity-window',
   'data-purity-window data-purity-row-height="32"',
 );
+const stable = source
+  .replace(
+    'export const view',
+    `
+      const rows = Object.freeze(Array.from({length: 10000}, (_,i) => Object.freeze({id: i + 1})));
+      export const view`,
+  )
+  .replace('data-purity-window', 'data-purity-window style="height:320px;overflow:auto"')
+  .replace('<div>${item}', '<div style="height:32px">${item}');
+const direct = stable.replace('${item}', '${() => item().id}');
 
 function compile(
   code = source,
@@ -35,6 +45,7 @@ describe('windowed each', () => {
     });
     const code = plugin.transform(readFileSync(file, 'utf8'), fileURLToPath(file))!.code;
     expect(code).toContain('__purity_stable__(60,"tbody",');
+    expect(code).toContain('__purity_slide__,2)');
     expect(code).not.toContain('data-purity-row-height');
     expect(code).toContain('__purity_refine__');
     expect(code).not.toContain('getComputedStyle');
@@ -45,15 +56,7 @@ describe('windowed each', () => {
   });
 
   it('infers a stride only for dense, stable, keyed snapshots', () => {
-    const input = source
-      .replace(
-        'export const view',
-        `
-      const rows = Object.freeze(Array.from({length: 10000}, (_,i) => Object.freeze({id: i + 1})));
-      export const view`,
-      )
-      .replace('data-purity-window', 'data-purity-window style="height:320px;overflow:auto"')
-      .replace('<div>${item}', '<div style="height:32px">${item}');
+    const input = stable;
     const inferred = '__purity_stable__(32,void 0,10,__purity_slide__)';
     const twice = compile(
       input + input.slice(input.indexOf('export const view')).replace('view', 'other'),
@@ -102,6 +105,126 @@ describe('windowed each', () => {
     expect(compile(input.replace('data-purity-window', ''))).not.toContain('/virtual');
     expect(compile(input, { windowedEach: true, hydratable: true })).not.toContain('/virtual');
     expect(compile(input, { windowedEach: true }, true)).not.toContain('/virtual');
+  });
+
+  it('passes an inferred row directly and requests a position accessor only if used', () => {
+    for (const [params, read, mode] of [
+      ['item', 'item().id', 1],
+      ['(item, index)', 'item().id + index', 1],
+      ['(item, index, position)', 'item().id + index', 1],
+      ['(item, _, position)', 'item().id + position()', 2],
+    ] as const) {
+      const code = compile(direct.replace('item =>', params + ' =>').replace('item().id', read));
+      expect(code).toContain(`__purity_slide__,${mode})`);
+      expect(code).not.toContain('item()');
+      if (mode === 2) expect(code).toContain('position()');
+    }
+  });
+
+  it('emits the body of a simple stable row without a slot vector or a wrapper', () => {
+    const code = compile(
+      direct.replace('height:32px">', 'height:32px" data-id=${() => String(item().id)}>'),
+    );
+    expect(code).toMatch(/item =>\s*\{const _w=__purity_watch__/);
+    expect(code).not.toMatch(/=>\s*(?:String\(|item\s*\.)/);
+    for (const arrow of ['item => (html', 'item => html']) {
+      const input = direct
+        .replace('item => html', arrow)
+        .replace('`, x =>', arrow.includes('(') ? '`), x =>' : '` as Node, x =>');
+      expect(compile(input)).not.toMatch(/item =>\s*\{/);
+    }
+  });
+
+  it('keeps lexical reads outside generated locals and preserves unknown bind receivers', () => {
+    for (const read of ['this.label', 'arguments[0]', '_e', '_w', 'v23', '_p1']) {
+      const code = compile(direct.replace('</div>', '${() => ' + read + '}</div>'));
+      expect(code).toContain('() => ' + read);
+    }
+    for (const extra of [
+      '<input ::value=${custom} />',
+      '<input ::group=${custom} />',
+      '<textarea>${label}</textarea>',
+    ]) {
+      const code = compile(direct.replace('</div>', extra + '</div>'));
+      expect(code).toContain('() => item');
+    }
+    for (const local of ['String', 'document']) {
+      expect(
+        compile(direct.replace('const rows', 'const ' + local + '=custom; const rows')),
+      ).toContain('() => item');
+    }
+  });
+
+  it('uses the direct record in local selection predicates and generated key reads', () => {
+    const input = direct
+      .replace('{ each }', '{ each, state }')
+      .replace('export const view', 'const selected = state(0); export const view')
+      .replace(
+        'item => html',
+        'item => { const active = () => selected() === item().id; return html',
+      )
+      .replace('height:32px">', 'height:32px" class=${() => active() ? "on" : ""}>')
+      .replace('() => item().id', '() => String(item().id)')
+      .replace('`, x =>', '` }, x =>');
+    for (const keyedSelection of [true, false]) {
+      const code = compile(input, { windowedEach: true, keyedSelection });
+      expect(code).toContain('__purity_slide__,1)');
+      expect(code).not.toContain('item()');
+      expect(code.includes('__purity_select__(selected,')).toBe(keyedSelection);
+    }
+  });
+
+  it.each([
+    'item',
+    'publish(item)',
+    '() => ({ item })',
+    '() => (item = other)',
+    '() => item(other)',
+    '() => item?.()',
+    '() => (item)()',
+    '() => delete item().id',
+    '() => item.call(null)',
+    '() => (item as any)()',
+    '() => item<Row>()',
+    '() => values.map(item => item())',
+    '() => { const item = other; return item(); }',
+    '() => html`<span>${item().id}</span>`',
+    'publish(it\\u0065m)',
+  ])('preserves all row accessor reads when another slot uses %s', (use) => {
+    const input = direct.replace('</div>', '${' + use + '}</div>');
+    const code = compile(input);
+    expect(code).toContain('__purity_slide__)');
+    expect(code).toContain('item().id');
+  });
+
+  it('keeps the row calling convention local to each list sharing a slide helper', () => {
+    const other = direct
+      .slice(direct.indexOf('export const view'))
+      .replace('view', 'other')
+      .replace('</div>', '${publish(item)}</div>');
+    const code = compile(direct + other);
+    expect(code).toContain('__purity_slide__,1)');
+    expect(code).toContain('__purity_slide__)');
+    expect(code.match(/item\(\)\.id/g)).toHaveLength(1);
+    expect(code).toContain('publish(item)');
+  });
+
+  it('preserves the accessor outside strict inferred client rows', () => {
+    for (const code of [
+      compile(
+        direct.replace('data-purity-window', 'data-purity-window data-purity-row-height="32"'),
+      ),
+      compile(direct.replace('i + 1', 'i % 2')),
+      compile(direct, { windowedEach: false }),
+      compile(direct, { windowedEach: true, strictAot: false }),
+      compile(direct, { windowedEach: true, hydratable: true }),
+      compile(direct, { windowedEach: true }, true),
+      compile(direct, { windowedEach: true, execution: 'js' }),
+      compile(direct, { windowedEach: true, execution: 'wasm' }),
+    ]) {
+      expect(code).not.toContain('__purity_slide__,');
+      expect(code).toContain('item().id');
+    }
   });
 
   it.each([

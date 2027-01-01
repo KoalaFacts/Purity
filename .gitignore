@@ -3,6 +3,9 @@ node_modules/
 
 # Build output
 dist
+# Local receipts from checkouts that ran the historical Solid fixture
+/benchmark/solid-v2/app-fixture/validation-report.json
+/benchmark/solid-v2/app-fixture/dist-workloads/
 
 # Logs
 *.log

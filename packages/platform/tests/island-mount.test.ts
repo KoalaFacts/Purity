@@ -7,11 +7,11 @@
 // and 'visible'; the other triggers fall back to 'load' until Phase 4.
 
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
-import { html } from '../../core/src/compiler/compile.ts';
+import { html } from '@purityjs/core/jit';
 import { island } from '../src/island.ts';
 import { mountIslands } from '../src/island-mount.ts';
 import { state } from '@purityjs/signals';
-import { tick } from '../../core/tests/_helpers.ts';
+import { tick } from '@purity-test/core/helpers';
 
 function makeWrapper(id: number, trigger: string, inner: string): HTMLElement {
   const div = document.createElement('div');

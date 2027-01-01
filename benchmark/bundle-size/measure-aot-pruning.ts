@@ -5,7 +5,7 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { brotliCompressSync, constants, gzipSync } from 'node:zlib';
 import { build, type Plugin } from 'vite';
-import { purity } from '../../packages/vite-plugin/dist/index.js';
+import { purity } from '@purityjs/vite-plugin';
 
 // This focused SV2-015 measurement compares complete client-side AOT payloads.
 // Source strings and compression settings are fixed; no files are emitted by Vite.

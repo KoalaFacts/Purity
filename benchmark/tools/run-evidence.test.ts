@@ -150,9 +150,9 @@ describe('SV2-015 raw benchmark evidence', () => {
     temporaryDirectories.push(dir);
     const file = writeBenchEvidence(input, provenance, dir);
     const report = JSON.parse(readFileSync(file, 'utf8'));
-    expect(report.schemaVersion).toBe(1);
+    expect(report.schemaVersion).toBe(2);
     expect(report.complete).toBe(true);
-    expect(report.solidV2Rc18Installed).toBe(false);
+    expect(report.solidVersion).toBe(provenance.lockedVersions['solid-js']);
     expect(report.timings[0].raw).toEqual([5, 3, 2]);
     expect(report.memory[0].createSamplesKB).toEqual([2.5, 1.5]);
     expect(report.memory[0].retainedSamplesKB).toEqual([1.5, 0.5]);

@@ -5,11 +5,11 @@
 import { resource, suspense } from '@purityjs/core';
 import { html } from '@purityjs/core/jit';
 import { state } from '@purityjs/signals';
-import { boundaryConcurrency } from '../../ssr/src/concurrency.ts';
-import { html as ssrHtml, renderToStream } from '../../ssr/src/index.ts';
+import { boundaryConcurrency } from '@purityjs/ssr/concurrency';
+import { html as ssrHtml, renderToStream } from '@purityjs/ssr';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
-import { clearHydrationCache } from '../../core/src/ssr/hydration-cache.ts';
-import { tick } from '../../core/tests/_helpers.ts';
+import { clearHydrationCache } from '@purity-test/core/hydration-cache';
+import { tick } from '@purity-test/core/helpers';
 import { island } from '../src/island.ts';
 import { mountIslands, observeIslands } from '../src/island-mount.ts';
 

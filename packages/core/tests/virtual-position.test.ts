@@ -1,7 +1,7 @@
 import { describe, expect, it, onTestFinished, vi } from 'vite-plus/test';
 import { state, watch } from '@purityjs/signals';
 import { mount, onDispose } from '../src/component.ts';
-import { elementWindow, windowSlide } from '../../vite-plugin/src/window-slide.ts';
+import { elementWindow, windowSlide } from '@purity-test/vite-plugin/window-slide';
 import type { EachState, KeyedEntry, RowOps } from '../src/control.ts';
 import { type elementEach, fixedEach, stableEach, virtualEach } from '../src/virtual.ts';
 

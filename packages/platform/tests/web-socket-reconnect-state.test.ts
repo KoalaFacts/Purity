@@ -4,7 +4,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
 import { _resetBfcacheRestoreSignal } from '../src/browser-signals/bfcache-restore-signal.ts';
-import { mount } from '../../core/src/index.ts';
+import { mount } from '@purityjs/core';
 import { webSocketSignal } from '../src/browser-signals/index.ts';
 import { _resetPageVisibilitySignal } from '../src/browser-signals/page-visibility-signal.ts';
 

@@ -3,16 +3,11 @@ import { createHash } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { appendFile, mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
-import { brotliCompressSync, constants, gzipSync } from 'node:zlib';
-import { build, type Plugin } from 'vite';
+import type { Plugin } from 'vite';
 import { parseSync } from 'oxc-parser';
-import { purity } from '../../packages/vite-plugin/dist/index.js';
+import { purity } from '@purityjs/vite-plugin';
+import { build, productionConfig, settings, sizes, type Sizes } from './production.ts';
 
-interface Sizes {
-  rawBytes: number;
-  gzipBytes: number;
-  brotliBytes: number;
-}
 interface Measurement extends Sizes {
   profile: string;
   compilation: 'jit' | 'hydrate' | 'client';
@@ -62,17 +57,6 @@ async function verifySharedGraph(): Promise<void> {
 }
 await verifySharedGraph();
 
-function sizes(source: string): Sizes {
-  const bytes = Buffer.from(source);
-  return {
-    rawBytes: bytes.length,
-    gzipBytes: gzipSync(bytes, { level: 9 }).length,
-    brotliBytes: brotliCompressSync(bytes, {
-      params: { [constants.BROTLI_PARAM_QUALITY]: 11 },
-    }).length,
-  };
-}
-
 function functionConstructorCalls(file: string, code: string): number {
   const result = parseSync(file, code, { sourceType: 'module' });
   assert.equal(result.errors.length, 0, 'Cannot inspect production JavaScript');
@@ -112,22 +96,16 @@ async function measure(
       assert.equal(/html`/.test(code), !aot, 'Unexpected runtime template path');
     },
   };
+  const config = productionConfig();
   const result = await build({
+    ...config,
     root,
-    configFile: false,
-    mode: 'production',
-    logLevel: 'error',
-    resolve: { conditions: ['module', 'browser', 'production'] },
     plugins: [
       ...(aot ? [purity({ strictAot: true, hydratable: !clientOnly })] : []),
       inspectTransform,
     ],
     build: {
-      write: false,
-      target: 'es2022',
-      minify: true,
-      sourcemap: false,
-      modulePreload: false,
+      ...config.build,
       rollupOptions: {
         input: join(import.meta.dirname, scenario.entry),
         output: { entryFileNames: 'entry.js' },
@@ -315,12 +293,10 @@ async function measurePackage(entry: (typeof packageEntries)[number]): Promise<P
     entry.name === 'runtime-all'
       ? await readFile(join(import.meta.dirname, 'core-all.ts'), 'utf8')
       : `export * from '${entry.specifier}';`;
+  const config = productionConfig();
   const result = await build({
+    ...config,
     root,
-    configFile: false,
-    mode: 'production',
-    logLevel: 'error',
-    resolve: { conditions: ['module', 'browser', 'production'] },
     plugins: [
       {
         name: 'purity-package-entry',
@@ -329,11 +305,7 @@ async function measurePackage(entry: (typeof packageEntries)[number]): Promise<P
       },
     ],
     build: {
-      write: false,
-      target: 'es2022',
-      minify: true,
-      sourcemap: false,
-      modulePreload: false,
+      ...config.build,
       rollupOptions: {
         input: 'purity-package-entry',
         // App builds drop entry exports by default; keep every export of the entry.
@@ -381,6 +353,21 @@ async function packageVersion(path: string): Promise<string> {
 const budgets = JSON.parse(await readFile(join(import.meta.dirname, 'budgets.json'), 'utf8'));
 const packageMeasurements: PackageMeasurement[] = [];
 for (const entry of packageEntries) packageMeasurements.push(await measurePackage(entry));
+// These are goals for the same production builds as the enforced budgets.
+// Keep them separate so a new goal cannot relax a gate or invalidate old reports.
+const gzipTargets = {
+  core: 8192,
+  'reactive-signals': 2048,
+  compiler: 6144,
+  'core-virtual': 3584,
+  'runtime-all': 35840,
+};
+const gzipProgress = Object.entries(gzipTargets).map(([entry, targetBytes]) => {
+  const item = packageMeasurements.find((measurement) => measurement.entry === entry);
+  assert(item, `Missing production entry for gzip target: ${entry}`);
+  const { gzipBytes } = item;
+  return { entry, gzipBytes, targetBytes, remainingBytes: Math.max(0, gzipBytes - targetBytes) };
+});
 const measurements: Measurement[] = [];
 for (const scenario of scenarios) {
   measurements.push(await measure(scenario, false), await measure(scenario, true));
@@ -498,29 +485,24 @@ const report = {
   ),
   artifactsSha256: {
     core: createHash('sha256')
-      .update(await readFile(join(root, 'packages/core/dist/index.js')))
+      .update(await readFile(new URL(import.meta.resolve('@purityjs/core'))))
       .digest('hex'),
     compiler: createHash('sha256')
-      .update(await readFile(join(root, 'packages/compiler/dist/index.js')))
+      .update(await readFile(new URL(import.meta.resolve('@purityjs/compiler'))))
       .digest('hex'),
     ssr: createHash('sha256')
-      .update(await readFile(join(root, 'packages/ssr/dist/index.js')))
+      .update(await readFile(new URL(import.meta.resolve('@purityjs/ssr'))))
       .digest('hex'),
     plugin: createHash('sha256')
-      .update(await readFile(join(root, 'packages/vite-plugin/dist/index.js')))
+      .update(await readFile(new URL(import.meta.resolve('@purityjs/vite-plugin'))))
       .digest('hex'),
   },
   verification,
-  settings: {
-    target: 'es2022',
-    minify: true,
-    gzipLevel: 9,
-    brotliQuality: 11,
-    perFileCompression: true,
-  },
+  settings,
   scope:
     'Packages: every export of each published entry from built dist, with other Purity packages external; runtime-all bundles every runtime package together. runtime-all has a broader scope than historical core-all, so comparisons are not like-for-like. Budgets for this package topology are distinct from historical core-all budgets; missing budgets are reported as violations. Fixtures include their complete payload.',
   packages: packageMeasurements,
+  gzipProgress,
   measurements,
   budgets,
   violations,
@@ -541,7 +523,16 @@ const summary = [
       `| ${item.entry} | ${item.rawBytes} | ${item.gzipBytes} | ${item.brotliBytes} | ${budgets.packages[item.entry]?.gzipBytes ?? 'not set'} | ${budgets.packages[item.entry]?.brotliBytes ?? 'not set'} |`,
   ),
   '',
-  'Fixture apps (selected profiles budgeted):',
+  '### Production gzip goals (advisory)',
+  '',
+  '| Package entry | gzip bytes | Target bytes | Bytes left to remove |',
+  '| --- | ---: | ---: | ---: |',
+  ...gzipProgress.map(
+    ({ entry, gzipBytes, targetBytes, remainingBytes }) =>
+      `| ${entry} | ${gzipBytes} | ${targetBytes} | ${remainingBytes} |`,
+  ),
+  '',
+  '### Fixture apps (selected profiles budgeted)',
   '',
   '| Profile | Raw bytes | gzip bytes | Brotli bytes | Function constructor calls |',
   '| --- | ---: | ---: | ---: | ---: |',

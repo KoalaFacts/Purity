@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { markSSRHtml } from '@purityjs/ssr/runtime';
-import { ensureSSRComponentRendererInstalled } from '../../ssr/src/component.ts';
+import { ensureSSRComponentRendererInstalled } from '@purity-test/ssr/component';
 
 ensureSSRComponentRendererInstalled();
 // @vitest-environment jsdom
@@ -14,8 +14,8 @@ ensureSSRComponentRendererInstalled();
 //   - leave the user's view function untouched.
 
 import { describe, expect, it } from 'vite-plus/test';
-import { html } from '../../core/src/compiler/compile.ts';
-import { mount } from '../../core/src/component.ts';
+import { html } from '@purityjs/core/jit';
+import { mount } from '@purityjs/core';
 import {
   getIslandBrand,
   ISLAND_TRIGGERS,
@@ -28,7 +28,7 @@ import {
   popSSRRenderContext,
   pushSSRRenderContext,
   type SSRRenderContext,
-} from '../../core/src/ssr-context.ts';
+} from '@purityjs/core/ssr-bridge';
 
 describe('island() — Phase 1 brand', () => {
   it('defaults the trigger to "load" when no options are passed', () => {

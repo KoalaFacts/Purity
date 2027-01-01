@@ -2,7 +2,7 @@
 
 **Status:** Execution roadmap; individual API and support-policy decisions still require their own ADRs.
 **Direction updated:** 2026-10-25, Australia/Sydney: Solid **v2** is the primary competitor.
-**Current gap audit:** `58ff714`; [comparison and acceptance contracts](./solid-v2-gap-analysis.md), [machine-readable ledger](./solid-v2-gaps.json), and [frozen rc.18 target](../benchmark/solid-v2/target.json). The original `50c80b3` inventory remains historical evidence, not the current status.
+**Current comparator** — [Solid v2 from the root lockfile](../package-lock.json) for both the [acceptance contracts](./solid-v2-gap-analysis.md) and the [gap ledger](./solid-v2-gaps.json). The original `50c80b3` inventory and `58ff714` source audit retain their historical inputs.
 
 ## Goal and position
 
@@ -27,11 +27,11 @@ Competitive strength means completing real journeys: editing and reordering stat
 
 ### Solid v2 is the primary behavior and application reference
 
-Use the exact **2.0.0-rc.18** core/signals/web baseline and separately versioned build/router inputs in the [target manifest](../benchmark/solid-v2/target.json). The [gap analysis](./solid-v2-gap-analysis.md) records application impact, priority, evidence and executable acceptance for each stable `SV2-*` ID. Registry identity is recorded; a full application comparison still needs its own resolved lockfile and actual client/server entry verification.
+Use the [root lockfile](../package-lock.json) for all new comparisons. The [target manifest](../benchmark/solid-v2/target.json) defines which packages to check and how their versions must agree. [`verifySolidTarget()`](../benchmark/tools/solid-target.ts) checks the installed packages and records the resolved versions and integrity values with each build. Dependency updates apply to all comparison tracks together. The [gap analysis](./solid-v2-gap-analysis.md) records the Solid 2.0.6 snapshot at unification and the acceptance criteria for each `SV2-*` ID.
 
 Compare v2's async graph, coherent pending updates, structured stores, error recovery, transactional actions, keyed list modes, SSR/hydration and developer workflows. Use the [v2 documentation](https://v2.solidjs.com/) and the selected release's source, resolving any moving-preview contradictions against that release. A green Purity test suite or API-name match cannot establish those contracts.
 
-The existing benchmark remains on core/signals rc.15 and web/compiler rc.14. Preserve its measurements with their original inputs. Refresh the comparator in a deliberate, verified baseline change; do not reinterpret old runs as rc.18 results. Stable 1.x is only historical/compatibility background, not this project's primary acceptance target.
+Keep the [rc.18 audit inputs](../benchmark/solid-v2/observations/rc18-target.json) and earlier benchmark reports with their original versions. Recheck those contracts on the locked release before citing them as current evidence. When the target changes, repeat the comparison on the same Purity revision to isolate the effect of the upgrade.
 
 Purity may preserve intentional differences, including immediate signal reads, template syntax and Web Components. Verify the chosen application outcome and explain its cost. Fullstack comparisons must name the v2-compatible router/build/server stack; the major number of `@solidjs/start` does not identify a Solid v2 runtime.
 
@@ -87,7 +87,7 @@ The order addresses trust in the current model before broadening its surface. Ea
 **Priority:** First; defines what subsequent changes must preserve.
 
 1. Turn the selected SV2-001/SV2-002 observations into an executable contract inventory: same outcome, intentional alternative, unsupported, or future target. Record scheduling and index differences explicitly.
-2. Resolve the frozen Solid v2 rc.18 comparison tuple into an executable fixture lockfile. The target metadata is recorded; the application baseline remains open. Record every package/compiler version, lockfile and revision, and preserve older RC artifacts separately.
+2. Verify the locked Solid inputs for SV2-001 and compare the same application behavior for SV2-015. Keep standalone script sizes (`node benchmark/tools/solid-payload.ts`) separate from the combined rows and binding build (`node benchmark/tools/bench-solid.ts`). Record the lockfile, versions, revision and browser for each run. Server and router workloads still need separate verification.
 3. Reproduce the checkout/release gates and attach logs. Record published 0.4.0 separately from main's unreleased 0.5.0, and PressFloor's installed 0.3.4 separately from both.
 
 **Exit:** Every comparison has a named contract and versioned input. The evidence ledger links a run or an explicit open gap; no table marks an implementation or a proposed decision as passed acceptance.

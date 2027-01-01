@@ -1,7 +1,7 @@
 // Shared async helpers for resource() tests and benchmarks.
 
 import type { SSRRenderContext } from '../src/ssr-context.ts';
-import { ensureSSRComponentRendererInstalled } from '../../ssr/src/component.ts';
+import { ensureSSRComponentRendererInstalled } from '@purity-test/ssr/component';
 
 export const tick = (): Promise<void> => new Promise((r) => queueMicrotask(() => r()));
 

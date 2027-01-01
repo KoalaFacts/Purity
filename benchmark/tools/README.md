@@ -64,11 +64,36 @@ DOM deltas, and the top-N hot functions by self time.
 
 ## Cross-framework comparison
 
-Solid **v2** is the primary comparison target. See the [frozen rc.18 package identities](../solid-v2/target.json)
-and [SV2-001/SV2-015 acceptance requirements](../../docs/solid-v2-gap-analysis.md).
-The existing benchmark still resolves core/signals rc.15 and web/compiler rc.14;
-its historical results must retain those inputs. Target metadata does not itself
-upgrade the adapter, create an installed comparison lockfile, or produce new measurements.
+Use one Node 24 patch and a single root `npm ci` for both clients.
+[SV2-001 and SV2-015](../../docs/solid-v2-gap-analysis.md) share the
+[workspace target](../solid-v2/target.json). Each benchmark build verifies
+the runtime, compiler and plugin against the installed packages and root
+lock. Rebuild after changing the lock.
+
+From the repository root, with the three Playwright engines installed, run
+
+```bash
+npm run build:packages
+node benchmark/tools/solid-payload.ts
+npm run test:browser:binding -w purity-benchmark
+npm run test:browser:parity -w purity-benchmark
+node --experimental-vm-modules --test benchmark/solid-v2/workloads.test.ts
+node benchmark/tools/bench-solid.ts
+```
+
+Standalone comparisons use the same production [settings](../bundle-size/production.ts)
+for both framework plugins and the same page shell per workload. The check
+requires one self-contained client script per app, checks the included modules
+and verifies the interaction traces before reporting raw, gzip and Brotli
+bytes. It excludes CSS, HTML, server rendering and build tools.
+
+The Chromium timing runner uses both pages from the same multi-page benchmark
+build. Its `benchmark/dist/sv2-015-rows-binding-report.json` report counts each
+requested script once across rows and binding. Code shared with other pages
+can affect that measurement. Keep it separate from standalone production
+payloads. Archived reports retain their original versions.
+
+For a single scenario from the benchmark directory, run
 
 ```bash
 node tools/compare.ts <scenario>
@@ -101,13 +126,9 @@ created exclusively under ignored `benchmark/dist/benchmark-runs/`; the prior
 reports cannot be overwritten. Serialization happens **after** timed regions.
 Failed scenario results remain in the report and cause a nonzero exit status.
 
-This is a provenance and raw-sample retention improvement, **not a speed or
-allocation measurement**. The existing benchmark's lock still uses Solid
-core/signals rc.15, web rc.14 and Vite next.50, not the frozen rc.18 target.
-`solidV2Rc18Installed: false` makes that mismatch explicit. Used-heap deltas
-are not allocation samples; the runner does not yet capture paired startup,
-full application chunks, or rc.18 same-workload results. Keep these results
-out of whole-gap acceptance until those independent validations exist.
+The report records the locked Solid version. Recheck application parity
+before drawing performance conclusions. Used-heap deltas after forced GC
+cannot establish total allocation cost or paired startup time.
 
 ## Accessibility fixtures
 

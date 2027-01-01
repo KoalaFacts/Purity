@@ -1,10 +1,6 @@
-import { describe, expect, it, vi } from 'vite-plus/test';
-
-// Exercise source entrypoints without rebuilding shared package artifacts.
-vi.mock('@purityjs/signals', () => import('../../signals/src/index.ts'));
-
+import { describe, expect, it } from 'vite-plus/test';
+import * as signals from '@purityjs/signals';
 import * as csrRuntime from '../src/runtime/csr-runtime.ts';
-import * as signals from '../../signals/src/index.ts';
 
 describe('CSR template effect entry', () => {
   it('exposes the same internal effect from the shared signal graph', () => {

@@ -10,9 +10,12 @@
     "publishedVersionAtAudit": "0.5.2 (0.6.0 publish dispatched)"
   },
   "targetManifest": "../benchmark/solid-v2/target.json",
-  "primaryTarget": "Solid 2.0.0-rc.18",
-  "benchmarkWorkspaceComparator": "Solid 2.0.4",
-  "scope": "Source-and-contract audit plus explicitly attached observations and exploratory runs; not a completed full-framework conformance or frozen-baseline acceptance run.",
+  "primaryTarget": "Solid v2 from the root lockfile",
+  "benchmarkWorkspaceComparator": "Solid v2 from the root lockfile",
+  "comparatorLockfile": "../package-lock.json",
+  "baselineAtUnification": "Solid 2.0.6",
+  "originalAuditTarget": "../benchmark/solid-v2/observations/rc18-target.json",
+  "scope": "The source audit, rc.18 observations and 2.0.4 exploratory runs retain their original inputs. Recheck their contracts against the installed version before claiming parity.",
   "statusRules": {
     "open": "Acceptance remains unproved even if partial APIs or tests exist.",
     "in_progress": "An identified implementation slice is active or landed; the whole row is not accepted.",
@@ -48,25 +51,31 @@
       "priority": "P0",
       "state": "in_progress",
       "dependsOn": [],
-      "solid": "The selected frozen target is rc.18 for core, signals and web, with separately versioned build and router packages.",
-      "purity": "An isolated rc.18 app-fixture lockfile and parity inputs landed in #324 (`benchmark/solid-v2/app-fixture`), `benchmark/tools/bench-rc18.ts` now runs matched Chromium rows/binding timing, forced-GC memory, and deduplicated JS chunk payload comparisons against the frozen rc.18 workload build (`benchmark/solid-v2/sv2-015-rc18-rows-binding-report.json`), while the main benchmark workspace comparator moved to stable Solid 2.0.4 (#430) and is pinned against `package-lock.json` by `benchmark/tools/comparator-record.test.ts` (#417).",
-      "impact": "Matches Purity directly against the frozen rc.18 rows/binding workloads on timing, memory, and deduplicated Brotli payloads alongside the stable Solid 2.0.4 workspace comparator; server export conditions and full multi-route app workloads remain open.",
+      "solid": "Use the same locked version for solid-js, @solidjs/signals and @solidjs/web. Record the separate @solidjs/compiler and @solidjs/vite-plugin versions from the same lockfile.",
+      "purity": "The benchmark workspace, standalone payload comparison and combined rows and binding runner use the root package-lock.json and the same target manifest. The rc.18 fixture from #324 and the 2.0.4 comparison from #430 are historical.",
+      "impact": "One set of installed inputs allows payload and runtime comparisons to use the same Solid version. Server entry selection and multi-route behavior still require verification.",
       "acceptance": [
-        "Resolve and archive exact rc.18 framework/build package versions and integrities in an executable comparison lockfile.",
+        "Verify exact framework and build package versions and integrities against the root lockfile and record the source revision for each run.",
         "Verify selected client/server export conditions and baseline behavior before collecting results.",
         "Keep old result identities; record changes caused by upgrading the comparator separately from Purity improvements."
       ],
-      "nextSlice": "Keep `benchmark/solid-v2/app-fixture` verified in CI and extend frozen rc.18 comparisons to W1/W3/W4 server/streaming/router workloads.",
+      "nextSlice": "Repeat the four archived observations on the locked Solid release. Verify W1, W3 and W4 behavior with explicit client, server and router inputs.",
       "files": [
         "benchmark/package.json",
         "package-lock.json",
         "benchmark/tools/README.md",
-        "benchmark/tools/bench-rc18.ts",
+        "benchmark/solid-v2/target.json",
+        "benchmark/tools/solid-target.ts",
+        "benchmark/tools/solid-payload.ts",
+        "benchmark/tools/bench-solid.ts",
         "benchmark/tools/comparator-record.test.ts",
-        "benchmark/solid-v2/app-fixture/package-lock.json",
+        "benchmark/solid-v2/observations/rc18-target.json",
         "benchmark/solid-v2/sv2-015-rc18-rows-binding-report.json"
       ],
-      "solidSources": ["https://github.com/solidjs/solid/releases/tag/solid-js@2.0.0-rc.18"],
+      "solidSources": [
+        "https://registry.npmjs.org/solid-js/2.0.6",
+        "https://github.com/solidjs/solid/releases/tag/solid-js@2.0.0-rc.18"
+      ],
       "workload": "W0",
       "evidence": [
         {
@@ -110,7 +119,7 @@
         "Record state/derived/DOM observations after a write, after a microtask and at explicit synchronization points in both implementations.",
         "Exercise diamond dependencies, source-only callback tracking, nested owners, error recovery and disposal; document intentional differences instead of copying API names."
       ],
-      "nextSlice": "Retain a small paired contract suite comparing state/derived/DOM phase observations against Solid 2.0.4 / rc.18 and documenting intentional differences.",
+      "nextSlice": "Retain a small paired contract suite comparing state/derived/DOM phase observations against the locked Solid release and documenting intentional differences.",
       "files": [
         "packages/signals/src/signals.ts",
         "packages/signals/tests/signals.test.ts",
@@ -518,7 +527,7 @@
         "Verify no-JS POST, enhanced field errors/retry/input retention, write invalidation and server-only stripping.",
         "Choose document or SPA navigation explicitly and pin the v2-compatible ecosystem packages used for comparison."
       ],
-      "nextSlice": "Verify all three engines on CI via `npm run test:browser:app-composition` and run a matched side-by-side W4 runtime comparison against the pinned Solid 2.0.0-rc.18 + `@solidjs/router@2.0.0-next.42` tuple.",
+      "nextSlice": "Verify all three engines on CI via `npm run test:browser:app-composition`. Pin a compatible router before comparing the W4 runtime with the locked Solid release.",
       "files": [
         "packages/router/src/async-route.ts",
         "packages/router/tests/async-route.test.ts",
@@ -689,15 +698,15 @@
       "priority": "P0",
       "state": "in_progress",
       "dependsOn": ["SV2-001"],
-      "solid": "Performance must be measured for the exact rc.18 application and workload (or an explicitly documented comparator baseline); no release-level universal speed/size claim is used.",
-      "purity": "Raw sample archival (`benchmark/tools/run-evidence.ts`), per-scenario parity checks, per-entry Brotli/gzip budgets (`benchmark/bundle-size/measure.ts`), bottleneck CDP profiling (`benchmark/tools/profile.ts` with `filter-10k`, `clear-filter-10k`, `sort-label-10k`, `create-10k-bound`), and frozen `rc.18` comparative harness (`benchmark/tools/bench-rc18.ts`) are active. `CQ-05` slice 2 (#452) and this slice eliminate `oldKeyIndex = new Map()` in `reconcileKeys()` via scratch `KeyedEntry._o`, pre-allocate `keys`, and replace `parentNode?.removeChild(node)` with `.remove()` across `control.ts`, `boundary.ts`, `loading.ts`, `component.ts`, `elements.ts`, `control/hydrate.ts`, and `runtime/hydrate-runtime.ts`, shrinking `runtime-all` from 159,079 / 52,523 / 46,437 B to 158,924 / 52,502 / 46,390 B (-47 Brotli B, +74 B headroom).",
-      "impact": "Against Solid 2.0.4 on `filter`/`sort`/`binding` in Chromium, `Filter 10k` flipped from 82.6ms vs 66.9ms to 52.0ms vs 53.9ms (with `Clear filter 10k` 295.5ms vs 297.2ms, `Sort 10k by ID ↓` 351.4ms vs 365.7ms, `Sort 1k by label` 30.5ms vs 34.1ms, and `Create 10k bound inputs` 382.4ms vs 435.3ms); against frozen Solid 2.0.0-rc.18 (`sv2-015-rc18-rows-binding-report.json`), Purity led 11/18 rows/binding ops with 12,323 B vs 15,338 B combined deduplicated Brotli JS payloads (-19.7%). Multi-route lazy app payload totals and full 13-page post-optimization re-runs remain open.",
+      "solid": "Use the locked Solid release with identical application behavior and measurement settings. Compare standalone entries separately from combined application builds.",
+      "purity": "Measure the counter, rows and binding individually with `benchmark/tools/solid-payload.ts`. Use `benchmark/tools/bench-solid.ts` for rows and binding timing, forced-GC memory and JS chunks counted once per framework in the combined build. Track package budgets separately with `benchmark/bundle-size/measure.ts`.",
+      "impact": "The earlier Chromium results for filtering, sorting and binding used 2.0.4. The combined script comparison used rc.18. Repeating both on one version separates changes in the comparator from changes in Purity.",
       "acceptance": [
         "Pass per-scenario DOM/data/state-strategy parity before timing ordinary lists; keep virtualization separate.",
         "Archive raw samples, dispersion, run order, full environment and separate uninstrumented timing, allocation and retained-heap evidence.",
         "Record initial-route plus full lazy application raw/gzip/Brotli totals and publish regressions as well as improvements."
       ],
-      "nextSlice": "Refresh the full 13-page Solid 2.0.4 snapshot on clean HEAD after merge and add multi-route lazy application payload totals alongside W1/W3/W4 rc.18 workloads.",
+      "nextSlice": "Repeat the wider suite on one clean revision against the locked Solid release. Add initial route and full lazy application payload totals.",
       "files": [
         "packages/core/src/control.ts",
         "packages/core/src/boundary.ts",
@@ -708,7 +717,8 @@
         "packages/core/src/runtime/hydrate-runtime.ts",
         "packages/core/tests/control.test.ts",
         "benchmark/run-bench.ts",
-        "benchmark/tools/bench-rc18.ts",
+        "benchmark/tools/solid-payload.ts",
+        "benchmark/tools/bench-solid.ts",
         "benchmark/tools/profile.ts",
         "benchmark/tools/run-evidence.ts",
         "benchmark/tools/fixture-parity-browser-check.ts",

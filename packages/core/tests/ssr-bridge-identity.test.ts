@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vite-plus/test';
 import { getSSRRenderContext as bridgeContext } from '@purityjs/core/ssr-bridge';
-import { ensureSSRComponentRendererInstalled } from '../../ssr/src/component.ts';
+import { ensureSSRComponentRendererInstalled } from '@purity-test/ssr/component';
 import { when } from '../src/control.ts';
 import { popSSRRenderContext, pushSSRRenderContext } from '../src/ssr-context.ts';
 import { isSSRHtml, valueToHtml } from '@purityjs/ssr/runtime';

@@ -1,31 +1,23 @@
 import { readFileSync } from 'node:fs';
 import { expect, test } from 'vitest';
+import { verifySolidTarget } from './solid-target.ts';
 
-// `benchmarkWorkspaceComparator` in target.json names the Solid packages that
-// benchmark/run-bench.ts actually compares against. Benchmark claims must name
-// the exact Solid version, so the record has to follow every Dependabot bump of
-// the lockfile instead of silently going stale.
-// Paths are relative to the benchmark workspace, where its tests run.
-const readJson = (path: string) => JSON.parse(readFileSync(path, 'utf8'));
-
-test('target.json records the Solid packages the benchmark workspace installs', () => {
-  const lock = readJson('../package-lock.json').packages as Record<
-    string,
-    { version: string; integrity: string }
-  >;
-  const recorded = readJson('solid-v2/target.json').benchmarkWorkspaceComparator.packages as Record<
-    string,
-    { version: string; integrity: string }
-  >;
-
-  const names = Object.keys(recorded);
-  expect(names).toEqual(['solid-js', '@solidjs/web', '@solidjs/signals', '@solidjs/vite-plugin']);
-  for (const name of names) {
-    const installed = lock[`node_modules/${name}`];
-    expect(installed, `${name} is missing from package-lock.json`).toBeDefined();
-    expect(recorded[name], name).toEqual({
-      version: installed.version,
-      integrity: installed.integrity,
-    });
+test('all comparator tools resolve the same locked Solid runtime and compiler', () => {
+  const target = verifySolidTarget();
+  const lock = JSON.parse(readFileSync('../package-lock.json', 'utf8')).packages;
+  expect(Object.keys(target.packages).sort()).toEqual([
+    '@solidjs/compiler',
+    '@solidjs/signals',
+    '@solidjs/vite-plugin',
+    '@solidjs/web',
+    'solid-js',
+  ]);
+  for (const [name, recorded] of Object.entries(target.packages)) {
+    const versions = Object.entries(lock).filter(([path]) => path.endsWith('node_modules/' + name));
+    expect(versions, name).toHaveLength(1);
+    expect(versions[0][1]).toMatchObject(recorded);
   }
+  expect(target.baseline).toBe('Solid ' + target.packages['solid-js'].version);
+  expect(target.packages['@solidjs/web'].version).toBe(target.packages['solid-js'].version);
+  expect(target.packages['@solidjs/signals'].version).toBe(target.packages['solid-js'].version);
 });

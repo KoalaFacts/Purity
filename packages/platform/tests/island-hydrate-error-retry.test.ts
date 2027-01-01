@@ -1,10 +1,10 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vite-plus/test';
-import { onDispose, onError } from '../../core/src/component.ts';
+import { onDispose, onError } from '@purityjs/core';
 import { island } from '../src/island.ts';
 import { mountIslands } from '../src/island-mount.ts';
 import { state, watch } from '@purityjs/signals';
-import { tick } from '../../core/tests/_helpers.ts';
+import { tick } from '@purity-test/core/helpers';
 
 afterEach(() => {
   document.body.replaceChildren();

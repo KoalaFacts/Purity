@@ -4,10 +4,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
 
 import { localSignal } from '../src/browser-signals/index.ts';
-import { watch } from '../../core/src/index.ts';
+import { watch } from '@purityjs/core';
 import { _resetLocalSignalRegistry } from '../src/browser-signals/local-signal.ts';
-import { popSSRRenderContext, pushSSRRenderContext } from '../../core/src/ssr-context.ts';
-import { makeSSRContext } from '../../core/tests/_helpers.ts';
+import { popSSRRenderContext, pushSSRRenderContext } from '@purityjs/core/ssr-bridge';
+import { makeSSRContext } from '@purity-test/core/helpers';
 
 const tick = (): Promise<void> => new Promise<void>((r) => queueMicrotask(r));
 
@@ -257,7 +257,7 @@ describe('localSignal — registry isolation + lifecycle', () => {
     // localSignal() leaks one Registration + one captured state node into
     // the registry forever. Verify the cleanup is wired through to the
     // current component context (matches how watch() auto-disposes).
-    const { mount } = await import('../../core/src/index.ts');
+    const { mount } = await import('@purityjs/core');
     const { _localSignalRegistrySize } = await import('../src/browser-signals/local-signal.ts');
     const container = document.createElement('div');
     expect(_localSignalRegistrySize('local', 'per-mount')).toBe(0);

@@ -1,7 +1,7 @@
 // Shared benchmark app using Purity public APIs: state, watch, each.
 
-import { each, state, watch } from '../../packages/core/src/index.ts';
-import { html } from '../../packages/core/src/compiler/jit.ts';
+import { each, state, watch } from '@purityjs/core';
+import { html } from '@purityjs/core/jit';
 
 const adjectives = [
   'pretty',

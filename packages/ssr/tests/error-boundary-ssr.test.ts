@@ -17,7 +17,7 @@ import { __purity_swap } from '@purityjs/core/ssr-bridge';
 import { disableHydrationWarnings, enableHydrationWarnings } from '@purityjs/core/runtime';
 import { compute } from '@purityjs/signals';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vite-plus/test';
-import { clearHydrationCache } from '../../core/src/ssr/hydration-cache.ts';
+import { clearHydrationCache } from '@purity-test/core/hydration-cache';
 import { html as ssrHtml, renderToStream, renderToString } from '../src/index.ts';
 
 const tick = () => new Promise<void>((r) => queueMicrotask(r));

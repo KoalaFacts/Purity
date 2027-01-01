@@ -33,6 +33,10 @@ async function bundle(fixed: boolean, revision?: string) {
   let compiled = false;
   const source = revision && historical(revision, runtime[0]);
   const accessor = source && !source.includes('direct?:');
+  const watched =
+    revision &&
+    (accessor ||
+      !historical(revision, 'packages/vite-plugin/src/index.ts').includes('displayReads('));
   const result = await build({
     configFile: false,
     envDir: false,
@@ -54,10 +58,10 @@ async function bundle(fixed: boolean, revision?: string) {
             if (revision) return path === runtime[0] ? source : historical(revision, path);
           }
           if (file !== input) return;
-          // Before direct records, the runtime always passed an accessor.
-          // A type-only cast prevents the current compiler from lowering its
-          // reads. Vite erases the cast before the bundle reaches Chromium.
+          // Type-only casts preserve the old accessor or direct-record
+          // watch. Vite erases them before the bundle reaches Chromium.
           if (accessor) return code.replaceAll('item().id', '(item as typeof item)().id');
+          if (watched) return code.replaceAll('item().id', 'item().id as number');
           if (fixed)
             return code.replace(
               'data-purity-window',
@@ -76,6 +80,11 @@ async function bundle(fixed: boolean, revision?: string) {
             const arg = accessor ? /,\s*__purity_slide__\)/ : /,\s*__purity_slide__,\s*[12]\)/;
             assert.match(code, arg);
             if (accessor) assert.equal(code.match(/String\(item\(\)\.id\)/g)?.length, 2);
+            else {
+              assert.equal(code.match(/\bitem\.id\b/g)?.length, 2);
+              if (watched) assert.equal(code.match(/String\(item\.id\)/g)?.length, 2);
+              assert.equal(code.includes('__purity_watch__'), !!watched);
+            }
             if (!revision) return;
             if (!source?.includes('WindowSlide')) return code.replace(arg, ')');
             // Read only the emitted function literal. Keep the current compiler

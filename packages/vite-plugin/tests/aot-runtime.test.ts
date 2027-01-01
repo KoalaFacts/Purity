@@ -133,6 +133,79 @@ describe('AOT output runs correctly under jsdom', () => {
     ].join('\n');
   }
 
+  it.each([false, true])(
+    'fills frozen display rows on mount and after filtering (cloned %s)',
+    async (clone) => {
+      const contents =
+        '${() => item().label}|${() => item().id}|${() => item().flag}|${() => item().empty}|${() => String(item().flag)}';
+      const source = stableSource(
+        'title=${() => item().label}>' + (clone ? '<span>' + contents + '</span>' : contents),
+      ).replace('stage: state(1)', 'label: `<b>${id}</b>`, flag: id === 1, empty: null');
+      const code = windowCompiler.transform(source, 'app.ts')!.code;
+      expect(code).toContain('__purity_slide__,1)');
+      expect(code).not.toContain('__purity_watch__');
+      const { make } = evalAot(source, windowCompiler);
+      const expose = vi.fn();
+      const host = document.createElement('main');
+      const app = mount(() => make(expose), host);
+      const [[, first]] = expose.mock.calls;
+      const row = (n: number) => host.querySelector<HTMLElement>('[data-id="' + n + '"]');
+      try {
+        const [zero, one] = [row(0)!, row(1)!];
+        expect(zero.title).toBe('<b>0</b>');
+        expect(zero.textContent).toBe('<b>0</b>|0|||false');
+        expect(one.textContent).toBe('<b>1</b>|1|true||true');
+        expect(host.querySelector('b')).toBeNull();
+        first(1);
+        await vi.waitFor(() => expect(row(0)).toBeNull());
+        expect(row(1)).toBe(one);
+        first(0);
+        await vi.waitFor(() => expect(row(0)?.textContent).toBe(zero.textContent));
+        expect(row(0)).not.toBe(zero);
+        expect(row(1)).toBe(one);
+      } finally {
+        app.unmount();
+      }
+      expect(host.childNodes).toHaveLength(0);
+    },
+  );
+
+  it.each([false, true])(
+    'keeps reactive coercion in the row watch (custom String %s)',
+    async (custom) => {
+      let source = stableSource('>${() => String(item().id)}');
+      if (custom)
+        source = source.replace(
+          'const matches',
+          'const String = id => id + "-" + chosen(); const matches',
+        );
+      else
+        source = source
+          .replace('stage: state(1)', 'label: { toString() { return id + "-" + chosen() } }')
+          .replace('>${() => String(item().id)}', '>${() => item().label}');
+      const code = windowCompiler.transform(source, 'app.ts')!.code;
+      expect(code).toContain('__purity_slide__,1)');
+      expect(code).toContain('__purity_watch__');
+      const { make } = evalAot(source, windowCompiler);
+      const expose = vi.fn(),
+        host = document.createElement('main');
+      const app = mount(() => make(expose), host);
+      const [[, , chosen]] = expose.mock.calls;
+      const row = host.querySelector('[data-id]')!;
+      try {
+        expect(row.textContent).toBe('0-0');
+        chosen(2);
+        await vi.waitFor(() => expect(row.textContent).toBe('0-2'));
+        expect(host.querySelector('[data-id]')).toBe(row);
+      } finally {
+        app.unmount();
+      }
+      chosen(3);
+      await Promise.resolve();
+      expect(row.textContent).toBe('0-2');
+    },
+  );
+
   it('retains a direct record, tracks its current position and disposes its nested reads', async () => {
     const source = stableSource(
       'class=${() => chosen() === item().id ? "yes" : "no"} ' +

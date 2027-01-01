@@ -2,6 +2,7 @@ import type { Argument, ArrowFunctionExpression, CallExpression, Expression } fr
 import { equalityHelper } from './equality-filter.ts';
 import type { ModuleBindings } from './module-bindings.ts';
 import type { Edit } from './text-edits.ts';
+import { type FrozenFields, primitiveResult } from './static-bindings.ts';
 
 function member(expr: Argument, name: string) {
   if (
@@ -218,13 +219,13 @@ export function stableWindowRows(
   call: CallExpression,
   field: string,
   env: ModuleBindings,
-): boolean {
+): FrozenFields | undefined {
   const [rows] = call.arguments;
-  if (!env.standardCollections || rows?.type !== 'Identifier') return false;
+  if (!env.standardCollections || rows?.type !== 'Identifier') return;
   const init = env.initializer(rows.name, call.start);
   const array = init && windowSource(init, env);
   const args = array && builtin(array, 'Array', 'from', 2, env);
-  if (!args || args[1].type !== 'ArrowFunctionExpression') return false;
+  if (!args || args[1].type !== 'ArrowFunctionExpression') return;
   const map = args[1];
   const build = generation(array, args[0], map);
   if (
@@ -234,23 +235,35 @@ export function stableWindowRows(
     build.size > 0xffffffff ||
     map.params.some((param) => param.type !== 'Identifier')
   )
-    return false;
+    return;
   const row = returned(map);
-  if (!row) return false;
+  if (!row) return;
   const frozen = frozenValue(row, env);
   const value = frozen ?? row;
-  if (value.type !== 'ObjectExpression') return false;
+  if (value.type !== 'ObjectExpression') return;
   const fields = recordFields(value);
-  if (!fields || fields.size !== value.properties.length) return false;
-  if (!field) return true;
-  const [first] = value.properties;
-  return (
-    !!frozen &&
-    first?.type === 'Property' &&
-    first.key.type === 'Identifier' &&
-    first.key.name === field &&
-    !!positionKey(map, first.value)
-  );
+  if (!fields || fields.size !== value.properties.length) return;
+  const first = fields.keys().next().value;
+  const position = frozen && first && positionKey(map, fields.get(first)!);
+  if (field && (first !== field || !position)) return;
+
+  // Key stability alone says nothing about a read of another property.
+  // Only classify stored values here. A primitive-producing expression
+  // in the renderer itself could still subscribe to arbitrary signals.
+  const values: FrozenFields = new Map();
+  if (frozen) {
+    for (const [name, expr] of fields) {
+      if (
+        (name === first && position) ||
+        expr.type === 'TemplateLiteral' ||
+        (expr.type === 'Literal' &&
+          (typeof expr.value === 'string' || typeof expr.value === 'number'))
+      ) {
+        values.set(name, 'display');
+      } else if (primitiveResult(expr)) values.set(name, 'primitive');
+    }
+  }
+  return values;
 }
 
 function fieldOf(expr: Argument, row: string) {

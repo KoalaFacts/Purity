@@ -9,7 +9,7 @@ import type {} from './fixtures/inferred-rows.ts';
 
 declare global {
   interface Window {
-    rowCosts: { signals: number; positions: number; getters: number };
+    rowCosts: { signals: number; positions: number; getters: number; watches: number };
   }
 }
 
@@ -36,11 +36,21 @@ async function bundle(fixed: boolean) {
               'data-purity-window',
               'data-purity-window data-purity-row-height="32"',
             );
-          // Records are objects. The window revision is numeric.
+          // Records are objects. The window revision is numeric. Only a
+          // keyed row owner has an order field, so count its effects before
+          // the eager run pushes another scope. Exclude the window itself.
           if (file.endsWith('/signals/src/signals.ts'))
-            return code.replace(
-              /function itemSignalInternal[^\n]+\{/,
-              '$& if(typeof initial==="object") window.rowCosts.signals++;',
+            return (
+              "import { getCurrentContext } from './scope.ts';\n" +
+              code
+                .replace(
+                  /function itemSignalInternal[^\n]+\{/,
+                  '$& if(typeof initial==="object") window.rowCosts.signals++;',
+                )
+                .replace(
+                  /function watchEffectInternal[^\n]+\{/,
+                  '$& if(getCurrentContext()?._o!==undefined) window.rowCosts.watches++;',
+                )
             );
           if (file.endsWith('/core/src/control/position.ts'))
             return code.replace(/function rowPosition[^\n]+\{/, '$& window.rowCosts.positions++;');
@@ -62,9 +72,9 @@ async function bundle(fixed: boolean) {
   const [chunk] = result.output;
   assert(result.output.length === 1 && chunk.type === 'chunk');
   // Instrument the fixture's two getter literals after minification. Counting
-  // earlier can prevent inlining. The fixed control verifies all three probes.
+  // earlier can prevent inlining. The fixed control verifies all four probes.
   return chunk.code.replace(
-    /\(\)\s*=>\s*String\([\w$]+(?:\(\))?\.id\)/g,
+    /\(\)\s*=>\s*(?:String\([\w$]+(?:\(\))?\.id\)|[\w$]+(?:\(\))?\.id\b)/g,
     '(window.rowCosts.getters++, $&)',
   );
 }
@@ -77,7 +87,7 @@ try {
     page.on('pageerror', (error) => errors.push(error));
     await page.addScriptTag({ content: await bundle(fixed), type: 'module' });
     const counts = await page.evaluate(async () => {
-      const reset = () => (window.rowCosts = { signals: 0, positions: 0, getters: 0 });
+      const reset = () => (window.rowCosts = { signals: 0, positions: 0, getters: 0, watches: 0 });
       const settle = async () => {
         for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
       };
@@ -85,22 +95,28 @@ try {
       const app = window.inferredRows(document.body);
       const port = document.querySelector<HTMLElement>('[data-purity-window]')!;
       await settle();
-      if (port.querySelectorAll('[data-row]').length !== 18) throw Error('Unexpected mount');
+      const read = (first: number, count: number) => {
+        const rows = Array.from(port.querySelectorAll<HTMLElement>('[data-row]'));
+        if (
+          rows.length !== count ||
+          rows.some((row, i) => {
+            const id = String(first + i);
+            return row.dataset.row !== id || row.textContent !== 'Row ' + id;
+          })
+        )
+          throw Error('Incorrect buffered rows');
+        return rows;
+      };
+      read(0, 18);
       reset();
       port.scrollTop = 5000 * 32;
       await settle();
-      const read = () => Array.from(port.querySelectorAll<HTMLElement>('[data-row]'));
-      let previous = read();
+      let previous = read(4992, 26);
       const slides = reset();
       for (const step of [1, 2, 3, 4, 5, 4, 3, 2, 1, 0]) {
         port.scrollTop = (5000 + step) * 32;
         await settle();
-        const rows = read();
-        if (
-          rows.length !== 26 ||
-          rows.some((row, i) => row.textContent !== 'Row ' + (4992 + step + i))
-        )
-          throw Error('Incorrect buffered rows');
+        const rows = read(4992 + step, 26);
         if (rows.filter((row) => previous.includes(row)).length !== 25)
           throw Error('Expected one entering row');
         previous = rows;
@@ -112,7 +128,12 @@ try {
     await page.close();
     assert.deepEqual(errors, []);
     console.log({ fixed, ...counts });
-    const expected = (rows: number) => ({ signals: rows, positions: rows, getters: rows * 2 });
+    const expected = (rows: number) => ({
+      signals: rows,
+      positions: rows,
+      getters: rows * 2,
+      watches: rows,
+    });
     assert.deepEqual(counts.mount, expected(fixed ? 18 : 0));
     assert.deepEqual(counts.slides, expected(fixed ? 10 : 0));
   }

@@ -35,7 +35,13 @@ import { KernelLinker, planBindings } from './execution.ts';
 import { refineFilters } from './incremental-filter.ts';
 import { keyedSelections, type KeyedList, type KeyedRow, type WindowHost } from './keyed-class.ts';
 import { analyzeBindings, type FilterMode, type ModuleBindings } from './module-bindings.ts';
-import { bindingTarget, foldStaticBindings, getterKind } from './static-bindings.ts';
+import {
+  bindingTarget,
+  displayReads,
+  foldStaticBindings,
+  getterKind,
+  type FrozenFields,
+} from './static-bindings.ts';
 import { readWindowStyles, rowStride, windowCapacity, type WindowStyles } from './window-styles.ts';
 import { windowSlide } from './window-slide.ts';
 import { windowInstance } from './window-instance.ts';
@@ -1375,6 +1381,7 @@ interface CompileContext {
 interface HtmlTemplateNode {
   instance?: ModuleBindings;
   row?: ArrowFunctionExpression;
+  fields?: FrozenFields;
   selection?: KeyedRow & { update: string };
   prepared?: { ast: FragmentNode } | { error: unknown };
   start: number;
@@ -1716,6 +1723,7 @@ function indexLists(
         if (direct) {
           node.instance = bindings;
           node.row = viewport.render;
+          node.fields = viewport.fields;
           directHosts.add(viewport.callee.start);
         }
         extra.push({
@@ -1914,6 +1922,12 @@ function renderTemplate(
   let folded: ReturnType<typeof foldStaticBindings>;
   let hydrateBody: string | undefined;
   let needsWatch = false;
+  const bindings = node.instance;
+  const inline =
+    bindings &&
+    ctx.prefix === '__purity' &&
+    !['document', 'String', 'Array', 'Object'].some((name) => bindings.shadowed(name, node.start));
+  let once: ReturnType<typeof displayReads>;
   try {
     const ast = parseTemplate(node);
     if (ctx.ssr) {
@@ -1936,12 +1950,24 @@ function renderTemplate(
       const tree = folded?.ast ?? ast;
       const remaining = folded ? folded.slots.map((i) => expressions[i]) : expressions;
       if (ctx.execution) plan = planBindings(tree, remaining, ctx.execution === 'wasm');
+      const item = node.row?.params[0];
+      if (
+        inline &&
+        node.fields &&
+        item?.type === 'Identifier' &&
+        !node.selection &&
+        !item.name.startsWith('_')
+      ) {
+        once = displayReads(tree, remaining, node.fields, item.name, bindings.standardString);
+      }
       // Use the original source slots to classify indexed rows. Object keys
       // can defer String coercion, so their text still needs both paths.
       const getters = ctx.hydratable
         ? undefined
         : remaining.map((expr, index) => {
             const i = folded ? folded.slots[index] : index;
+            // The fragment path appends a finished Node, with no placeholder.
+            if (once) return once[index].textNode ? 'fragment' : false;
             if (node.selection?.bindings.some((binding) => binding.slot === i)) return false;
             if (node.selection?.keyText?.includes(i)) return;
             return ctx.slotKinds?.get(expr.start) ?? getterKind(expr);
@@ -1984,13 +2010,7 @@ function renderTemplate(
   ctx.needsWatch ||= needsWatch;
   const p = ctx.prefix;
   const tplVar = `${p}_tpl_${ctx.nextTplId++}`;
-  const bindings = node.instance;
-  const inline =
-    bindings &&
-    needsWatch &&
-    p === '__purity' &&
-    !['document', 'String', 'Array', 'Object'].some((name) => bindings.shadowed(name, node.start));
-  const reads = inline ? new Map<number, string>() : undefined;
+  const reads = inline && needsWatch ? new Map<number, string>() : undefined;
   const hoist = ctx.hoists.push('') - 1;
   if (hydrateBody !== undefined) ctx.hoists.push(`const ${tplVar}_hydrate = ${hydrateBody};`);
 
@@ -2000,6 +2020,15 @@ function renderTemplate(
   const count = folded ? folded.slots.length : expressions.length;
   for (let index = 0; index < count; index++) {
     const i = folded ? folded.slots[index] : index;
+    if (once) {
+      const {
+        value: { start, end },
+        textNode,
+      } = once[index];
+      const value = renderSpan(source, start, end, nodes, ctx);
+      slots.push(textNode ? `document.createTextNode(${value})` : `(${value})`);
+      continue;
+    }
     let start = quasis[i]!.end;
     let end = quasis[i + 1]!.start;
     if (source.startsWith('${', start)) {
@@ -2051,7 +2080,7 @@ function renderTemplate(
   }
   const specialized =
     bindings &&
-    reads &&
+    (reads || once) &&
     windowInstance(
       fnBody,
       tplVar,

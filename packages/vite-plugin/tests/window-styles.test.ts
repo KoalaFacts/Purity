@@ -117,6 +117,17 @@ describe('stylesheet window sizing', () => {
       .replace('<div>${item}</div>', '<tr><td>${item}</td></tr>')
       .replace('}</div>', '}</tbody></table></div>');
     expect(compile(table)).toContain('__purity_fixed__(32,"tbody",9)');
+    const inferred = fixture(css + ' tbody td {height:32px}').compile(
+      table
+        .replace(' data-purity-row-height="32"', '')
+        .replace(
+          'export const view',
+          'const rows = Object.freeze(Array.from({length: 100}, (_,id) => Object.freeze({id}))); export const view',
+        )
+        .replace('${item}', '${() => item().id}'),
+    );
+    expect(inferred).toContain('__purity_stable__(32,"tbody",9,__purity_slide__,1)');
+    expect(inferred).not.toContain('__purity_watch__');
     const fallback = '__purity_fixed__(32,"tbody")';
     for (const changed of [
       table.replace('<table>', '<span>title</span><table>'),

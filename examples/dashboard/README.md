@@ -130,26 +130,28 @@ Run `node benchmark/tools/window-allocations.ts` to count constructor calls
 and getter creation in the generated 10,000-row fixture. The explicit fixed
 window exercises the same counters as a positive control.
 
-| Chromium 159, inferred window | Row signals | Position accessors | Interpolation getters |
-| ----------------------------- | ----------: | -----------------: | --------------------: |
-| Mount 18 rows at `7dd4fc2`    |          18 |                 18 |                    36 |
-| Mount 18 rows now             |           0 |                  0 |                     0 |
-| Ten steps at `7dd4fc2`        |          10 |                 10 |                    20 |
-| Ten steps now                 |           0 |                  0 |                     0 |
+| Chromium 159, inferred window | Row signals | Position accessors | Interpolation getters | Row watches |
+| ----------------------------- | ----------: | -----------------: | --------------------: | ----------: |
+| Mount 18 rows at `062e925`    |           0 |                  0 |                     0 |          18 |
+| Mount 18 rows now             |           0 |                  0 |                     0 |           0 |
+| Ten steps at `062e925`        |           0 |                  0 |                     0 |          10 |
+| Ten steps now                 |           0 |                  0 |                     0 |           0 |
 
-The fixture reads only record IDs. Each row still owns its DOM and watch.
-The desk also reads a reactive position for `aria-rowindex` and tracks
-shipment changes through the nested stage signal.
+The fixture displays only IDs from frozen records. Its production JS fell
+from 8,036 to 7,582 bytes gzip and from 7,359 to 6,933 bytes Brotli.
+Each entering row still owns its DOM and scope. The Orders desk reads a
+reactive position for `aria-rowindex` and a nested shipment stage signal,
+so its rows keep their watch. Orders and its shared runtime still total
+13,357 bytes gzip across the two chunks.
 
-Run `node benchmark/tools/window-scroll.ts --before 7dd4fc2` separately.
-The control uses the historical window, row lifecycle and generated slide
-helper with the old accessor convention. Each mode warms up for ten steps
-before each of six rotating rounds of 24 steps. In one Chromium 159 run the
-median native event to DOM update was 0.530 ms before, 0.540 ms inferred
-and 0.615 ms fixed. From the scroll position write all three took about
-17 ms before paint. Median task time per step including the harness was
-3.761 ms before and 3.938 ms inferred. These timings do not establish an
-overall scrolling speedup.
+Run `node benchmark/tools/window-scroll.ts --before 062e925` separately.
+The control reproduces the watched row with the historical window and
+slide helper. Each mode warms up for ten steps before each of six rotating
+rounds of 24 steps. In one Chromium 159 run the median native event to DOM
+update was 0.445 ms before, 0.395 ms inferred and 0.550 ms fixed. From the
+scroll position write all three took about 17 ms before paint. Median task
+time per step including the harness was 2.969 ms before and 3.031 ms
+inferred. These timings do not establish an overall scrolling speedup.
 
 The following Chromium 159 production comparison at `bef18d3` kept the same
 desk and search code and swapped only the generated window renderer. At

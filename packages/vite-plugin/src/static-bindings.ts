@@ -115,9 +115,15 @@ export function bindingTarget(name: string) {
 
 // A fully static template switches from HTML parsing to DOM construction.
 // Do not change how raw text, custom elements or parser-sensitive trees mount.
-function ordinary(node: ASTNode): boolean {
+function ordinary(node: ASTNode, tableRow = false): boolean {
   if (node.type !== 'element') return true;
-  if (node.ns || node.raw || node.tag.includes('-') || SPECIAL.test(node.tag)) return false;
+  if (
+    node.ns ||
+    node.raw ||
+    node.tag.includes('-') ||
+    (SPECIAL.test(node.tag) && !(tableRow && node.tag === 'tr'))
+  )
+    return false;
   const targets = node.attributes.length > 1 ? new Set<string>() : undefined;
   for (const a of node.attributes) {
     const name = bindingTarget(a.name);
@@ -129,7 +135,83 @@ function ordinary(node: ASTNode): boolean {
       return false;
     targets?.add(name);
   }
-  return node.children.every(ordinary);
+  return node.children.every((child) => ordinary(child));
+}
+
+export type FrozenFields = Map<string, 'display' | 'primitive'>;
+interface DisplayRead {
+  value: Expression;
+  textNode: boolean;
+}
+
+// Return the expressions to read once, in compacted slot order. Reject the
+// whole row on uncertainty so the shared watch keeps its original read order.
+export function displayReads(
+  tree: FragmentNode,
+  expressions: Expression[],
+  fields: FrozenFields,
+  item: string,
+  standardString: boolean,
+): DisplayRead[] | undefined {
+  // A proven table row keeps the compiler's original parsed prototype.
+  if (!standardString || !fields.size || !expressions.length) return;
+  const { children } = condenseWhitespace(tree) as FragmentNode;
+  const [root] = children;
+  if (children.length !== 1 || root.type !== 'element' || !ordinary(root, true)) return;
+  const attributes = new Set<number>();
+  let count = 0;
+  function display(node: ASTNode): boolean {
+    if (node.type === 'expression') count++;
+    if (node.type !== 'element') return true;
+    for (const attr of node.attributes) {
+      if (attr.kind === 'static') continue;
+      if (attr.kind !== 'dynamic' || !DISPLAY.test(attr.name)) return false;
+      attributes.add(attr.index);
+    }
+    return node.children.every(display);
+  }
+  if (!display(root) || attributes.size + count !== expressions.length) return;
+  const simple = root.children.every((ch) => ch.type === 'text' || ch.type === 'expression');
+  const reads: DisplayRead[] = [];
+  for (const [index, expr] of expressions.entries()) {
+    if (
+      expr.type !== 'ArrowFunctionExpression' ||
+      expr.async ||
+      expr.params.length ||
+      expr.body.type === 'BlockStatement'
+    )
+      return;
+    const body = expr.body;
+    const convert =
+      body.type === 'CallExpression' &&
+      !body.optional &&
+      body.callee.type === 'Identifier' &&
+      body.callee.name === 'String' &&
+      body.arguments.length === 1;
+    const field = convert ? body.arguments[0] : body;
+    if (
+      field.type !== 'MemberExpression' ||
+      field.optional ||
+      field.computed ||
+      field.property.type !== 'Identifier' ||
+      field.object.type !== 'CallExpression' ||
+      field.object.callee.type !== 'Identifier' ||
+      field.object.callee.name !== item
+    )
+      return;
+    const kind = fields.get(field.property.name);
+    // The one-time attribute writer expects a string or number. A bare
+    // null/false needs removal, while text already has scalar semantics.
+    const attr = attributes.has(index);
+    if (!kind || (attr && !convert && kind !== 'display')) return;
+    // Both setAttribute and createTextNode already coerce strings/numbers.
+    // Cloned rows retain their existing text placeholders and swap helper.
+    reads.push({
+      value: kind === 'display' ? field : body,
+      textNode: simple && !attr && (convert || kind === 'display'),
+    });
+  }
+  return reads;
 }
 
 export function foldStaticBindings(ast: FragmentNode, expressions: Expression[]) {

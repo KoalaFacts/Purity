@@ -482,6 +482,18 @@ into the existing watch in the row and its containing template. Nested
 signals and current positions still update, and click handlers still run
 on click. Explicit JS and Wasm execution plans keep their own bindings.
 
+For an inferred client window, the compiler can also skip the row watch
+entirely. For example, `${() => item().id}` can fill a text node directly
+when the row comes from a frozen record with a proven numeric ID. Every
+remaining binding must read a known primitive field from that record,
+optionally through the built-in `String`. Only text and simple display
+attributes such as `title` and `data-id` qualify. Parsed table rows keep
+their shared DOM prototype. Each row still has its normal lifetime.
+
+One unproven read keeps the shared watch. This includes mutable fields,
+nested signals, custom conversions and reactive positions. Event handlers,
+form bindings, URL attributes, SSR and hydration keep their existing paths.
+
 For the initial range, give the row a single inline `height:32px` or use a
 static class with a matching pixel height in the imported stylesheet below.
 For a zero-spacing table with one static header, use `tbody td { height: 60px }`.

@@ -147,6 +147,7 @@ export function analyzeBindings(
   // snapshot. Aliases can replace either method through another name.
   const directCollections = collections ? new Set<number>() : undefined;
   let standardCollections = true;
+  let standardString = true;
   let importedString = false;
   let unsupported = false;
   // Unaccounted references disqualify a state or writable function,
@@ -164,6 +165,9 @@ export function analyzeBindings(
       if (text) locate(id);
       if (filters) mentions.set(id.name, (mentions.get(id.name) ?? 0) + 1);
       if (id.name === 'eval') dynamic = true;
+      // Require every use to be a direct call. Reject imports, aliases,
+      // assignments (including destructuring) and local replacements.
+      if (id.name === 'String' && !directCollections?.has(id.start)) standardString = false;
       if (
         directCollections &&
         (id.name === 'globalThis' ||
@@ -239,6 +243,12 @@ export function analyzeBindings(
       let target = left;
       while (target.type === 'MemberExpression') {
         if (
+          target.computed &&
+          target.property.type === 'Literal' &&
+          target.property.value === 'String'
+        )
+          standardString = false;
+        if (
           target.object.type === 'Identifier' &&
           ['Object', 'Array', 'String'].includes(target.object.name)
         )
@@ -286,6 +296,7 @@ export function analyzeBindings(
           directCollections.add(object.start);
       }
       if (call.callee.type !== 'Identifier' || call.optional) return;
+      if (call.callee.name === 'String') directCollections?.add(call.callee.start);
       locate(call);
       if (localState || children) safe.add(call.callee.start);
       if (localState && !scalarCall(call)) unsafeWrites.add(call.callee.name);
@@ -424,6 +435,7 @@ export function analyzeBindings(
     imports,
     computes: customBuiltins ? [] : computes,
     standardCollections: !!directCollections && !dynamic && !customBuiltins && standardCollections,
+    standardString,
     privateArray: (name: string) => !dynamic && mentions.get(name) === 2,
     adaptive: incrementalFilter === 'adaptive' && !dynamic && !mentions.has('globalThis'),
     // A companion declarator must stay private and generated built-ins

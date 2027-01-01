@@ -482,6 +482,14 @@ full pass. Once all known exceptions return to the estimated stride, the
 runtime releases the index. The correction code ships with the inferred
 renderer so it works without a second request.
 
+After a uniform measurement, browsers with `ResizeObserver` can scroll
+an inferred window without reading each row rectangle again. Purity checks
+the distance between the two spacers and watches row border boxes. A
+change in that distance, an unexpected row size or a container resize
+triggers measurement. Without an observer, scrolling still measures the
+mounted rows. Keep rows in normal vertical flow. Changes to positioning
+alone that preserve every box size and the total extent can go undetected.
+
 #### Skip the initial key scan for fixed rows
 
 When every row in the example above always occupies 32 CSS pixels, add

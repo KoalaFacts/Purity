@@ -311,6 +311,82 @@ try {
       assert.equal(mounted.created, 18);
       assert.equal(mounted.created, mounted.retained);
     } else assert(count >= 2, 'Measured control should catch a second layout');
+    if (variant === inferred) {
+      const tracking = await page.evaluateHandle(trackWindowCosts);
+      const scroll = await tracking.evaluate(async (read) => {
+        const port = document.querySelector<HTMLElement>('[data-purity-window]')!;
+        // Include the scroll frame, reconciliation and observer delivery.
+        const settle = async () => {
+          for (let i = 0; i < 3; i++)
+            await new Promise((resolve) => requestAnimationFrame(resolve));
+        };
+        await settle();
+        const initial = read();
+        for (let i = 0; i < 5; i++) {
+          port.dispatchEvent(new Event('scroll'));
+          await settle();
+        }
+        const stationary = read().rowRects - initial.rowRects;
+        port.scrollTop = 5000 * 32;
+        await settle();
+        const before = read();
+        const steps = [1, 2, 3, 4, 5, 4, 3, 2, 1, 0];
+        for (const step of steps) {
+          const index = 5000 + step;
+          port.scrollTop = index * 32;
+          await settle();
+          const rows = Array.from(port.querySelectorAll<HTMLElement>('[data-row]'));
+          if (
+            port.scrollHeight !== 320000 ||
+            port.scrollTop !== index * 32 ||
+            rows.length !== 26 ||
+            rows.some((row, i) => Number(row.dataset.row) !== index - 8 + i)
+          )
+            throw Error(`Incorrect inferred window at row ${index}`);
+        }
+        const { indexes, rowRects } = read(true);
+
+        // Margin changes leave every observed box unchanged. A scroll must
+        // still detect the new stride and restore the buffered range.
+        const row = (id: number) => port.querySelector<HTMLElement>(`[data-row="${id}"]`)!;
+        const checkRange = async (count: number, extent = 320000) => {
+          await settle();
+          if (port.querySelectorAll('[data-row]').length !== count || port.scrollHeight !== extent)
+            throw Error(`Expected ${count} rows and ${extent}px after layout change`);
+        };
+        for (const margin of [32, 0]) {
+          row(5001).style.marginBottom = `${margin}px`;
+          port.dispatchEvent(new Event('scroll'));
+          await checkRange(margin ? 25 : 26, 320000 + margin);
+        }
+
+        // Move padding across the viewport edge without changing either
+        // content box or the total height. Only border boxes report it.
+        for (const id of [5009, 5010]) {
+          row(id).style.height = '16px';
+          row(id).style.paddingBottom = '16px';
+        }
+        await checkRange(26);
+        row(5009).style.paddingBottom = '0';
+        row(5010).style.paddingBottom = '32px';
+        await checkRange(27);
+        row(5009).style.paddingBottom = row(5010).style.paddingBottom = '16px';
+        await checkRange(26);
+
+        // A scrollport as tall as one row must still invalidate the range.
+        for (const id of [5001, 5009, 5010]) row(id).style.cssText = 'height:32px';
+        await checkRange(26);
+        port.style.height = '32px';
+        await checkRange(17);
+        if (!row(4992) || !row(5008)) throw Error('Wrong single-row window around row 5000');
+        return { stationary, steps: steps.length, moving: rowRects - before.rowRects, indexes };
+      });
+      await tracking.dispose();
+      console.log({ scroll });
+      assert.equal(scroll.indexes, 0);
+      assert.equal(scroll.stationary, 0);
+      assert(scroll.moving <= 2 * scroll.steps, 'Scrolling remeasured retained rows');
+    }
     if (variant === measured || variant === inferred) {
       // A fraction of a pixel on every row can put the requested item
       // outside the entire buffered range halfway down a long list.

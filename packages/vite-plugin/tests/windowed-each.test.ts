@@ -125,13 +125,106 @@ describe('windowed each', () => {
     const code = compile(
       direct.replace('height:32px">', 'height:32px" data-id=${() => String(item().id)}>'),
     );
-    expect(code).toMatch(/item =>\s*\{const _w=__purity_watch__/);
+    expect(code).toMatch(/item =>\s*\{var _e=document.createElement/);
+    expect(code).not.toContain('__purity_watch__');
+    expect(code).not.toContain('__purity_sw__');
+    expect(code).toMatch(/createTextNode\(item\s*\.id\)/);
+    expect(code).not.toMatch(/String\(item\s*\.id\)/);
     expect(code).not.toMatch(/=>\s*(?:String\(|item\s*\.)/);
+    const dynamic = compile(direct.replace('item().id', 'item().id + total()'));
+    expect(dynamic).toMatch(/item =>\s*\{const _w=__purity_watch__/);
     for (const arrow of ['item => (html', 'item => html']) {
       const input = direct
         .replace('item => html', arrow)
         .replace('`, x =>', arrow.includes('(') ? '`), x =>' : '` as Node, x =>');
       expect(compile(input)).not.toMatch(/item =>\s*\{/);
+    }
+  });
+
+  it('initializes only proven frozen display fields, including inside cloned rows', () => {
+    const name = direct
+      .replace('id: i + 1', 'id: i + 1, title: `Order ${i}`, cost: i * 3')
+      .replace(
+        '${() => item().id}',
+        '<span title=${() => item().title}>${() => item().cost}</span>${() => " " }${() => item().id}',
+      );
+    for (const input of [
+      name,
+      name.replace('x => x.id', 'x => x'),
+      direct,
+      direct.replace('item => html`', 'item => html`\n    '),
+      direct.replace('id: i + 1', 'id: `sku-${i}`'),
+    ]) {
+      const code = compile(input);
+      expect(code).toContain('__purity_slide__,1)');
+      expect(code).not.toContain('__purity_watch__');
+      expect(code).not.toContain('item()');
+    }
+    expect(
+      compile(name.replace('Object.freeze({id:', '({id:').replace('x => x.id', 'x => x')),
+    ).toContain('__purity_watch__');
+  });
+
+  it.each([
+    'item().missing',
+    'item().stage()',
+    'item().details.name',
+    'item().label',
+    'String(item().label)',
+    'item()[field()]',
+    'read(item().id)',
+    'String(item().id, extra())',
+    '+counter()',
+    'counter() + 1',
+    '`${counter()}`',
+    'flag() ? item().id : 0',
+  ])('keeps the shared watch when one value may track %s', (value) => {
+    const code = compile(
+      direct
+        .replace('id: i + 1', 'id: i + 1, label: userValue')
+        .replace('</div>', '${() => ' + value + '}</div>'),
+    );
+    expect(code).toContain('__purity_slide__,1)');
+    expect(code).toContain('__purity_watch__');
+  });
+
+  it('retains the watch for non-display bindings and mutable or shadowed conversion', () => {
+    const text = direct.replace('item().id', 'String(item().id)');
+    for (const setup of [
+      'const String = format;',
+      'import String from "other";',
+      'String = format;',
+      'window.String = format;',
+      'window["String"] = format;',
+      'window[`String`] = format;',
+      'window[key] = format;',
+      'const target = window; target[key] = format;',
+      '({ format: window["String"] } = obj);',
+      'Reflect.set(window, "String", format);',
+      'Reflect.set(self, "String", format);',
+      'window.self[key] = format;',
+      'document.defaultView[key] = format;',
+      'document["defaultView"][key] = format;',
+      '({String} = format);',
+    ]) {
+      expect(compile(setup + text)).toContain('__purity_watch__');
+    }
+    for (const binding of ['.value', '::value', 'href', '?hidden', '@click']) {
+      const code = compile(
+        direct.replace('height:32px">', 'height:32px" ' + binding + '=${() => item().id}>'),
+      );
+      expect(code).toContain('__purity_watch__');
+    }
+    for (const nested of ['<my-view>', '<span is="my-view">', '<textarea>']) {
+      const tag = nested.slice(1, -1).split(' ')[0];
+      const input = direct.replace(
+        '${() => item().id}',
+        nested + '${() => item().id}</' + tag + '>',
+      );
+      expect(compile(input)).toContain('__purity_watch__');
+      expect(compile(input.replace('item => html`', 'item => html`\n    '))).toContain(
+        '__purity_watch__',
+      );
     }
   });
 

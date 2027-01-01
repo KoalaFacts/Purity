@@ -3,24 +3,26 @@ import type { Edit } from './text-edits.ts';
 
 // Specialize the linked CSR factory at its only call site. The compiler
 // still owns all DOM writes, URL checks, memoization and watch ordering.
-// Only move reads of single-use getter locals into that same watch.
+// Fuse single-use getter locals into that same watch or substitute proven
+// display values directly into the compiler's one-time DOM writes.
 export function windowInstance(
   factory: string,
   template: string,
   slots: string[],
-  reads: Map<number, string>,
+  reads: Map<number, string> | undefined,
   isState: (index: number) => boolean,
   hoists: string[],
   block: boolean,
 ): string | undefined {
-  if (!reads.size) return;
+  if (reads && !reads.size) return;
+  const once = !reads;
   const code = '(' + factory + ')';
   const { program, errors } = parseSync('factory.js', code, { preserveParens: false });
   const [stmt] = program.body;
   if (errors.length || stmt?.type !== 'ExpressionStatement') return;
   let instance: Expression = stmt.expression;
-  const params = ['_w'];
-  const args = ['__purity_watch__'];
+  const params = once ? [] : ['_w'];
+  const args = once ? [] : ['__purity_watch__'];
   const shared: string[] = [];
   // Keep the prototype and shared attribute writer at module scope.
   if (instance.type === 'CallExpression' && instance.callee.type === 'FunctionExpression') {
@@ -67,6 +69,7 @@ export function windowInstance(
   }
   new Visitor({
     VariableDeclarator({ id, init }) {
+      if (!reads) return;
       const i = slot(init);
       if (
         id.type === 'Identifier' &&
@@ -80,7 +83,8 @@ export function windowInstance(
       if (start <= body.start || start >= body.end) return;
       // Raw-text bindings still use the deferred inflater. Group bindings
       // and other consumers of the full slot vector need the regular ABI.
-      if (name === '_d' || (name === '_v' && !refs.has(start))) valid = false;
+      if ((once && name === '_w') || name === '_d' || (name === '_v' && !refs.has(start)))
+        valid = false;
       uses.set(name, (uses.get(name) ?? 0) + 1);
     },
     MemberExpression(node) {
@@ -93,7 +97,7 @@ export function windowInstance(
       // ::value invokes its signal with the slots array as receiver. Only
       // a known state accessor can safely lose this receiver.
       if (i !== undefined && !isState(i)) valid = false;
-      if (callee.type === 'Identifier' && !call.arguments.length) {
+      if (reads && callee.type === 'Identifier' && !call.arguments.length) {
         const index = aliases.get(callee.name);
         if (index !== undefined)
           calls.set(callee.name, { start: call.start, end: call.end, out: reads.get(index)! });
@@ -101,7 +105,7 @@ export function windowInstance(
     },
   }).visit(program);
   if (!valid) return;
-  const fused = new Set<number>();
+  const fused = new Set(once ? slots.keys() : []);
   for (const [alias, call] of calls) {
     if (uses.get(alias) !== 2) continue;
     fused.add(aliases.get(alias)!);
@@ -116,7 +120,7 @@ export function windowInstance(
     args.push(value);
   });
   for (const [start, { end, index }] of refs) {
-    edits.push({ start, end, out: fused.has(index) ? '0' : '_p' + index });
+    edits.push({ start, end, out: once ? slots[index] : fused.has(index) ? '0' : '_p' + index });
   }
   let out = '';
   let pos = body.start;
@@ -128,6 +132,7 @@ export function windowInstance(
   hoists.push(...shared);
   const source = out + code.slice(pos, body.end);
   if (block && fused.size === slots.length) {
+    if (!params.length) return source;
     const imports = params.map((param, i) => param + '=' + args[i]).join(',');
     return `{const ${imports};${source.slice(1)}`;
   }

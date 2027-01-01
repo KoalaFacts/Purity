@@ -296,7 +296,11 @@ export function keyedSelections(
   const lists: KeyedList[] = [];
   const windows = new Map<
     number,
-    WindowHost & { callee: Expression; render: ArrowFunctionExpression }
+    WindowHost & {
+      callee: Expression;
+      render: ArrowFunctionExpression;
+      fields?: ReturnType<typeof stableWindowRows>;
+    }
   >();
   const plans = { rows, lists, windows };
   if (!bindings) return plans;
@@ -317,13 +321,13 @@ export function keyedSelections(
     if (!renderer || shadowed('html', renderer.template.start)) continue;
     const host = windowHosts?.get(call.start);
     if (host && call.arguments.length === 3 && imports.get(call.callee.name) === 'each') {
-      const infer =
-        host.infer && stableWindowRows(call, renderer.field, bindings) ? host.infer : undefined;
+      const fields = host.infer && stableWindowRows(call, renderer.field, bindings);
       windows.set(renderer.template.start, {
         callee: call.callee,
         render: renderer.render,
         ...host,
-        infer,
+        fields,
+        infer: fields && host.infer,
       });
     }
     if (!select) continue;

@@ -145,8 +145,9 @@ export function analyzeBindings(
   let customBuiltins = false;
   // Only direct Array.from and Object.freeze references establish a
   // snapshot. Aliases can replace either method through another name.
-  const directCollections = collections ? new Set<number>() : undefined;
+  const directBuiltins = collections ? new Set<number>() : undefined;
   let standardCollections = true;
+  let standardString = true;
   let importedString = false;
   let unsupported = false;
   // Unaccounted references disqualify a state or writable function,
@@ -164,10 +165,21 @@ export function analyzeBindings(
       if (text) locate(id);
       if (filters) mentions.set(id.name, (mentions.get(id.name) ?? 0) + 1);
       if (id.name === 'eval') dynamic = true;
+      // Require direct String calls. An escaped global can replace String
+      // under a computed key, through destructuring or via Reflect.set.
       if (
-        directCollections &&
+        standardString &&
+        directBuiltins &&
+        /^(?:String|window|document|self|top|parent|frames|defaultView|contentWindow)$/.test(
+          id.name,
+        ) &&
+        !directBuiltins.has(id.start)
+      )
+        standardString = false;
+      if (
+        directBuiltins &&
         (id.name === 'globalThis' ||
-          ((id.name === 'Object' || id.name === 'Array') && !directCollections.has(id.start)))
+          ((id.name === 'Object' || id.name === 'Array') && !directBuiltins.has(id.start)))
       )
         standardCollections = false;
       if (!localState && !children) return;
@@ -232,6 +244,17 @@ export function analyzeBindings(
       )
         customBuiltins = true;
     },
+    MemberExpression({ object, computed }) {
+      // A direct window.name or document.name access identifies the property.
+      // Its name is visited separately, so window.String and window.self
+      // still invalidate the proof.
+      if (
+        !computed &&
+        object.type === 'Identifier' &&
+        (object.name === 'window' || object.name === 'document')
+      )
+        directBuiltins?.add(object.start);
+    },
     AssignmentExpression({ left }) {
       // A local replacement of a collection intrinsic invalidates the proof
       // even if the module restores the original method before filtering.
@@ -276,16 +299,17 @@ export function analyzeBindings(
         locate(call);
         const { object, property, computed } = call.callee;
         if (
-          directCollections &&
+          directBuiltins &&
           !computed &&
           object.type === 'Identifier' &&
           property.type === 'Identifier' &&
           ((object.name === 'Object' && property.name === 'freeze') ||
             (object.name === 'Array' && property.name === 'from'))
         )
-          directCollections.add(object.start);
+          directBuiltins.add(object.start);
       }
       if (call.callee.type !== 'Identifier' || call.optional) return;
+      if (call.callee.name === 'String') directBuiltins?.add(call.callee.start);
       locate(call);
       if (localState || children) safe.add(call.callee.start);
       if (localState && !scalarCall(call)) unsafeWrites.add(call.callee.name);
@@ -423,7 +447,8 @@ export function analyzeBindings(
   return {
     imports,
     computes: customBuiltins ? [] : computes,
-    standardCollections: !!directCollections && !dynamic && !customBuiltins && standardCollections,
+    standardCollections: !!directBuiltins && !dynamic && !customBuiltins && standardCollections,
+    standardString,
     privateArray: (name: string) => !dynamic && mentions.get(name) === 2,
     adaptive: incrementalFilter === 'adaptive' && !dynamic && !mentions.has('globalThis'),
     // A companion declarator must stay private and generated built-ins

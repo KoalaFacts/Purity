@@ -85,6 +85,15 @@ restoration and three offsetting changes that preserve the scroll extent.
 Each uneven case activates a fresh index. The explicit fixed renderer
 omits that code and requires a guaranteed stride.
 
+In the 10,000-row Chromium fixture, five stationary scroll events and ten
+32 px steps across the middle of the list previously read 90 and 650 row
+rectangles respectively (`d1761cf`). Both counts fell to zero with observed
+row sizes and a check of the space between the spacers. The test verifies
+all 26 mounted records at every step. It counts row reads, excluding the
+scrollport and spacers. Run `node benchmark/tools/windowed-rows.ts` after
+building the packages. The production desk and shared runtime grew from
+13,437 to 13,561 B gzip in the same comparison.
+
 The following Chromium 159 production comparison at `bef18d3` kept the same
 desk and search code and swapped only the generated window renderer. At
 1280 × 800, measuring from scratch created 40 rows and kept 15. Inference

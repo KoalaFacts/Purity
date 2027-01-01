@@ -23,6 +23,16 @@ import type { SSRHtml } from './hooks.ts';
 
 type EachWindowRange<T> = [start: number, end: number, rows: WindowData<T>];
 
+type WindowEntry = KeyedEntry & { observed?: boolean };
+
+const ROW_BOX: ResizeObserverOptions = { box: 'border-box' };
+
+function observeRow(entry: WindowEntry, observer: ResizeObserver) {
+  if (entry.observed) return;
+  observer.observe(entry.nodes[0] as Element, ROW_BOX);
+  entry.observed = true;
+}
+
 const EACH_WINDOW_INITIAL_ROWS = 40;
 const EACH_WINDOW_OVERSCAN = 8;
 const EACH_WINDOW_ESTIMATED_ROW_HEIGHT = 32;
@@ -40,7 +50,6 @@ interface WindowHeights {
   rebuild?<T>(input: T[], getKey: (item: T, index: number) => unknown): WindowData<T> | undefined;
   prefix(count: number): number;
   indexAt(offset: number): number;
-  observed?: Set<Element>;
   uniform?: boolean;
   measure?(
     entries: KeyedEntry[],
@@ -64,7 +73,6 @@ function keyedSnapshot<T>(
 ) {
   const items: T[] = [];
   const indices: number[] = [];
-
   const seen = new Set<unknown>();
   for (let i = 0; i < input.length; i++) {
     const key = getKey(input[i], i);
@@ -97,6 +105,7 @@ function measuredHeights(
   snapshot?: typeof keyedSnapshot,
   sample?: typeof sampleHeight,
 ): WindowHeights {
+  let observed = snapshot && new Set<Element>();
   let keys: unknown[];
   let measured: Map<unknown, number> | undefined;
   let tree: Float64Array | undefined;
@@ -172,7 +181,7 @@ function measuredHeights(
       return total;
     },
     indexAt(offset) {
-      if (!tree) return Math.floor(offset / estimate);
+      if (!tree) return offset / estimate;
       let index = 0;
       for (let bit = 2 ** (31 - Math.clz32(keys.length)); bit; bit >>>= 1) {
         const next = index + bit;
@@ -183,22 +192,23 @@ function measuredHeights(
           offset -= span;
         }
       }
-      return index;
+      // The range only needs floor and ceil. A nonzero remainder means
+      // the viewport edge lies inside this row.
+      return offset > 0 ? index + 0.5 : index;
     },
-    observed: snapshot && new Set<Element>(),
     measure(entries, parent, view, observer, viewportHeight) {
       heights.uniform = false;
       if (heights.start < 0) return false;
       // Fragment roots can change under a retained key. Track them as we measure.
-      const { observed } = heights;
       const next = observed && observer && new Set<Element>();
       let changed = false;
       let uniform = 0;
-      let tight = true;
+      let tight = !!observer;
       const gap =
         viewportHeight && entries.length && (parseFloat(view.getComputedStyle(parent).rowGap) || 0);
       let nextTop: number | undefined;
       for (let i = entries.length - 1; i >= 0; i--) {
+        if (!observed && observer) observeRow(entries[i], observer);
         let top = Infinity,
           bottom = -Infinity;
         let last: Element | undefined;
@@ -231,7 +241,7 @@ function measuredHeights(
       }
       if (next) {
         for (const row of observed!) observer!.unobserve(row);
-        heights.observed = next;
+        observed = next;
       }
       // Subpixel differences compound over long lists. Only calibrate
       // at the start, never from a distant block of locally uniform rows.
@@ -329,11 +339,10 @@ function windowRenderer(
     release: disposeEntry,
     warnDuplicateKey: warnWindowKey,
     finish(eachState, getList, mapFn, getKey, containerNode, endMarker) {
-      const initialDocument = containerNode.ownerDocument ?? document;
       // AOT knows the host before the fragment is attached. Recheck the
       // actual parent at mount in case the fragment has been moved.
       let top = createEachSpacer(
-        initialDocument,
+        containerNode.ownerDocument ?? document,
         spacerTag((containerNode as Element).localName ?? host),
       );
       let bottom = top.cloneNode(true) as HTMLElement;
@@ -345,11 +354,9 @@ function windowRenderer(
       containerNode.insertBefore(bottom, endMarker);
       let schedule: (() => void) | undefined;
       const heights = createHeights();
-      // Only strict AOT rows keep a single root until release.
-      let rowObserver: ResizeObserver | undefined;
-      function observeRow(entry: KeyedEntry) {
-        rowObserver?.observe(entry.nodes[0] as Element, { box: 'border-box' });
-      }
+      // A source change invalidates the measured window. Its next measurement
+      // observes only surviving roots. Uniform scrolls subscribe new rows directly.
+      let observer: ResizeObserver | undefined;
       // A compiled viewport can only reduce the detached window. Always check
       // the actual range on attach because style and scroll position can differ.
       const initialEnd = Math.min(
@@ -388,12 +395,12 @@ function windowRenderer(
             {
               create(item, index) {
                 const entry = ops.create(item, position(index));
-                observeRow(entry);
+                if (heights.uniform) observeRow(entry, observer!);
                 return entry;
               },
               update: (entry, item, index) => ops.update(entry, item, position(index)),
               release(entry) {
-                rowObserver?.unobserve(entry.nodes[0] as Element);
+                if ((entry as WindowEntry).observed) observer!.unobserve(entry.nodes[0] as Element);
                 ops.release(entry);
               },
             },
@@ -456,35 +463,33 @@ function windowRenderer(
           const { entries } = eachState;
           const height =
             scrollport?.clientHeight ?? (view.innerHeight || EACH_WINDOW_INITIAL_HEIGHT);
-          // Hidden lists still need to synchronize fragment roots after a data change.
-          if (!height && !heights.observed) return;
           const [from, to, rows] = range.peek();
-          const length = rows.items.length;
+          const { length } = rows.items;
           const viewportTop = scrollport ? y(scrollport) + scrollport.clientTop : 0;
-          const scroll = rowObserver ? (scrollport?.scrollTop ?? view.scrollY) : 0;
+          const scroll = heights.measure ? (scrollport?.scrollTop ?? view.scrollY) : 0;
           let offset = scroll - origin;
           let changed;
           // A uniform slice ends at its predicted position relative to the
           // scrollport. Re-anchor when the list moves or the space changes.
           if (
-            !rowObserver ||
             !heights.uniform ||
             y(bottom) !== viewportTop - offset + (heights.start + entries.length) * heights.estimate
           ) {
             offset = viewportTop - y(top);
             origin = scroll - offset;
-            changed = heights.measure?.(entries, parent, view, resizeObserver, height);
+            changed = heights.measure?.(entries, parent, view, observer, height);
           }
           if (!height) return;
           let start = 0;
           let end;
           if (length) {
-            start = Math.max(0, Math.min(length, heights.indexAt(offset)) - EACH_WINDOW_OVERSCAN);
-            const limit = Math.max(0, offset + height);
-            const last = heights.indexAt(limit);
+            start = Math.max(
+              0,
+              Math.min(length, Math.floor(heights.indexAt(offset))) - EACH_WINDOW_OVERSCAN,
+            );
             end = Math.min(
               length,
-              last + (heights.prefix(last) < limit ? 1 : 0) + EACH_WINDOW_OVERSCAN,
+              Math.ceil(heights.indexAt(Math.max(0, offset + height))) + EACH_WINDOW_OVERSCAN,
             );
           } else end = Math.ceil(height / heights.estimate) + EACH_WINDOW_OVERSCAN;
           if (changed || start !== from || end !== to) range([start, end, rows]);
@@ -495,34 +500,26 @@ function windowRenderer(
             : view.setTimeout(updateRange, 16);
         };
         schedule = scheduleUpdate;
-        const resizeObserver =
+        const matchesRow = (e: ResizeObserverEntry) =>
+          e.target.parentNode === parentNode &&
+          e.borderBoxSize?.[0]?.blockSize === heights.estimate;
+        observer =
           view.ResizeObserver &&
           new view.ResizeObserver((entries) => {
             // Border boxes exclude margins. Check the aggregate separately.
-            if (
-              heights.uniform &&
-              entries.every(
-                (e) =>
-                  e.target.parentNode === parentNode &&
-                  e.borderBoxSize?.[0]?.blockSize === heights.estimate,
-              )
-            )
-              return;
+            if (heights.uniform && entries.every(matchesRow)) return;
             heights.uniform = false;
             scheduleUpdate();
           });
         viewport.addEventListener('scroll', scheduleUpdate);
         view.addEventListener('resize', scheduleUpdate);
-        resizeObserver?.observe(parent);
-        if (scrollport && scrollport !== parent) resizeObserver?.observe(scrollport);
-        if (resizeObserver && heights.measure && !heights.observed) {
-          rowObserver = resizeObserver;
-          eachState.entries.forEach(observeRow);
-        }
+        observer?.observe(parent);
+        if (scrollport && scrollport !== parent) observer?.observe(scrollport);
+
         cleanup = () => {
           viewport.removeEventListener('scroll', scheduleUpdate);
           view.removeEventListener('resize', scheduleUpdate);
-          resizeObserver?.disconnect();
+          observer?.disconnect();
           if (frame !== undefined) {
             if (useFrame) view.cancelAnimationFrame(frame);
             else view.clearTimeout(frame);
@@ -570,7 +567,7 @@ export function fixedEach(
       start: 0,
       estimate: height,
       prefix: (count) => count * height,
-      indexAt: (offset) => Math.floor(offset / height),
+      indexAt: (offset) => offset / height,
     }),
     host,
     visible,

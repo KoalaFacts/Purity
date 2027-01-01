@@ -471,8 +471,16 @@ with ten visible rows and eight buffered rows. The browser still observes
 the mounted rows so changes to fonts, content and styles can correct the
 estimate. Only the leading window can recalibrate the overall stride.
 Taller blocks encountered after a jump correct the measured rows locally.
-Offscreen heights remain estimates until measured. Variable heights can
-require a full height index.
+Offscreen heights remain estimates until measured.
+
+Uniform inferred rows use arithmetic, including after a uniform change to
+a fractional height. The first uneven row activates a height index in the
+same update. This allocates one 64-bit slot per row plus a sentinel and
+updates only the affected offsets without scanning the source. Replacing
+or filtering a snapshot with outstanding exceptions can still require a
+full pass. Once all known exceptions return to the estimated stride, the
+runtime releases the index. The correction code ships with the inferred
+renderer so it works without a second request.
 
 #### Skip the initial key scan for fixed rows
 

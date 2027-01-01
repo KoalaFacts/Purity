@@ -297,6 +297,78 @@ describe('fixed-height windows (SV2-008, SV2-015)', () => {
     }
   });
 
+  it('corrects the first uneven stride without scanning the snapshot or needing ResizeObserver', async () => {
+    vi.stubGlobal('ResizeObserver', undefined);
+    onTestFinished(() => {
+      vi.unstubAllGlobals();
+    });
+    const all = Object.freeze(Array.from({ length: 10_000 }, (_, id) => Object.freeze({ id })));
+    let reads = 0;
+    const input = new Proxy(all, {
+      get(target, key, receiver) {
+        if (typeof key === 'string' && /^\d+$/.test(key)) reads++;
+        return Reflect.get(target, key, receiver);
+      },
+    });
+    const rows = state(input);
+    const host = document.createElement('div');
+    host.style.cssText = 'height:320px;overflow-y:auto';
+    Object.defineProperty(host, 'clientHeight', { value: 320 });
+    document.body.append(host);
+    let extra = 0;
+    const app = mount(
+      () =>
+        stableEach(32, undefined, 10)(
+          rows,
+          (item, _, position) => {
+            const row = document.createElement('div');
+            row.getBoundingClientRect = () => {
+              const id = item().id;
+              const index = position();
+              const y = index * 32 + (id > 3 && index === id ? extra : 0) - host.scrollTop;
+              return new DOMRect(0, y, 200, id === 3 ? 32 + extra : 32);
+            };
+            return row;
+          },
+          (item) => item.id,
+        ),
+      host,
+    );
+    try {
+      await tick();
+      const top = host.querySelector<HTMLElement>('[data-purity-window-spacer]')!;
+      top.getBoundingClientRect = () => new DOMRect(0, -host.scrollTop, 200, 0);
+      const scroll = (offset: number) => {
+        host.scrollTop = offset;
+        host.dispatchEvent(new Event('scroll'));
+      };
+      expect(host.childElementCount).toBe(18 + 2);
+      reads = 0;
+      extra = 48;
+      scroll(0);
+      await vi.waitFor(() => expect(host.childElementCount).toBe(17 + 2));
+      expect(reads).toBeLessThan(100);
+
+      // Jump past the exception. Its 48 px must survive outside the window.
+      scroll(9900 * 32 + extra);
+      const corrected = `${9892 * 32 + extra}px`;
+      await vi.waitFor(() => expect(top.style.height).toBe(corrected));
+      rows(Object.freeze(all.filter(({ id }) => id !== 3)));
+      await vi.waitFor(() => expect(top.style.height).toBe(`${9893 * 32}px`));
+      rows(input);
+      await vi.waitFor(() => expect(top.style.height).toBe(corrected));
+      extra = 0;
+      scroll(0);
+      await vi.waitFor(() => expect(top.style.height).toBe('0px'));
+      await vi.waitFor(() => expect(host.childElementCount).toBe(18 + 2));
+      scroll(9900 * 32);
+      await vi.waitFor(() => expect(top.style.height).toBe(`${9892 * 32}px`));
+    } finally {
+      app.unmount();
+      host.remove();
+    }
+  });
+
   it('only reads computed heights on possible scrollports', async () => {
     const host = document.createElement('div');
     const parent = document.createElement('ul');

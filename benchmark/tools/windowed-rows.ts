@@ -65,6 +65,32 @@ async function bundle(mode: Mode | 'inferred', stylesheet = false) {
   return { code: chunk.code, style: '' };
 }
 
+// Scope the counters to the isolated fixture. The 10,000-row index has
+// one extra slot at zero. Exclude unrelated arrays and viewport reads.
+function trackWindowCosts() {
+  const native = window.Float64Array;
+  const bounds = Element.prototype.getBoundingClientRect;
+  let indexes = 0;
+  let rowRects = 0;
+  window.Float64Array = new Proxy(native, {
+    construct(target, args, receiver) {
+      if (args.length === 1 && args[0] === 10_001) indexes++;
+      return Reflect.construct(target, args, receiver);
+    },
+  });
+  Element.prototype.getBoundingClientRect = function () {
+    if (this.hasAttribute('data-row')) rowRects++;
+    return bounds.call(this);
+  };
+  return (stop = false) => {
+    if (stop) {
+      window.Float64Array = native;
+      Element.prototype.getBoundingClientRect = bounds;
+    }
+    return { indexes, rowRects };
+  };
+}
+
 async function trial(mode: Mode) {
   const windowed = mode !== 'eager';
   const size = 10_000;
@@ -215,6 +241,10 @@ const variants = await Promise.all(
 const [eager, measured, fixed] = variants;
 const imported = { mode: 'stylesheet', ...(await bundle('fixed', true)) };
 const inferred = { mode: 'inferred', ...(await bundle('inferred')) };
+for (const variant of [eager, fixed, imported]) {
+  assert.doesNotMatch(variant.code, /\bFloat64Array\b/, `${variant.mode} bundled the height index`);
+}
+assert.match(inferred.code, /\bFloat64Array\b/);
 assert(
   fixed.gzip - eager.gzip < 0.75 * (measured.gzip - eager.gzip),
   `Expected a smaller fixed window overhead, got ${fixed.gzip - eager.gzip} vs ${measured.gzip - eager.gzip} B gzip`,
@@ -254,8 +284,9 @@ try {
       await document.fonts.ready;
       await new Promise((resolve) => requestAnimationFrame(resolve));
     });
+    const startup = await page.evaluateHandle(trackWindowCosts);
     const before = await layouts();
-    const mounted = await page.evaluate(async (infer) => {
+    const mounted = await startup.evaluate(async (read, infer) => {
       const root = document.querySelector('main')!;
       if (infer) window.inferredRows(root);
       else window.windowedRows(root, 10_000).mount();
@@ -266,10 +297,14 @@ try {
         created: first.length,
         retained: first.filter((r, i) => rows[i] === r).length,
         rows: rows.length,
+        ...read(true),
       };
     }, variant === inferred);
     const count = (await layouts()) - before;
+    await startup.dispose();
     console.log({ mode: variant.mode, ...mounted, layouts: count });
+    assert.equal(mounted.indexes, 0, 'Uniform mount allocated a full height index');
+    if (variant === fixed || variant === imported) assert.equal(mounted.rowRects, 0);
     assert.equal(mounted.rows, 18);
     if (variant !== measured) {
       assert.equal(count, 1);
@@ -281,6 +316,7 @@ try {
       // outside the entire buffered range halfway down a long list.
       style = '[data-row] {height:32.25px !important}';
       await page.goto('https://purity.test/');
+      const corrections = await page.evaluateHandle(trackWindowCosts);
       await page.evaluate((infer) => {
         const root = document.createElement('main');
         document.body.append(root);
@@ -290,6 +326,8 @@ try {
       const port = page.locator('[data-purity-window]');
       await page.waitForFunction(() => document.querySelectorAll('[data-row]').length === 18);
       assert.equal(await port.evaluate((el) => el.scrollHeight), 322500);
+      if (variant === inferred)
+        assert.equal(await corrections.evaluate((read) => read().indexes), 0);
       await port.evaluate((el) => {
         el.scrollTop = 5000 * 32.25;
       });
@@ -311,6 +349,8 @@ try {
         await port.evaluate((el) => [el.clientHeight, el.scrollHeight]),
         [320, 320000],
       );
+      if (variant === inferred)
+        assert.equal(await corrections.evaluate((read) => read().indexes), 0);
       // The external rule changes the real extent before the height index
       // updates. Check the buffered range as well to prove correction ran.
       const override = await page.addStyleTag({
@@ -318,7 +358,23 @@ try {
       });
       await page.waitForFunction(() => document.querySelectorAll('[data-row]').length === 17);
       assert.equal(await port.evaluate((el) => el.scrollHeight), 320032);
-      await override.evaluate((el) => el.remove());
+      if (variant === inferred)
+        assert.equal(await corrections.evaluate((read) => read().indexes), 1);
+      await override.evaluate((el) => (el as HTMLStyleElement).remove());
+      await page.waitForFunction(() => document.querySelectorAll('[data-row]').length === 18);
+      assert.equal(await port.evaluate((el) => el.scrollHeight), 320000);
+      // Compensating changes preserve both endpoints and the total extent.
+      // Row 8 now ends at 336 px, so just nine rows intersect the viewport.
+      const balanced = await page.addStyleTag({
+        content:
+          '[data-row="8"] {height:80px !important} [data-row="9"], [data-row="10"] {height:8px !important}',
+      });
+      await page.waitForFunction(() => document.querySelectorAll('[data-row]').length === 17);
+      assert.equal(await port.evaluate((el) => el.scrollHeight), 320000);
+      const reactivated = await corrections.evaluate((read) => read());
+      if (variant === inferred)
+        assert.equal(reactivated.indexes, 2, 'Expected a fresh index after restoration');
+      await balanced.evaluate((el) => (el as HTMLStyleElement).remove());
       await page.waitForFunction(() => document.querySelectorAll('[data-row]').length === 18);
       assert.equal(await port.evaluate((el) => el.scrollHeight), 320000);
       const taller = await page.addStyleTag({ content: '[data-row] {height:40px !important}' });
@@ -336,13 +392,19 @@ try {
       await page.waitForFunction(
         () => document.querySelector('[data-purity-window]')?.scrollHeight === 322500,
       );
-      await taller.evaluate((el) => el.remove());
+      await taller.evaluate((el) => (el as HTMLStyleElement).remove());
       await page.waitForFunction(
         () =>
           document.querySelectorAll('[data-row]').length === 18 &&
           document.querySelector('[data-purity-window]')?.scrollHeight === 320000,
       );
       assert.equal(await port.evaluate((el) => el.scrollHeight), 320000);
+      const restored = await corrections.evaluate((read) => read(true));
+      await corrections.dispose();
+      if (variant === inferred) {
+        assert.equal(restored.indexes, 2, 'A uniform CSS override allocated another index');
+        console.log({ drift: 'single, balanced, uniform', indexes: restored.indexes });
+      }
       await port.evaluate((el) => {
         el.scrollTop = el.scrollHeight;
       });

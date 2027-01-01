@@ -193,7 +193,7 @@ function rowRenderer(call: CallExpression, bindings: ModuleBindings) {
     const found = comparison(helper.expr, keyTest(helper.name, projection, false));
     if (found && bindings.fromState(found.selected, found.selectedRead.start, call)) return found;
   }
-  return { template, name, field, match, isKey };
+  return { template, name, field, match, isKey, render: row.getter };
 }
 
 function matchRow(
@@ -285,6 +285,7 @@ export interface WindowHost {
   visible?: number | string | { expression: string };
   infer?: (row: ElementNode) => Pick<WindowHost, 'height' | 'visible'> | undefined;
   stable?: boolean;
+  direct?: 1 | 2;
 }
 
 export function keyedSelections(
@@ -293,7 +294,10 @@ export function keyedSelections(
 ) {
   const rows = new Map<number, KeyedRow>();
   const lists: KeyedList[] = [];
-  const windows = new Map<number, WindowHost & { callee: Expression }>();
+  const windows = new Map<
+    number,
+    WindowHost & { callee: Expression; render: ArrowFunctionExpression }
+  >();
   const plans = { rows, lists, windows };
   if (!bindings) return plans;
   const { imports, shadowed, fromState, importedString, candidates, select } = bindings;
@@ -315,7 +319,12 @@ export function keyedSelections(
     if (host && call.arguments.length === 3 && imports.get(call.callee.name) === 'each') {
       const infer =
         host.infer && stableWindowRows(call, renderer.field, bindings) ? host.infer : undefined;
-      windows.set(renderer.template.start, { callee: call.callee, ...host, infer });
+      windows.set(renderer.template.start, {
+        callee: call.callee,
+        render: renderer.render,
+        ...host,
+        infer,
+      });
     }
     if (!select) continue;
     const row = matchRow(call, renderer);

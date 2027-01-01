@@ -1,5 +1,5 @@
 // SV2-008, SV2-015. Run node benchmark/tools/window-scroll.ts --before <commit>
-// after package builds. Pair each virtual.ts with its matching slide helper.
+// after package builds. Match the window, row lifecycle and generated slide.
 // Report timings separately from the instrumented windowed-rows.ts checks.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -14,7 +14,11 @@ const {
   values: { before },
 } = parseArgs({ options: { before: { type: 'string' } } });
 const input = normalizePath(resolve(import.meta.dirname, 'fixtures/inferred-rows.ts'));
-const runtime = 'packages/core/src/virtual.ts';
+const runtime = [
+  'packages/core/src/virtual.ts',
+  'packages/core/src/control.ts',
+  'packages/core/src/control/keys.ts',
+];
 
 function historical(revision: string, path: string) {
   assert.match(revision, /^[\da-f]{7,40}$/i);
@@ -25,9 +29,10 @@ function historical(revision: string, path: string) {
 }
 
 async function bundle(fixed: boolean, revision?: string) {
-  let loaded = false;
+  const loaded = new Set<string>();
   let compiled = false;
-  const source = revision && historical(revision, runtime);
+  const source = revision && historical(revision, runtime[0]);
+  const accessor = source && !source.includes('direct?:');
   const result = await build({
     configFile: false,
     envDir: false,
@@ -42,11 +47,18 @@ async function bundle(fixed: boolean, revision?: string) {
         name: 'matched-window-input',
         enforce: 'pre',
         transform(code, id) {
-          if (normalizePath(id).endsWith('/' + runtime)) {
-            loaded = true;
-            if (source) return source;
+          const file = normalizePath(id);
+          const path = runtime.find((part) => file.endsWith('/' + part));
+          if (path) {
+            loaded.add(path);
+            if (revision) return path === runtime[0] ? source : historical(revision, path);
           }
-          if (fixed && normalizePath(id) === input)
+          if (file !== input) return;
+          // Before direct records, the runtime always passed an accessor.
+          // A type-only cast prevents the current compiler from lowering its
+          // reads. Vite erases the cast before the bundle reaches Chromium.
+          if (accessor) return code.replaceAll('item().id', '(item as typeof item)().id');
+          if (fixed)
             return code.replace(
               'data-purity-window',
               'data-purity-window data-purity-row-height="32"',
@@ -61,8 +73,9 @@ async function bundle(fixed: boolean, revision?: string) {
           if (normalizePath(id) !== input) return;
           compiled = code.includes(fixed ? 'fixedEach' : 'stableEach');
           if (!fixed) {
-            const arg = /,\s*__purity_slide__\)/;
+            const arg = accessor ? /,\s*__purity_slide__\)/ : /,\s*__purity_slide__,\s*[12]\)/;
             assert.match(code, arg);
+            if (accessor) assert.equal(code.match(/String\(item\(\)\.id\)/g)?.length, 2);
             if (!revision) return;
             if (!source?.includes('WindowSlide')) return code.replace(arg, ')');
             // Read only the emitted function literal. Keep the current compiler
@@ -86,7 +99,10 @@ async function bundle(fixed: boolean, revision?: string) {
     ],
     build: { write: false, rolldownOptions: { input } },
   });
-  assert(loaded && compiled, 'Expected the source runtime and matching compiled renderer');
+  assert(
+    loaded.size === runtime.length && compiled,
+    'Expected source runtime and matching compiled renderer',
+  );
   assert(!Array.isArray(result) && 'output' in result);
   const [chunk] = result.output;
   assert(result.output.length === 1 && chunk.type === 'chunk');

@@ -15,7 +15,7 @@ import type { Plugin } from 'vite';
 
 import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, posix, resolve as resolvePath, sep as pathSep } from 'node:path';
-import { parseSync, type Expression, type Program } from 'oxc-parser';
+import { parseSync, type ArrowFunctionExpression, type Expression, type Program } from 'oxc-parser';
 
 import {
   type ASTNode,
@@ -38,6 +38,7 @@ import { analyzeBindings, type FilterMode, type ModuleBindings } from './module-
 import { bindingTarget, foldStaticBindings, getterKind } from './static-bindings.ts';
 import { readWindowStyles, rowStride, windowCapacity, type WindowStyles } from './window-styles.ts';
 import { windowSlide } from './window-slide.ts';
+import { windowInstance } from './window-instance.ts';
 
 import {
   attachLoaderInfo,
@@ -1372,6 +1373,8 @@ interface CompileContext {
  * literals can never be compiled.
  */
 interface HtmlTemplateNode {
+  instance?: ModuleBindings;
+  row?: ArrowFunctionExpression;
   selection?: KeyedRow & { update: string };
   prepared?: { ast: FragmentNode } | { error: unknown };
   start: number;
@@ -1428,6 +1431,7 @@ function collectHtmlTemplates(root: unknown): HtmlTemplateNode[] {
 
 type RenderNode =
   | HtmlTemplateNode
+  | Edit
   | { start: number; end: number; list: KeyedList }
   | ({ start: number; end: number; windowed: true } & WindowHost);
 
@@ -1631,13 +1635,63 @@ function windowHosts(nodes: HtmlTemplateNode[], allowGlobal: boolean, styles?: W
   return hosts;
 }
 
+// Only read a stable record directly if every use is a call. Reject
+// shadowing, aliasing, writes and nested template transformations.
+// The row matcher already checked the arrow's simple parameter list.
+function directRow(render: ArrowFunctionExpression, edits: RenderNode[]) {
+  const [item] = render.params;
+  if (item.type !== 'Identifier') return;
+  const reads = new Map<number, Edit>();
+  const position = render.params[2];
+  let current = false;
+  let templates = 0;
+  if (
+    someAstNode(render.body, (node) => {
+      if (node.type === 'TaggedTemplateExpression') return ++templates > 1;
+      if (node.type === 'UnaryExpression' && node.operator === 'delete') return true;
+      if (node.type === 'CallExpression') {
+        const callee = astObject(node.callee);
+        if (
+          callee?.type === 'Identifier' &&
+          callee.start === node.start &&
+          callee.name === item.name &&
+          !node.optional &&
+          !astList(node.arguments).length &&
+          !node.typeArguments
+        )
+          // Preserve the identifier at statement boundaries and separate
+          // adjacent tokens (for example, item()instanceof Record).
+          reads.set(Number(callee.start), {
+            start: Number(node.start),
+            end: Number(node.end),
+            out: item.name + ' ',
+          });
+      }
+      if (
+        node.type === 'Identifier' &&
+        position?.type === 'Identifier' &&
+        node.name === position.name
+      )
+        current = true;
+      return (
+        node.type === 'Identifier' && node.name === item.name && !reads.has(Number(node.start))
+      );
+    })
+  )
+    return;
+  for (const read of reads.values()) edits.push(read);
+  return current ? 2 : 1;
+}
+
 function indexLists(
   bindings: ModuleBindings,
   nodes: HtmlTemplateNode[],
   hosts?: ReadonlyMap<number, WindowHost>,
+  directRows = false,
 ): RenderNode[] {
   const { rows, lists, windows } = keyedSelections(bindings, hosts);
   const extra: RenderNode[] = [];
+  const directHosts = new Set<number>();
   for (const node of nodes) {
     const candidate = rows.get(node.start);
     const viewport = windows.get(node.start);
@@ -1658,6 +1712,12 @@ function indexLists(
         // Replacing only the identifier preserves generics, nested templates,
         // and the indexed selection callback appended to the same call.
         const inferred = viewport.infer?.(root);
+        const direct = inferred && directRows ? directRow(viewport.render, extra) : undefined;
+        if (direct) {
+          node.instance = bindings;
+          node.row = viewport.render;
+          directHosts.add(viewport.callee.start);
+        }
         extra.push({
           start: viewport.callee.start,
           end: viewport.callee.end,
@@ -1666,6 +1726,7 @@ function indexLists(
           height: inferred?.height ?? viewport.height,
           visible: inferred?.visible ?? viewport.visible,
           stable: !!inferred,
+          direct,
         });
       }
       if (!candidate) continue;
@@ -1681,6 +1742,11 @@ function indexLists(
     }
   }
   if (!lists.length && !extra.length) return nodes;
+  if (directHosts.size) {
+    for (const node of nodes) {
+      if (node.quasi.expressions.some((e) => directHosts.has(e.start))) node.instance = bindings;
+    }
+  }
   // Start at the exact state read. The argument prefix stays intact, and
   // later callbacks may themselves contain lists or tagged templates.
   const combined: RenderNode[] = [...nodes, ...extra];
@@ -1766,6 +1832,7 @@ function renderNode(
   nodes: RenderNode[],
   ctx: CompileContext,
 ): string {
+  if ('out' in node) return node.out;
   if ('windowed' in node) {
     if (node.height) {
       const host = node.tag === 'tr' ? ',"tbody"' : node.tag === 'li' ? ',"ul"' : '';
@@ -1780,7 +1847,8 @@ function renderNode(
         const slide = `${ctx.prefix}_slide__`;
         if (!ctx.stableWindow) ctx.hoists.push(windowSlide(slide));
         ctx.stableWindow = true;
-        return `${ctx.prefix}_stable__(${node.height}${host || ',void 0'},${visible ?? 'void 0'},${slide})`;
+        const mode = node.direct ? `,${node.direct}` : '';
+        return `${ctx.prefix}_stable__(${node.height}${host || ',void 0'},${visible ?? 'void 0'},${slide}${mode})`;
       }
       ctx.fixedWindow = true;
       const args = visible ? `${host || ',void 0'},${visible}` : host;
@@ -1916,7 +1984,14 @@ function renderTemplate(
   ctx.needsWatch ||= needsWatch;
   const p = ctx.prefix;
   const tplVar = `${p}_tpl_${ctx.nextTplId++}`;
-  ctx.hoists.push(`const ${tplVar} = ${fnBody};`);
+  const bindings = node.instance;
+  const inline =
+    bindings &&
+    needsWatch &&
+    p === '__purity' &&
+    !['document', 'String', 'Array', 'Object'].some((name) => bindings.shadowed(name, node.start));
+  const reads = inline ? new Map<number, string>() : undefined;
+  const hoist = ctx.hoists.push('') - 1;
   if (hydrateBody !== undefined) ctx.hoists.push(`const ${tplVar}_hydrate = ${hydrateBody};`);
 
   // OXC includes `${` and `}` in TypeScript quasi spans but excludes them in
@@ -1945,18 +2020,67 @@ function renderTemplate(
       // A primitive key is stable for this row's lifetime. Object coercion
       // can itself read signals. Hydration must also repair stale SSR text.
       const key = `${p}_key__`;
+      // keyRead is the compiler's own item() or item().field projection.
+      const keyRead = node.row ? node.selection.keyRead.replace('()', '') : node.selection.keyRead;
       slots.push(
-        `${p}_untracked__(()=>{const ${key}=${node.selection.keyRead};return ${key}!==null&&(typeof ${key}==="object"||typeof ${key}==="function")?()=>String(${node.selection.keyRead}):String(${key})})`,
+        `${p}_untracked__(()=>{const ${key}=${keyRead};return ${key}!==null&&(typeof ${key}==="object"||typeof ${key}==="function")?()=>String(${keyRead}):String(${key})})`,
       );
-    } else slots.push(`(${value})`);
+    } else {
+      slots.push(`(${value})`);
+      const expr = expressions[i];
+      if (
+        reads &&
+        expr.type === 'ArrowFunctionExpression' &&
+        !expr.async &&
+        !expr.params.length &&
+        expr.body.type !== 'BlockStatement' &&
+        !someAstNode(
+          expr.body,
+          (n) =>
+            isFunctionNode(n) ||
+            n.type === 'TaggedTemplateExpression' ||
+            n.type === 'ClassExpression' ||
+            n.type === 'ThisExpression' ||
+            n.type === 'Super' ||
+            n.type === 'MetaProperty' ||
+            (n.type === 'Identifier' && /^(?:_|v\d+$|arguments$|eval$)/.test(String(n.name))),
+        )
+      )
+        reads.set(index, `(${renderSpan(source, expr.body.start, expr.body.end, nodes, ctx)})`);
+    }
   }
-  const rendered = ctx.ssr
-    ? `${tplVar}([${slots.join(', ')}], ${p}_h__)`
-    : ctx.hydratable
-      ? `${p}_renderCompiled__(${tplVar}, ${tplVar}_hydrate, [${slots.join(', ')}])`
-      : slots.length
-        ? `${tplVar}([${slots.join(', ')}]${needsWatch ? `, ${p}_watch__` : ''})`
-        : `${tplVar}()`;
+  const specialized =
+    bindings &&
+    reads &&
+    windowInstance(
+      fnBody,
+      tplVar,
+      slots,
+      reads,
+      (index) => {
+        const expr = expressions[folded ? folded.slots[index] : index];
+        return expr.type === 'Identifier' && !!bindings.fromState(expr.name, expr.start, node);
+      },
+      ctx.hoists,
+      // A bare expression body can become a block. Parenthesized templates,
+      // local predicates and generated-name collisions keep a separate scope.
+      node.row?.body.type === 'TaggedTemplateExpression' &&
+        node.row.params.every(
+          (param) => param.type === 'Identifier' && !param.name.startsWith('_'),
+        ) &&
+        /=>\s*$/.test(source.slice(node.row.start, node.start)) &&
+        node.row.end === node.row.body.end,
+    );
+  if (!specialized) ctx.hoists[hoist] = `const ${tplVar} = ${fnBody};`;
+  const rendered =
+    specialized ||
+    (ctx.ssr
+      ? `${tplVar}([${slots.join(', ')}], ${p}_h__)`
+      : ctx.hydratable
+        ? `${p}_renderCompiled__(${tplVar}, ${tplVar}_hydrate, [${slots.join(', ')}])`
+        : slots.length
+          ? `${tplVar}([${slots.join(', ')}]${needsWatch ? `, ${p}_watch__` : ''})`
+          : `${tplVar}()`);
   const { selection } = node;
   if (!selection) return rendered;
   return (
@@ -2081,7 +2205,9 @@ function compileTemplates(
     ssrHelpers: new Set(),
     ssrHelperFallback: false,
   };
-  const renderNodes = bindings?.candidates.length ? indexLists(bindings, nodes, hosts) : nodes;
+  const renderNodes = bindings?.candidates.length
+    ? indexLists(bindings, nodes, hosts, !execution && strictAot && !ssr && !hydratable)
+    : nodes;
   const edits: Edit[] = [];
   let lastEnd = -1;
   for (const node of renderNodes) {

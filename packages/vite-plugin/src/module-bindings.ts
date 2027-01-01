@@ -330,7 +330,7 @@ export function analyzeBindings(
     )
       return imports.get(init.callee.name);
   }
-  function fromState(selected: string, pos: number, call: CallExpression) {
+  function fromState(selected: string, pos: number, call: { start: number }) {
     const init = initializer(selected, pos);
     return init && init.end <= call.start && importedCall(init) === 'state';
   }

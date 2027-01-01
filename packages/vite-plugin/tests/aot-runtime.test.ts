@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vite-plus/test';
 import { each, hydrate, list, mount, state, when } from '@purityjs/core';
-import { fixedEach, virtualEach } from '@purityjs/core/virtual';
+import { fixedEach, stableEach, virtualEach } from '@purityjs/core/virtual';
+import { compute } from '@purityjs/signals';
 import {
   enterHydration,
   exitHydration,
@@ -80,6 +81,8 @@ describe('AOT output runs correctly under jsdom', () => {
       '__purity_untracked__',
       '__purity_window__',
       '__purity_fixed__',
+      '__purity_stable__',
+      'compute',
       'each',
       'virtualEach',
       'list',
@@ -100,6 +103,8 @@ describe('AOT output runs correctly under jsdom', () => {
         untracked,
         virtualEach,
         fixedEach,
+        stableEach,
+        compute,
         each,
         virtualEach,
         list,
@@ -109,6 +114,87 @@ describe('AOT output runs correctly under jsdom', () => {
       ),
     };
   }
+
+  const windowCompiler = purity({ windowedEach: true, incrementalFilter: false });
+  function stableSource(row: string) {
+    return [
+      "import { each, state, compute } from '@purityjs/core';",
+      "import { html } from '@purityjs/core/jit';",
+      'const make = (expose, read, click) => {',
+      'const rows = Object.freeze(Array.from({length: 5}, (_, id) => Object.freeze({id, stage: state(1)})));',
+      'const first = state(0), chosen = state(0);',
+      'const matches = compute(() => Object.freeze(rows.filter(r => r.id >= first())));',
+      'expose(rows, first, chosen);',
+      'return html`<div style="height:320px;overflow:auto" data-purity-window>${each(matches,',
+      '(item, index, position) => html`<div style="height:32px" data-id=${() => String(item().id)} ' +
+        row +
+        '</div>`, r => r.id)}</div>`;',
+      '};',
+    ].join('\n');
+  }
+
+  it('retains a direct record, tracks its current position and disposes its nested reads', async () => {
+    const source = stableSource(
+      'class=${() => chosen() === item().id ? "yes" : "no"} ' +
+        'data-position=${() => position()} @click=${() => click(item(),position())}>' +
+        '<span>${() => read(item().id,item().stage())}</span>${() => index}',
+    );
+    const code = windowCompiler.transform(source, 'app.ts')!.code;
+    expect(code).toContain('__purity_slide__,2)');
+    expect(code).toContain('__purity_select__(chosen,');
+    expect(code).not.toMatch(/=>\s*(?:read|position)\(/);
+    const { make } = evalAot(source, windowCompiler);
+    const expose = vi.fn(),
+      click = vi.fn(),
+      read = vi.fn((id, stage) => id + '-' + stage);
+    const host = document.createElement('main');
+    const app = mount(() => make(expose, read, click), host);
+    const [[rows, first, chosen]] = expose.mock.calls;
+    const second = () => host.querySelector<HTMLElement>('[data-id="1"]')!;
+    const retained = second();
+    try {
+      expect(retained.dataset.position).toBe('1');
+      expect(retained.textContent).toBe('1-11');
+      chosen(1);
+      first(1);
+      await vi.waitFor(() => expect(second().dataset.position).toBe('0'));
+      expect(second()).toBe(retained);
+      expect(retained.className).toBe('yes');
+      retained.click();
+      expect(click).toHaveBeenCalledWith(rows[1], 0);
+      read.mockClear();
+      rows[0].stage(5);
+      rows[1].stage(7);
+      await vi.waitFor(() => expect(retained.textContent).toBe('1-71'));
+      expect(read.mock.calls).toEqual([[1, 7]]);
+    } finally {
+      app.unmount();
+    }
+    read.mockClear();
+    rows[1].stage(9);
+    await Promise.resolve();
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it('rolls back earlier rows and the failing watch if a direct read throws', async () => {
+    const source = stableSource('>${() => read(item().id,item().stage())}');
+    expect(windowCompiler.transform(source, 'app.ts')!.code).toContain('__purity_slide__,1)');
+    const { make } = evalAot(source, windowCompiler);
+    const expose = vi.fn(),
+      read = vi.fn((id) => {
+        if (id === 2) throw Error('third row');
+        return id;
+      });
+    const host = document.createElement('main');
+    expect(() => mount(() => make(expose, read), host)).toThrow('third row');
+    const [[rows]] = expose.mock.calls;
+    expect(host.textContent).toBe('');
+    read.mockClear();
+    rows[0].stage(3);
+    rows[2].stage(3);
+    await Promise.resolve();
+    expect(read).not.toHaveBeenCalled();
+  });
 
   const selectedClass = '${() => chosen() === item().id ? "yes" : "no"}';
   function listSource(row: string) {

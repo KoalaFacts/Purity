@@ -97,7 +97,7 @@ building the packages to check all 26 mounted records at every step.
 | Spacer rectangle reads, ten steps              |                    40 |           20 |                 20 |
 | Row additions to observation sets, ten steps   |                   260 |            0 |                  0 |
 | Row observe / unobserve calls, ten steps       |               10 / 10 |      10 / 10 |              0 / 0 |
-| Orders and shared runtime, gzip bytes          |                13,561 |       13,525 |             12,465 |
+| Orders and shared runtime, gzip bytes          |                13,561 |       13,357 |             12,494 |
 
 The inferred window still observes each entering row and checks the
 trailing spacer against the scroll offset. The counts exclude scrollport
@@ -105,7 +105,10 @@ reads and do not measure elapsed time. Production sizes sum the two
 individually gzipped scripts at level 9. Sharing repeated ordinary AOT
 attribute writes alone took the inferred build to 13,442 B. The window
 changes took it to 13,424 B at `78e1a28`, then 13,402 B at `0e1152b`.
-The first single-row update took it to 13,645 B at `8059cea`.
+The first single-row update took it to 13,645 B at `8059cea` and the ring
+buffer brought it to 13,525 B at `7dd4fc2`. Direct record reads and shared
+watch code bring it 45 B below the pre-slide size. The explicit control
+adds `data-purity-row-height="60"` to the table body.
 
 When three filters replaced all 18 rows before one animation frame,
 observation calls dropped from 54 to 18 and removals from 54 to 18
@@ -123,15 +126,30 @@ The ring index preserves logical order through measurement. A general
 diff or disposal restores physical order once. New DOM and reactive
 scopes still belong to the entering row.
 
-Run `node benchmark/tools/window-scroll.ts --before 8059cea` separately.
-The control pairs the historical `virtual.ts` with its generated slide
-helper. All modes use the current template compiler. Each mode warms up
-for ten steps before each of six rotating rounds of 24 steps. In one
-Chromium 159 run the median native event to DOM update was 0.545 ms
-before, 0.505 ms inferred and 0.570 ms fixed. From the scroll position
-write, all three took about 17 ms before paint. Median task time per
-step including the harness was 3.574 ms before and 3.583 ms inferred.
-These timings do not establish an overall scrolling speedup.
+Run `node benchmark/tools/window-allocations.ts` to count constructor calls
+and getter creation in the generated 10,000-row fixture. The explicit fixed
+window exercises the same counters as a positive control.
+
+| Chromium 159, inferred window | Row signals | Position accessors | Interpolation getters |
+| ----------------------------- | ----------: | -----------------: | --------------------: |
+| Mount 18 rows at `7dd4fc2`    |          18 |                 18 |                    36 |
+| Mount 18 rows now             |           0 |                  0 |                     0 |
+| Ten steps at `7dd4fc2`        |          10 |                 10 |                    20 |
+| Ten steps now                 |           0 |                  0 |                     0 |
+
+The fixture reads only record IDs. Each row still owns its DOM and watch.
+The desk also reads a reactive position for `aria-rowindex` and tracks
+shipment changes through the nested stage signal.
+
+Run `node benchmark/tools/window-scroll.ts --before 7dd4fc2` separately.
+The control uses the historical window, row lifecycle and generated slide
+helper with the old accessor convention. Each mode warms up for ten steps
+before each of six rotating rounds of 24 steps. In one Chromium 159 run the
+median native event to DOM update was 0.530 ms before, 0.540 ms inferred
+and 0.615 ms fixed. From the scroll position write all three took about
+17 ms before paint. Median task time per step including the harness was
+3.761 ms before and 3.938 ms inferred. These timings do not establish an
+overall scrolling speedup.
 
 The following Chromium 159 production comparison at `bef18d3` kept the same
 desk and search code and swapped only the generated window renderer. At

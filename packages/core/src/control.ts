@@ -3,6 +3,7 @@ import {
   disposeScope,
   getCurrentComponent,
   getCurrentContext,
+  itemSignalInternal,
   popContext,
   pushContext,
   type Scope,
@@ -364,7 +365,7 @@ function markLIS(arr: number[]): void {
 
 /** @internal */
 export interface EachEntry<T = unknown> extends Scope, KeyedEntry {
-  data: ItemSignal<T>;
+  data?: ItemSignal<T>;
   /** Current position (SV2-008); `p` is its signal, created on first read. */
   i?: number;
   p?: ItemSignal<number>;
@@ -407,15 +408,26 @@ export interface RowOps<T, E extends KeyedEntry> {
 }
 
 /** @internal */
-export function eachRowOps<T>(mapFn: EachMapFn<T>): RowOps<T, EachEntry<T>> {
+export function eachRowOps<T>(mapFn: EachMapFn<T>, direct?: 1 | 2): RowOps<T, EachEntry<T>> {
+  // Only the strict window compiler passes a direct record. A retained
+  // key then always denotes the same object, even after filtering.
+  const render = mapFn as (
+    data: T | ItemSignal<T>,
+    index: number,
+    position?: () => number,
+  ) => ReturnType<EachMapFn<T>>;
   return {
     create(item, index) {
-      const entry = createRow(item, index);
+      const entry = createRow(direct ? undefined : itemSignalInternal(item), index);
       pushContext(entry);
       let content: Node | DocumentFragment | string;
       try {
         try {
-          content = mapFn(entry.data, index, rowPosition(entry));
+          content = render(
+            entry.data || item,
+            index,
+            direct === 1 ? undefined : rowPosition(entry),
+          );
         } finally {
           popContext();
         }
@@ -424,7 +436,7 @@ export function eachRowOps<T>(mapFn: EachMapFn<T>): RowOps<T, EachEntry<T>> {
         throw error;
       }
       if (content instanceof Element) {
-        entry.nodes = [content];
+        entry.nodes[0] = content;
       } else {
         entry.nodes = extractNodes(content);
         trackEntry(entry);
@@ -432,7 +444,7 @@ export function eachRowOps<T>(mapFn: EachMapFn<T>): RowOps<T, EachEntry<T>> {
       return entry;
     },
     update(entry, item, index) {
-      entry.data(item);
+      entry.data?.(item);
       entry.i = index;
       entry.p?.(index);
     },

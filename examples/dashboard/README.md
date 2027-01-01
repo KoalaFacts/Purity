@@ -78,7 +78,14 @@ window immediately. The compiler takes the 60 px stride from `tbody td`
 and proves that each frozen subset contains distinct order references.
 There is no row-height attribute. Shipment progress and notes remain live.
 
-For SV2-008 and SV2-015, a Chromium 159 production comparison kept the same
+The inferred window observes mounted rows. A uniform CSS override at the
+top of the list can update the stride without allocating a height index.
+For SV2-008 and SV2-015, the 10,000-row fixture exercises a taller row,
+restoration and three offsetting changes that preserve the scroll extent.
+Each uneven case activates a fresh index. The explicit fixed renderer
+omits that code and requires a guaranteed stride.
+
+The following Chromium 159 production comparison at `bef18d3` kept the same
 desk and search code and swapped only the generated window renderer. At
 1280 × 800, measuring from scratch created 40 rows and kept 15. Inference
 created 15 and kept all 15. Over 11 alternating pairs after one warm-up,

@@ -13,14 +13,12 @@ import {
   watchEffectInternal,
 } from '@purityjs/signals';
 import {
-  type EachEntry,
   type EachMapFn,
   type EachHydrationAdapter,
   disposeEntry,
   eachRowOps,
   type EachState,
   type KeyedEntry,
-  type RowOps,
   reconcileEach,
   registerEachAutoDispose,
   renderEach,
@@ -69,11 +67,11 @@ interface WindowHeights {
 function keyedSnapshot<T>(
   input: T[],
   getKey: (item: T, index: number) => unknown,
-  measured: Map<unknown, number>,
+  measured?: Map<unknown, number>,
 ) {
   const items: T[] = [];
   const indices: number[] = [];
-  const keys: unknown[] = [];
+
   const seen = new Set<unknown>();
   for (let i = 0; i < input.length; i++) {
     const key = getKey(input[i], i);
@@ -82,184 +80,188 @@ function keyedSnapshot<T>(
       continue;
     }
     seen.add(key);
-    keys.push(key);
+
     items.push(input[i]);
     indices.push(i);
   }
-  for (const key of measured.keys()) if (!seen.has(key)) measured.delete(key);
-  return { items, indices, keys };
+  if (measured) for (const key of measured.keys()) if (!seen.has(key)) measured.delete(key);
+  return { items, indices, keys: Array.from(seen) };
 }
 
-/** Uniform heights use arithmetic. Variable heights use a Fenwick tree. */
-class EachWindowHeightIndex {
-  #keys!: unknown[];
-  start = -1;
-  #measured = new Map<unknown, number>();
-  #tree?: Float64Array;
-  estimate: number;
-  visible?: number;
-  #observed = new Set<Element>();
+// The multi-root probe, global key pass and initial sample are only used
+// by virtualEach. Keep them out of strict single-root AOT builds.
+function sampleHeight(measured: Map<unknown, number>, length: number) {
+  if (measured.size !== Math.min(EACH_WINDOW_INITIAL_ROWS, length)) return;
+  let total = 0;
+  for (const height of measured.values()) total += height;
+  return total / measured.size;
+}
 
-  #snapshot?: typeof keyedSnapshot;
+function singleRow(entry: KeyedEntry) {
+  const last = entry.nodes[0] as Element;
+  const { top, bottom, width, height } = last.getBoundingClientRect();
+  if (width || height) return { top, bottom, last };
+}
 
-  constructor(estimate: number, visible?: number, snapshot?: typeof keyedSnapshot) {
-    this.estimate = estimate;
-    this.visible = visible;
-    this.#snapshot = snapshot;
+// Uniform windows use arithmetic. Keep the map and Fenwick tree off the
+// inferred path until a row actually deviates from the declared stride.
+function measuredHeights(
+  estimate: number,
+  metrics: typeof singleRow,
+  visible?: number,
+  generic?: { snapshot: typeof keyedSnapshot; sample: typeof sampleHeight },
+): WindowHeights {
+  let keys: unknown[];
+  let measured: Map<unknown, number> | undefined;
+  let tree: Float64Array | undefined;
+  let observed = new Set<Element>();
+  let watching: KeyedEntry[] | undefined;
+  const sizes: number[] = [];
+
+  // Rebuild in linear time only when keys move or the estimate changes.
+  // Zeroed slots represent rows at the estimated stride.
+  function rebuildTree() {
+    tree = undefined;
+    if (!measured?.size) return;
+    for (let i = 1; i <= keys.length; i++) {
+      const height = measured.get(keys[i - 1]);
+      const delta = (height ?? estimate) - estimate;
+      if (!tree && !delta) continue;
+      tree ??= new Float64Array(keys.length + 1);
+      tree[i] += delta;
+      const parent = i + (i & -i);
+      if (parent < tree.length) tree[parent] += tree[i];
+    }
   }
 
-  get length(): number {
-    return this.#keys.length;
-  }
+  function correct(index: number, height: number) {
+    const key = keys[index];
+    const previous = measured?.get(key);
+    const delta = height - (previous ?? estimate);
+    if (previous && (generic ? Math.abs(delta) < 0.5 : !delta)) return false;
 
-  rebuild<T>(input: T[], getKey: (item: T, index: number) => unknown) {
-    // AOT proved every snapshot is a frozen subset of the same distinct
-    // records. Use the records themselves as measurement keys. Reconciliation
-    // still uses the application's key, but only for the requested slice.
-    const data = this.#snapshot?.(input, getKey, this.#measured);
-    this.#keys = data?.keys ?? input;
-    // Wait for a successful reconcile before measuring this snapshot. If a
-    // row throws, the old DOM can still be present on the next resize.
-    this.start = -1;
-    this.#rebuildTree();
-    return data ?? { items: input };
-  }
-
-  #rebuildTree(): void {
-    // Uniform rows need neither an O(n) tree nor a prefix search.
-    this.#tree = undefined;
-    for (const height of this.#measured.values()) {
-      if (height === this.estimate) continue;
-      const tree = new Float64Array(this.length + 1);
-      for (let i = 1; i < tree.length; i++) {
-        tree[i] += this.#measured.get(this.#keys[i - 1]) ?? this.estimate;
-        const parent = i + (i & -i);
-        if (parent < tree.length) tree[parent] += tree[i];
+    if (!generic && height === estimate) {
+      if (!measured?.delete(key)) return false;
+      if (!measured.size) {
+        tree = measured = undefined;
+        return true;
       }
-      this.#tree = tree;
-      break;
-    }
-  }
-
-  prefix(index: number): number {
-    if (!this.#tree) return index * this.estimate;
-    let total = 0;
-    while (index > 0) {
-      total += this.#tree[index];
-      index -= index & -index;
-    }
-    return total;
-  }
-
-  indexAt(offset: number): number {
-    if (!this.#tree) return Math.floor(offset / this.estimate);
-
-    let index = 0;
-    let bit = 1;
-    while (bit * 2 <= this.length) bit *= 2;
-    for (; bit; bit >>>= 1) {
-      const next = index + bit;
-      if (next <= this.length && this.#tree[next] <= offset) {
-        index = next;
-        offset -= this.#tree[next];
-      }
-    }
-    return index;
-  }
-
-  measure(index: number, value: number): boolean {
-    if (!Number.isFinite(value) || value <= 0) return false;
-
-    const key = this.#keys[index];
-    const height = Math.max(1, value);
-    const previous = this.#measured.get(key);
-    const delta = height - (previous ?? this.estimate);
-    const changed = Math.abs(delta) >= 0.5;
-    // A CSS stride already supplies the estimate. Store only exceptions
-    // instead of accumulating a measurement for every row visited.
-    if (!changed && (previous !== undefined || !this.#snapshot)) return false;
-    if (changed && this.#tree) {
-      let node = index + 1;
-      const tree = this.#tree;
-      while (node < tree.length) {
-        tree[node] += delta;
-        node += node & -node;
-      }
-    }
-    this.#measured.set(key, height);
-
-    // Only sample a full initial window. A later scroll may complete a
-    // partial sample after a resize, mixing distant unrelated blocks.
-    if (
-      this.start === 0 &&
-      this.#snapshot &&
-      previous === undefined &&
-      this.#measured.size === Math.min(EACH_WINDOW_INITIAL_ROWS, this.length)
-    ) {
-      let total = 0;
-      for (const measuredHeight of this.#measured.values()) total += measuredHeight;
-      const nextEstimate = total / this.#measured.size;
-      if (nextEstimate !== this.estimate) {
-        this.estimate = nextEstimate;
-        this.#tree = undefined;
+    } else {
+      (measured ??= new Map()).set(key, height);
+      const next = !heights.start && !previous && generic?.sample(measured, keys.length);
+      if (next && next !== estimate) {
+        estimate = next;
+        rebuildTree();
         return true;
       }
     }
-    return changed;
+    if (!delta) return false;
+    // Activating an outlier only touches its Fenwick ancestors.
+    tree ??= new Float64Array(keys.length + 1);
+    for (let i = index + 1; i < tree.length; i += i & -i) tree[i] += delta;
+    return true;
   }
 
-  observe(entries: KeyedEntry[], observer: ResizeObserver) {
-    const next = new Set<Element>();
-    for (const { nodes } of entries)
-      for (const node of nodes)
-        if (node.nodeType === 1) {
-          const row = node as Element;
-          next.add(row);
-          if (!this.#observed.has(row)) observer.observe(row);
-        }
-    for (const row of this.#observed) if (!next.has(row)) observer.unobserve(row);
-    this.#observed = next;
-  }
-
-  measureRows(entries: KeyedEntry[], parent: Element, view: Window) {
-    // Reconciliation commits a contiguous slice of the deduplicated keys.
-    // Its start gives every row's height index without a second global map.
-    if (this.start < 0 || !entries.length) return false;
-    let changed = false;
-    let uniform = 0;
-    const gap = parseFloat(view.getComputedStyle(parent).rowGap) || 0;
-    let next = getEachEntryMetrics(entries[0]);
-    for (let i = 0; i < entries.length; i++) {
-      const current = next;
-      next = getEachEntryMetrics(entries[i + 1]);
-      if (!current) {
-        uniform = 0;
-        continue;
+  const heights: WindowHeights = {
+    start: -1,
+    visible,
+    get estimate() {
+      return estimate;
+    },
+    get length() {
+      return keys.length;
+    },
+    rebuild(input, getKey) {
+      // AOT proved every snapshot is a frozen subset of the same distinct
+      // records. Use record identity to retain exceptions through filters.
+      const data = generic?.snapshot(input, getKey, measured);
+      keys = data?.keys ?? input;
+      // Do not associate old DOM with new data after a failed reconcile.
+      heights.start = -1;
+      rebuildTree();
+      return data ?? { items: input };
+    },
+    prefix(count) {
+      let total = count * estimate;
+      if (!tree) return total;
+      while (count > 0) {
+        total += tree[count];
+        count -= count & -count;
       }
-      const bottom =
-        next?.top ??
-        current.bottom + gap + (parseFloat(view.getComputedStyle(current.last).marginBottom) || 0);
-      const height = bottom - current.top;
-      uniform = !i || uniform === height ? height : 0;
-      if (this.measure(this.start + i, height)) changed = true;
-    }
-    // Even a fraction of a pixel per row compounds across the list.
-    // Only calibrate from the leading window. A jump into a block of
-    // taller rows must not rescale the prefix that led to that block.
-    if (
-      this.start === 0 &&
-      entries.length >= EACH_WINDOW_OVERSCAN &&
-      uniform >= 1 &&
-      uniform !== this.estimate
-    ) {
-      this.estimate = uniform;
-      this.#measured.clear();
-      this.#tree = undefined;
-      return true;
-    }
-    if (changed && !this.#tree) this.#rebuildTree();
-    return changed;
-  }
+      return total;
+    },
+    indexAt(offset) {
+      if (!tree) return Math.floor(offset / estimate);
+      let index = 0;
+      for (let bit = 2 ** (31 - Math.clz32(keys.length)); bit; bit >>>= 1) {
+        const next = index + bit;
+        if (next > keys.length) continue;
+        const span = bit * estimate + tree[next];
+        if (span <= offset) {
+          index = next;
+          offset -= span;
+        }
+      }
+      return index;
+    },
+    observe(entries, observer) {
+      // Strict AOT roots stay put until reconciliation replaces the slice.
+      if (!generic && watching === entries) return;
+      watching = entries;
+      const next = new Set<Element>();
+      for (const { nodes } of entries)
+        for (const node of nodes)
+          if (node.nodeType === 1) {
+            const row = node as Element;
+            next.add(row);
+            if (!observed.delete(row)) observer.observe(row);
+          }
+      for (const row of observed) observer.unobserve(row);
+      observed = next;
+    },
+    measureRows(entries, parent, view) {
+      if (heights.start < 0 || !entries.length) return false;
+      let changed = false;
+      let uniform = 0;
+      const gap = parseFloat(view.getComputedStyle(parent).rowGap) || 0;
+      let nextTop: number | undefined;
+      for (let i = entries.length - 1; i >= 0; i--) {
+        const box = metrics(entries[i]);
+        const height = box
+          ? (nextTop ??
+              box.bottom + gap + (parseFloat(view.getComputedStyle(box.last).marginBottom) || 0)) -
+            box.top
+          : 0;
+        nextTop = box?.top;
+        uniform = i === entries.length - 1 || uniform === height ? height : 0;
+        sizes[i] = height;
+      }
+      // Subpixel differences compound over long lists. Only calibrate
+      // at the start, never from a distant block of locally uniform rows.
+      if (
+        !heights.start &&
+        entries.length >= EACH_WINDOW_OVERSCAN &&
+        uniform >= 1 &&
+        uniform !== estimate
+      ) {
+        estimate = uniform;
+        tree = measured = undefined;
+        return true;
+      }
+      if (!measured && uniform === estimate && !generic) return false;
+      for (let i = 0; i < entries.length; i++) {
+        const height = sizes[i];
+        if (
+          height > 0 &&
+          Number.isFinite(height) &&
+          correct(heights.start + i, Math.max(1, height))
+        )
+          changed = true;
+      }
+      return changed;
+    },
+  };
+  return heights;
 }
 
 function spacerTag(parentTag?: string) {
@@ -294,8 +296,8 @@ function findEachScrollport(parent: Element, view: Window): HTMLElement | undefi
   let current: Element | null = parent;
   while (current) {
     const style = view.getComputedStyle(current);
-    const overflowY = style.overflowY;
     // Resolved dimensions can force layout. Only read them on scroll candidates.
+    const overflowY = style.overflowY;
     if (overflowY === 'auto' || overflowY === 'scroll' || overflowY === 'overlay') {
       const height = style.height;
       if (height && height !== 'auto') return current as HTMLElement;
@@ -308,34 +310,7 @@ function findEachScrollport(parent: Element, view: Window): HTMLElement | undefi
   }
 }
 
-function getEachWindowRange(
-  topSpacer: HTMLElement,
-  scrollport: HTMLElement | undefined,
-  height: number,
-  heights: WindowHeights,
-): EachWindowRange {
-  // Preserve a usable window while the data is empty. Clamping its end to
-  // zero would render only spacers until the next animation frame.
-  if (!heights.length)
-    return {
-      start: 0,
-      end: Math.ceil(height / heights.estimate) + EACH_WINDOW_OVERSCAN,
-    };
-  // Both bounds already use viewport coordinates. Adding and subtracting
-  // scrollTop or scrollY cancels out, including for nested scrollports.
-  const top = scrollport ? scrollport.getBoundingClientRect().top + scrollport.clientTop : 0;
-  const offset = top - topSpacer.getBoundingClientRect().top;
-  const firstVisible = Math.min(heights.length, heights.indexAt(offset));
-  const endOffset = Math.max(0, height + offset);
-  const lastVisibleIndex = heights.indexAt(endOffset);
-  const lastVisible = lastVisibleIndex + (heights.prefix(lastVisibleIndex) < endOffset ? 1 : 0);
-  const start = Math.max(0, firstVisible - EACH_WINDOW_OVERSCAN);
-  const end = Math.min(heights.length, lastVisible + EACH_WINDOW_OVERSCAN);
-  return { start, end };
-}
-
-function getEachEntryMetrics(entry?: KeyedEntry) {
-  if (!entry) return;
+function getEachEntryMetrics(entry: KeyedEntry) {
   let top = Infinity;
   let bottom = -Infinity;
   let last: HTMLElement | undefined;
@@ -345,7 +320,7 @@ function getEachEntryMetrics(entry?: KeyedEntry) {
     const element = node as HTMLElement;
     const bounds = element.getBoundingClientRect();
     if (bounds.height <= 0 && bounds.width <= 0) continue;
-    if (bounds.top < top) top = bounds.top;
+    top = Math.min(top, bounds.top);
     if (bounds.bottom > bottom) {
       bottom = bounds.bottom;
       last = element;
@@ -401,8 +376,8 @@ function registerEachWindow<T>(
     const scrollport = findEachScrollport(parent, view);
     const viewport = scrollport ?? view;
     let frame: number | undefined;
-    const useFrame = typeof view.requestAnimationFrame === 'function';
-    let resizeObserver: ResizeObserver | undefined;
+    const useFrame = !!view.requestAnimationFrame;
+
     const updateRange = () => {
       frame = undefined;
       if (cancelled) return;
@@ -412,18 +387,32 @@ function registerEachWindow<T>(
         : view.innerHeight || EACH_WINDOW_INITIAL_HEIGHT;
       if (!height) return;
       const changed = heights.measureRows?.(eachState.entries, parent, view);
-      const next = getEachWindowRange(spacers.top, scrollport, height, heights);
+      // Keep a usable range through an empty snapshot so refills paint immediately.
+      const { length } = heights;
+      let start = 0;
+      let end;
+      if (length) {
+        // The viewport and spacer already use the same coordinate space.
+        const top = scrollport ? scrollport.getBoundingClientRect().top + scrollport.clientTop : 0;
+        const offset = top - spacers.top.getBoundingClientRect().top;
+        start = Math.max(0, Math.min(length, heights.indexAt(offset)) - EACH_WINDOW_OVERSCAN);
+        const bottom = Math.max(0, offset + height);
+        const last = heights.indexAt(bottom);
+        end = Math.min(
+          length,
+          last + (heights.prefix(last) < bottom ? 1 : 0) + EACH_WINDOW_OVERSCAN,
+        );
+      } else end = Math.ceil(height / heights.estimate) + EACH_WINDOW_OVERSCAN;
       const previous = range();
-      if (changed || next.start !== previous.start || next.end !== previous.end) range(next);
+      if (changed || start !== previous.start || end !== previous.end) range({ start, end });
     };
     const scheduleUpdate = () => {
-      if (frame === undefined)
-        frame = useFrame
-          ? view.requestAnimationFrame(updateRange)
-          : view.setTimeout(updateRange, 16);
+      frame ??= useFrame
+        ? view.requestAnimationFrame(updateRange)
+        : view.setTimeout(updateRange, 16);
     };
     spacers.schedule = scheduleUpdate;
-    if (view.ResizeObserver) resizeObserver = new view.ResizeObserver(scheduleUpdate);
+    const resizeObserver = view.ResizeObserver && new view.ResizeObserver(scheduleUpdate);
     viewport.addEventListener('scroll', scheduleUpdate);
     view.addEventListener('resize', scheduleUpdate);
     resizeObserver?.observe(parent);
@@ -449,21 +438,6 @@ function registerEachWindow<T>(
   };
 }
 
-/** Row ops for a window: `index` and `position` are source-list indices, not window ones. */
-function windowRowOps<T>(
-  mapFn: EachMapFn<T>,
-  indices: number[] | undefined,
-  start: number,
-): RowOps<T, EachEntry<T>> {
-  const ops = eachRowOps(mapFn);
-  const position = (index: number) => (indices ? indices[start + index] : start + index);
-  return {
-    create: (item, index) => ops.create(item, position(index)),
-    update: (entry, item, index) => ops.update(entry, item, position(index)),
-    release: ops.release,
-  };
-}
-
 function createEachWindowController<T>(
   eachState: EachState<T>,
   getList: () => T[],
@@ -481,6 +455,7 @@ function createEachWindowController<T>(
   );
   const range = state<EachWindowRange>({ start: 0, end: initialEnd });
   const snapshot = state<WindowData<T>>({ items: [] });
+  const ops = eachRowOps(mapFn);
 
   const disposeItems = watchEffectInternal(() => {
     const rows = heights.rebuild(getList() || [], getKey);
@@ -503,13 +478,19 @@ function createEachWindowController<T>(
         requested.start >= length
           ? Math.max(0, length - Math.max(1, requested.end - requested.start))
           : requested.start;
+      // Positions refer to the source list, including skipped duplicates.
+      const position = (i: number) => (indices ? indices[start + i] : start + i);
       reconcileEach(
         eachState,
         items.slice(start, end),
         parent,
         spacers.bottom,
         (item, index) => (keys ? keys[start + index] : getKey(item, start + index)),
-        windowRowOps(mapFn, indices, start),
+        {
+          create: (item, index) => ops.create(item, position(index)),
+          update: (entry, item, index) => ops.update(entry, item, position(index)),
+          release: ops.release,
+        },
       );
       sizeEachSpacer(spacers.top, heights.prefix(start));
       sizeEachSpacer(spacers.bottom, heights.prefix(length) - heights.prefix(end));
@@ -573,7 +554,7 @@ export function stableEach(
   host: 'ul' | 'tbody' | undefined,
   visible: number,
 ): typeof virtualEach {
-  return windowRenderer(() => new EachWindowHeightIndex(height, visible), host);
+  return windowRenderer(() => measuredHeights(height, singleRow, visible), host);
 }
 
 /** @internal Strict client AOT. Dense arrays with stable unique keys and a
@@ -605,6 +586,9 @@ export function fixedEach(
  * Automatically measures dynamic row heights via `ResizeObserver` and maintains
  * O(log n) Fenwick-tree prefix offsets with top/bottom spacers.
  */
-export const virtualEach = /* @__PURE__ */ windowRenderer(
-  () => new EachWindowHeightIndex(EACH_WINDOW_ESTIMATED_ROW_HEIGHT, undefined, keyedSnapshot),
+export const virtualEach = /* @__PURE__ */ windowRenderer(() =>
+  measuredHeights(EACH_WINDOW_ESTIMATED_ROW_HEIGHT, getEachEntryMetrics, undefined, {
+    snapshot: keyedSnapshot,
+    sample: sampleHeight,
+  }),
 );

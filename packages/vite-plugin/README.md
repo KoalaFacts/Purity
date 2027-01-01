@@ -484,10 +484,11 @@ renderer so it works without a second request.
 
 When measured row boxes and the uniform stride match, browsers with
 `ResizeObserver` can scroll an inferred window without reading each row
-rectangle again. Rows with extra spacing keep full measurement. Purity checks
-the distance between the two spacers and watches row border boxes. A
-change in that distance, an unexpected row size or a container resize
-triggers measurement. Without an observer, scrolling still measures the
+rectangle again. Retained rows keep their subscriptions. Purity checks the
+trailing spacer against the last measured list origin and current scroll
+position. An unexpected position, changed row height or container resize
+triggers a fresh measurement from the leading spacer. Rows with extra
+spacing keep full measurement. Without an observer, scrolling still measures the
 mounted rows. Keep rows in normal vertical flow. Changes to positioning
 alone that preserve every box size and the total extent can go undetected.
 

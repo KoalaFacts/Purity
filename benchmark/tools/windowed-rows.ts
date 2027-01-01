@@ -70,8 +70,14 @@ async function bundle(mode: Mode | 'inferred', stylesheet = false) {
 function trackWindowCosts() {
   const native = window.Float64Array;
   const bounds = Element.prototype.getBoundingClientRect;
+  const { observe, unobserve } = ResizeObserver.prototype;
+  const add = Set.prototype.add;
   let indexes = 0;
   let rowRects = 0;
+  let spacerRects = 0;
+  let observes = 0;
+  let unobserves = 0;
+  let rowAdds = 0;
   window.Float64Array = new Proxy(native, {
     construct(target, args, receiver) {
       if (args.length === 1 && args[0] === 10_001) indexes++;
@@ -80,14 +86,33 @@ function trackWindowCosts() {
   });
   Element.prototype.getBoundingClientRect = function () {
     if (this.hasAttribute('data-row')) rowRects++;
+    if (this.hasAttribute('data-purity-window-spacer')) spacerRects++;
     return bounds.call(this);
+  };
+  ResizeObserver.prototype.observe = function (row, options) {
+    if (row.hasAttribute('data-row')) observes++;
+    observe.call(this, row, options);
+  };
+  ResizeObserver.prototype.unobserve = function (row) {
+    if (row.hasAttribute('data-row')) unobserves++;
+    unobserve.call(this, row);
+  };
+  // Include already mounted row sets as well as those created during scroll.
+  // oxlint-disable-next-line no-extend-native
+  Set.prototype.add = function (value) {
+    if (value instanceof Element && value.hasAttribute('data-row')) rowAdds++;
+    return add.call(this, value);
   };
   return (stop = false) => {
     if (stop) {
       window.Float64Array = native;
       Element.prototype.getBoundingClientRect = bounds;
+      ResizeObserver.prototype.observe = observe;
+      ResizeObserver.prototype.unobserve = unobserve;
+      // oxlint-disable-next-line no-extend-native
+      Set.prototype.add = add;
     }
-    return { indexes, rowRects };
+    return { indexes, rowRects, spacerRects, observes, unobserves, rowAdds };
   };
 }
 
@@ -311,9 +336,9 @@ try {
       assert.equal(mounted.created, 18);
       assert.equal(mounted.created, mounted.retained);
     } else assert(count >= 2, 'Measured control should catch a second layout');
-    if (variant === inferred) {
+    if (variant === inferred || variant === fixed) {
       const tracking = await page.evaluateHandle(trackWindowCosts);
-      const scroll = await tracking.evaluate(async (read) => {
+      const scroll = await tracking.evaluate(async (read, infer) => {
         const port = document.querySelector<HTMLElement>('[data-purity-window]')!;
         // Include the scroll frame, reconciliation and observer delivery.
         const settle = async () => {
@@ -326,7 +351,7 @@ try {
           port.dispatchEvent(new Event('scroll'));
           await settle();
         }
-        const stationary = read().rowRects - initial.rowRects;
+        const idle = read();
         port.scrollTop = 5000 * 32;
         await settle();
         const before = read();
@@ -342,18 +367,60 @@ try {
             rows.length !== 26 ||
             rows.some((row, i) => Number(row.dataset.row) !== index - 8 + i)
           )
-            throw Error(`Incorrect inferred window at row ${index}`);
+            throw Error(`Incorrect window at row ${index}`);
         }
-        const { indexes, rowRects } = read(true);
+        const moved = read(true);
+        const counters = {
+          stationary: idle.rowRects - initial.rowRects,
+          stationarySpacers: idle.spacerRects - initial.spacerRects,
+          stationaryObservers:
+            idle.observes - initial.observes + idle.unobserves - initial.unobserves,
+          steps: steps.length,
+          moving: moved.rowRects - before.rowRects,
+          movingSpacers: moved.spacerRects - before.spacerRects,
+          observes: moved.observes - before.observes,
+          unobserves: moved.unobserves - before.unobserves,
+          rowAdds: moved.rowAdds - before.rowAdds,
+          indexes: moved.indexes,
+        };
+        if (!infer) return counters;
 
-        // Margin changes leave every observed box unchanged. A scroll must
-        // still detect the new stride and restore the buffered range.
+        port.style.overflowAnchor = 'none';
         const row = (id: number) => port.querySelector<HTMLElement>(`[data-row="${id}"]`)!;
         const checkRange = async (count: number, extent = 320000) => {
           await settle();
           if (port.querySelectorAll('[data-row]').length !== count || port.scrollHeight !== extent)
             throw Error(`Expected ${count} rows and ${extent}px after layout change`);
         };
+        const checkStart = async (first: number, extra = 0) => {
+          port.dispatchEvent(new Event('scroll'));
+          await checkRange(26, 320000 + extra);
+          if (port.querySelector('[data-row]') !== row(first))
+            throw Error(`Expected first buffered row ${first}`);
+        };
+        // A sibling can shift the list origin without resizing any row.
+        const header = document.createElement('div');
+        header.style.height = '32px';
+        port.prepend(header);
+        await checkStart(4991, 32);
+        header.remove();
+        await checkStart(4992);
+
+        // The new leading row's extra margin changes the range again after
+        // reconciliation, without a border-box change or another scroll.
+        const rule = document.createElement('style');
+        rule.textContent = '[data-row="4991"] {margin-bottom:32px}';
+        document.head.append(rule);
+        port.scrollTop -= 32;
+        await checkRange(26, 320032);
+        if (!row(4990)) throw Error('Missed the entering row margin');
+        rule.remove();
+        await checkStart(4991);
+        port.scrollTop += 32;
+        await checkRange(26);
+
+        // Margin changes leave every observed box unchanged. A scroll must
+        // still detect the new stride and restore the buffered range.
         for (const margin of [32, 0]) {
           row(5001).style.marginBottom = `${margin}px`;
           port.dispatchEvent(new Event('scroll'));
@@ -379,14 +446,22 @@ try {
         port.style.height = '32px';
         await checkRange(17);
         if (!row(4992) || !row(5008)) throw Error('Wrong single-row window around row 5000');
-        return { stationary, steps: steps.length, moving: rowRects - before.rowRects, indexes };
-      });
+        return counters;
+      }, variant === inferred);
       await tracking.dispose();
-      console.log({ scroll });
+      console.log({ mode: variant.mode, scroll });
       assert.equal(scroll.indexes, 0);
       assert.equal(scroll.stationary, 0);
-      assert(scroll.moving <= 2 * scroll.steps, 'Scrolling remeasured retained rows');
-
+      assert(scroll.stationarySpacers <= 5, 'Stationary scroll remeasured spacers');
+      assert.equal(scroll.stationaryObservers, 0);
+      const entering = variant === fixed ? 0 : scroll.steps;
+      assert(scroll.moving <= 2 * entering, 'Scrolling remeasured retained rows');
+      assert(scroll.observes <= entering, 'Scrolling registered retained rows');
+      assert(scroll.unobserves <= entering, 'Scrolling unregistered retained rows');
+      assert(scroll.movingSpacers <= 2 * scroll.steps, 'Scrolling remeasured spacers');
+      assert(scroll.rowAdds <= entering, 'Scrolling reindexed observed rows');
+    }
+    if (variant === inferred) {
       // Opposite margin changes preserve both the total and every observed
       // box. The leading correction must survive its row leaving the slice.
       style = '[data-row] {height:16px !important; margin-bottom:16px}';

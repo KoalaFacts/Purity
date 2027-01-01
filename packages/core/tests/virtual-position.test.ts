@@ -55,7 +55,7 @@ const rowsOf = (n: number, from = 0): Row[] =>
   Array.from({ length: n }, (_, i) => ({ id: from + i, label: `r${from + i}` }));
 
 describe('virtualEach() current position (SV2-008 slice 2)', () => {
-  it('releases observed rows on clear even while the viewport is hidden', async () => {
+  it('keeps observed roots current on replacement and clear while the viewport is hidden', async () => {
     const observed = new Set<Element>();
     const view = document.defaultView!;
     const previous = Object.getOwnPropertyDescriptor(view, 'ResizeObserver');
@@ -83,6 +83,17 @@ describe('virtualEach() current position (SV2-008 slice 2)', () => {
       await tick();
       expect(observed.size).toBe(4);
       Object.defineProperty(host, 'clientHeight', { value: 0 });
+      const first = host.querySelector('span')!.parentElement!;
+      rows(rowsOf(3, 1));
+      await vi.waitFor(() => {
+        expect(observed.has(first)).toBe(false);
+        expect(observed).toEqual(
+          new Set([
+            host,
+            ...Array.from(host.querySelectorAll('span'), (span) => span.parentElement),
+          ]),
+        );
+      });
       rows([]);
       await vi.waitFor(() => expect([...observed]).toEqual([host]));
     } finally {

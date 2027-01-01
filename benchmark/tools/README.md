@@ -163,6 +163,8 @@ update, a previous clear and recreation with the same numeric IDs. All 100
 inputs must have explicit associated labels; clicking a label must focus its
 input.
 
+These JS benchmarks use browser defaults and inline styles. The runner rejects
+external stylesheet links before sampling to keep layout inputs consistent.
 After building, `npm run test:browser:parity -w purity-benchmark` compares the
 row and binding fixtures' semantic DOM under `#main` after create, append, update, selection,
 removal, swap, clear, recreation and reload actions. Elements, attributes,

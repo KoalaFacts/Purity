@@ -1,8 +1,9 @@
+import assert from 'node:assert/strict';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { preview } from 'vite';
 import { browserEngines } from './browser-engines.ts';
-import { checkFixtureParity } from './fixture-parity.ts';
+import { checkFixtureParity, checkFixtureStyles } from './fixture-parity.ts';
 import { collectBenchProvenance } from './run-evidence.ts';
 import { verifySolidBuild } from './solid-target.ts';
 
@@ -31,6 +32,16 @@ try {
         }
         await checkFixtureParity(engine, scene, pages, errors, output);
       }
+      // A broken stylesheet can still have a CSSStyleSheet object. Exercise
+      // the rejection after collecting the unmodified production snapshots.
+      const probe = pages[0]!;
+      await probe.route('**/missing.css', (route) => route.fulfill({ status: 404 }));
+      const [failed] = await Promise.all([
+        probe.waitForResponse('**/missing.css'),
+        probe.setContent('<link rel="stylesheet" href="/missing.css">'),
+      ]);
+      assert.equal(failed.status(), 404);
+      await assert.rejects(checkFixtureStyles(probe), /external stylesheets/);
     } finally {
       await browser.close();
     }

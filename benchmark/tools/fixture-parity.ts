@@ -54,6 +54,13 @@ async function snapshot(page: Page): Promise<string> {
   );
 }
 
+// These JS-only fixtures intentionally have no external CSS. A failed
+// stylesheet request can still produce a non-null link.sheet in Chromium.
+export async function checkFixtureStyles(page: Page) {
+  const links = await page.locator('link[rel~="stylesheet" i][href]').count();
+  assert.equal(links, 0, 'Benchmark fixtures must not request external stylesheets');
+}
+
 export async function checkFixtureParity(
   engine: string,
   scene: 'index' | 'binding',
@@ -62,14 +69,7 @@ export async function checkFixtureParity(
   output?: string,
 ) {
   assert.equal(pages.length, 2);
-  for (const page of pages) {
-    const missing = await page
-      .locator('link[rel="stylesheet"]')
-      .evaluateAll((links) =>
-        (links as HTMLLinkElement[]).filter((link) => !link.sheet).map((link) => link.href),
-      );
-    assert.deepEqual(missing, [], 'Benchmark stylesheets must load before measuring layout');
-  }
+  for (const page of pages) await checkFixtureStyles(page);
   const actions =
     scene === 'index'
       ? [

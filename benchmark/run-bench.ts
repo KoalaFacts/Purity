@@ -7,6 +7,7 @@
 
 import { chromium, type Browser, type Page } from 'playwright';
 import { verifySolidPreview } from './tools/solid-target.ts';
+import { checkFixtureStyles } from './tools/fixture-parity.ts';
 import {
   persistBenchRun,
   validateBenchRunInput,
@@ -997,6 +998,7 @@ async function main() {
         try {
           page = await browser.newPage();
           await page.goto(url, { waitUntil: 'networkidle', timeout: 30000 });
+          await checkFixtureStyles(page);
 
           for (let i = 0; i < WARMUP + ITERATIONS; i++) {
             if (op.setup?.length) await runSetup(page, op.setup);
@@ -1088,6 +1090,7 @@ async function main() {
         try {
           page = await browser.newPage();
           await page.goto(url, { waitUntil: 'networkidle', timeout: 30000 });
+          await checkFixtureStyles(page);
 
           for (let i = 0; i < MEM_ITERATIONS; i++) {
             // Ensure clean state

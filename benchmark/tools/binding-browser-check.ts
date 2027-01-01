@@ -5,6 +5,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { browserEngines } from './browser-engines.ts';
 import { preview } from 'vite';
 import { verifySolidBuild } from './solid-target.ts';
+import { checkFixtureStyles } from './fixture-parity.ts';
 
 const target = verifySolidBuild();
 // Check both production fixtures before using their timings as a comparison.
@@ -24,6 +25,7 @@ try {
         const errors: string[] = [];
         page.on('pageerror', (error) => errors.push(error.message));
         await page.goto(`${base}apps/${framework}/binding.html`);
+        await checkFixtureStyles(page);
         await page.locator('#create-100').click();
         const inputs = page.locator('#container input');
         await inputs.last().waitFor();

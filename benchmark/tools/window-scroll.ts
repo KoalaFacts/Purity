@@ -75,9 +75,13 @@ async function bundle(fixed: boolean, revision?: string) {
         enforce: 'post',
         transform(code, id) {
           if (normalizePath(id) !== input) return;
-          compiled = code.includes(fixed ? 'fixedEach' : 'stableEach');
+          compiled = code.includes(fixed ? 'fixedEach' : watched ? 'stableEach' : 'elementEach');
           if (!fixed) {
-            const arg = accessor ? /,\s*__purity_slide__\)/ : /,\s*__purity_slide__,\s*[13]\)/;
+            const arg = accessor
+              ? /,\s*__purity_slide__\)/
+              : watched
+                ? /,\s*__purity_slide__,\s*1\)/
+                : /,\s*__purity_elements__\)/;
             assert.match(code, arg);
             if (accessor) assert.equal(code.match(/String\(item\(\)\.id\)/g)?.length, 2);
             else {
@@ -85,20 +89,25 @@ async function bundle(fixed: boolean, revision?: string) {
               if (watched) assert.equal(code.match(/String\(item\.id\)/g)?.length, 2);
               assert.equal(code.includes('__purity_watch__'), !!watched);
             }
-            if (!revision) {
-              assert.match(code, /__purity_slide__,\s*3\)/);
-              return;
+            if (!revision) return;
+            const elements = source?.includes('function elementEach(') && !watched;
+            // Earlier runtimes received the generated helper through stableEach.
+            if (!elements && !watched) {
+              const mode = source?.includes('type DirectRow =') ? 3 : 1;
+              code = code
+                .replace('elementEach as', 'stableEach as')
+                .replace(arg, `,__purity_elements__,${mode})`);
             }
-            // A pre-lifetime compiler still owned the watch-free row.
-            if (!source?.includes('type DirectRow =') && !accessor && !watched)
-              code = code.replace(arg, ',__purity_slide__,1)');
             if (!source?.includes('WindowSlide')) return code.replace(arg, ')');
             // Read only the emitted function literal. Keep the current compiler
             // for the rest of the fixture and never import the historical plugin.
             const file = historical(revision, 'packages/vite-plugin/src/window-slide.ts');
-            const template = /return `(function \$\{name\}\([^`]+)`;/.exec(file);
+            const generator = elements ? 'function elementWindow(' : 'function windowSlide(';
+            const template = /return `(function \$\{name\}\([^`]+)`;/.exec(
+              file.split(generator)[1] ?? '',
+            );
             assert(template, 'Unsupported historical slide template');
-            const name = '__purity_slide__';
+            const name = watched ? '__purity_slide__' : '__purity_elements__';
             const helper = this.parse(code, { lang: 'ts' }).body.find(
               (n) => n.type === 'FunctionDeclaration' && n.id?.name === name,
             );

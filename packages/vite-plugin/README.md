@@ -468,8 +468,9 @@ source, the compiler emits a shared helper for that module. It reads the
 entering key, creates one row and disposes the outgoing row. The overlapping
 rows keep their DOM, source positions and subscriptions. The helper overwrites
 one slot each in the row and key arrays and advances a shared ring index.
-Measurement follows DOM order across the wrap. Source changes, range resizing
-and larger jumps restore that order before normal keyed reconciliation.
+Measurement follows DOM order across the wrap. For rows with reactive
+scopes, source changes, range resizing and larger jumps restore that order
+before normal keyed reconciliation.
 Each entering row gets a fresh DOM node.
 Explicit height hints alone do not prove that keys are safe to skip.
 
@@ -491,10 +492,14 @@ attributes such as `title` and `data-id` qualify. Parsed table rows keep
 their shared DOM prototype.
 
 If the renderer directly returns a single ordinary display element and
-every slot is proven safe, the compiler can also omit its reactive scope.
-This includes literal rows and rows whose bindings fold to constants.
-The window still tracks the key, DOM order and size of the element.
-Filtering, scrolling and unmounting still remove the appropriate nodes.
+every slot is proven safe, the compiler uses that element as the row.
+Literal rows and rows whose bindings fold to constants also qualify.
+These rows need no reactive scope, wrapper object or single-node array.
+The window keeps the keys and sizes separately and leaves the DOM free of
+framework metadata. Filtering preserves source order, so the generated
+update can leave surviving elements in place. It creates all incoming
+elements before removing any old ones. The containing host owns the rows
+on unmount.
 
 An immediate expression such as `${setup(item().id)}` might register
 cleanup even if it needs no watch. Such rows keep their owner, as do

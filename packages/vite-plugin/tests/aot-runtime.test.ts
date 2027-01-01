@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it, vi } from 'vite-plus/test';
 import { each, hydrate, list, mount, state, when } from '@purityjs/core';
-import { fixedEach, stableEach, virtualEach } from '@purityjs/core/virtual';
+import { elementEach, fixedEach, stableEach, virtualEach } from '@purityjs/core/virtual';
 import { addDisposer, compute } from '@purityjs/signals';
 import {
   enterHydration,
@@ -82,6 +82,7 @@ describe('AOT output runs correctly under jsdom', () => {
       '__purity_window__',
       '__purity_fixed__',
       '__purity_stable__',
+      '__purity_element__',
       'compute',
       'each',
       'virtualEach',
@@ -104,6 +105,7 @@ describe('AOT output runs correctly under jsdom', () => {
         virtualEach,
         fixedEach,
         stableEach,
+        elementEach,
         compute,
         each,
         virtualEach,
@@ -142,7 +144,7 @@ describe('AOT output runs correctly under jsdom', () => {
         'title=${() => item().label}>' + (clone ? '<span>' + contents + '</span>' : contents),
       ).replace('stage: state(1)', 'label: `<b>${id}</b>`, flag: id === 1, empty: null');
       const code = windowCompiler.transform(source, 'app.ts')!.code;
-      expect(code).toContain('__purity_slide__,3)');
+      expect(code).toContain('__purity_elements__)');
       expect(code).not.toContain('__purity_watch__');
       const { make } = evalAot(source, windowCompiler);
       const expose = vi.fn();
@@ -285,7 +287,7 @@ describe('AOT output runs correctly under jsdom', () => {
       ' data-id=${() => String(item().id)}',
       '',
     );
-    expect(windowCompiler.transform(source, 'app.ts')!.code).toContain('__purity_slide__,3)');
+    expect(windowCompiler.transform(source, 'app.ts')!.code).toContain('__purity_elements__)');
     const { make } = evalAot(source, windowCompiler);
     const expose = vi.fn(),
       host = document.createElement('main');
@@ -311,7 +313,7 @@ describe('AOT output runs correctly under jsdom', () => {
 
   it('rolls back an interrupted display-only mount and can render again', () => {
     const source = stableSource('>${() => item().id}');
-    expect(windowCompiler.transform(source, 'app.ts')!.code).toContain('__purity_slide__,3)');
+    expect(windowCompiler.transform(source, 'app.ts')!.code).toContain('__purity_elements__)');
     const { make } = evalAot(source, windowCompiler);
     const host = document.createElement('main');
     const create = document.createTextNode.bind(document);

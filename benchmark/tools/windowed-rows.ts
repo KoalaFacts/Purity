@@ -42,7 +42,7 @@ async function bundle(mode: Mode | 'inferred', stylesheet = false) {
         enforce: 'post',
         transform(code, id) {
           if (mode === 'inferred' && normalizePath(id) === input) {
-            assert.match(code, /\bstableEach\b/);
+            assert.match(code, /\belementEach\b/);
             inferred = true;
             // Count real key calls only after the compiler has proved purity.
             // The timing fixture stays uninstrumented.

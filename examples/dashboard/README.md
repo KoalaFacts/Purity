@@ -97,7 +97,6 @@ building the packages to check all 26 mounted records at every step.
 | Spacer rectangle reads, ten steps              |                    40 |           20 |                 20 |
 | Row additions to observation sets, ten steps   |                   260 |            0 |                  0 |
 | Row observe / unobserve calls, ten steps       |               10 / 10 |      10 / 10 |              0 / 0 |
-| Orders and shared runtime, gzip bytes          |                13,561 |       13,357 |             12,494 |
 
 The inferred window still observes each entering row and checks the
 trailing spacer against the scroll offset. The counts exclude scrollport
@@ -107,7 +106,7 @@ attribute writes alone took the inferred build to 13,442 B. The window
 changes took it to 13,424 B at `78e1a28`, then 13,402 B at `0e1152b`.
 The first single-row update took it to 13,645 B at `8059cea` and the ring
 buffer brought it to 13,525 B at `7dd4fc2`. Direct record reads and shared
-watch code bring it 45 B below the pre-slide size. The explicit control
+watch code brought it to 13,357 B at `24d8bc9`. The explicit control
 adds `data-purity-row-height="60"` to the table body.
 
 When three filters replaced all 18 rows before one animation frame,
@@ -122,8 +121,8 @@ For SV2-008 and SV2-015, ten one-row moves across the middle of the
 counts retained row updates, down from 25 to zero per step. Across 55
 forward and reverse steps, each array now receives one indexed write per
 step, down from 26 at `8059cea`. One row adapter serves all 55 updates.
-The ring index preserves logical order through measurement. A general
-diff or disposal restores physical order once.
+The ring index preserves logical order through measurement. Scoped rows
+restore physical order once before a general diff or disposal.
 
 Run `node benchmark/tools/window-allocations.ts` to count work in the
 generated 10,000-row fixture. Its display rows read only frozen IDs.
@@ -136,25 +135,29 @@ The explicit fixed window exercises the same counters as a positive control.
 | Ten one-row moves             |                      10 |              0 |                          10 |                  0 |
 | Unmount                       |                       0 |              0 |                          26 |                  0 |
 
-The old keyed entry doubled as the row scope. It had no registered
-disposer, so a scope release called a shared function with no callbacks
-to run. The new entry keeps the nodes and DOM order without entering a
-reactive scope. Both builds created zero row signals, position accessors,
-interpolation getters and watches. At `062e925` the fixture still created
-18 watches on mount and 10 over ten moves.
+At `e26461c`, each display row still used a wrapper and a single-node array.
+The compiler now stores each DOM element directly. The fixture creates
+18 rows at mount, 18 after a clear, 26 on a jump, 10 while sliding and
+two each on filter and restore. Across those 76 committed rows, wrappers
+and single-node arrays both fell from 76 to zero. The fixed control still
+creates 76 of each. A slide retains 25 of 26 elements and each filter
+change retains 24. These counts exclude temporary window-level storage.
 
-Compared with `24d8bc9`, production fixture JS fell from 7,582 to 7,579
-bytes gzip and stayed at 6,933 bytes Brotli. Orders and its shared runtime
-went from 13,357 to 13,350 bytes gzip. Orders keeps row scopes for the
-reactive position in `aria-rowindex` and the nested shipment stage signal.
+| Production JavaScript against `e26461c` | gzip before | gzip now | Brotli before | Brotli now |
+| --------------------------------------- | ----------: | -------: | ------------: | ---------: |
+| Frozen ID fixture                       |     7,579 B |  5,887 B |       6,933 B |    5,365 B |
+| Orders and shared runtime               |    13,350 B | 13,450 B |      12,025 B |   12,124 B |
 
-Run `node benchmark/tools/window-scroll.ts --before 24d8bc9` separately.
-The control uses the historical window and slide helper with scoped rows.
+Orders keeps row scopes for the reactive position in `aria-rowindex` and
+the nested shipment stage signal. Its two scripts grew by 100 B gzip.
+Only the display fixture can omit the general row reconciler.
+
+Run `node benchmark/tools/window-scroll.ts --before e26461c` separately.
 Each mode warms up for ten steps before each of six rotating rounds of 24
 steps. In one Chromium 159 run the median native event to DOM update was
-0.515 ms before, 0.480 ms inferred and 0.605 ms fixed. From the scroll
+0.255 ms before, 0.250 ms inferred and 0.330 ms fixed. From the scroll
 position write all three took about 17 ms before paint. Median task time
-per step including the harness was 4.062 ms before and 3.552 ms inferred.
+per step including the harness was 2.010 ms before and 2.180 ms inferred.
 These timings do not establish an overall scrolling speedup.
 
 The following Chromium 159 production comparison at `bef18d3` kept the same

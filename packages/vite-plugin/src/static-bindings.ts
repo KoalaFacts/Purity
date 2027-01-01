@@ -154,7 +154,8 @@ export function displayReads(
   standardString: boolean,
 ): DisplayRead[] | undefined {
   // A proven table row keeps the compiler's original parsed prototype.
-  if (!standardString || !fields.size || !expressions.length) return;
+  // An empty result also proves a literal or fully folded single root.
+  if (!standardString || (expressions.length && !fields.size)) return;
   const { children } = condenseWhitespace(tree) as FragmentNode;
   const [root] = children;
   if (children.length !== 1 || root.type !== 'element' || !ordinary(root, true)) return;

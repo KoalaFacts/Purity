@@ -9,7 +9,17 @@ import type {} from './fixtures/inferred-rows.ts';
 
 declare global {
   interface Window {
-    rowCosts: { signals: number; positions: number; getters: number; watches: number };
+    rowCosts: {
+      signals: number;
+      positions: number;
+      getters: number;
+      watches: number;
+      scopes: number;
+      pushes: number;
+      registrations: number;
+      releases: number;
+      cleanups: number;
+    };
   }
 }
 
@@ -36,22 +46,46 @@ async function bundle(fixed: boolean) {
               'data-purity-window',
               'data-purity-window data-purity-row-height="32"',
             );
-          // Records are objects. The window revision is numeric. Only a
-          // keyed row owner has an order field, so count its effects before
-          // the eager run pushes another scope. Exclude the window itself.
-          if (file.endsWith('/signals/src/signals.ts'))
-            return (
-              "import { getCurrentContext } from './scope.ts';\n" +
-              code
-                .replace(
-                  /function itemSignalInternal[^\n]+\{/,
-                  '$& if(typeof initial==="object") window.rowCosts.signals++;',
-                )
-                .replace(
-                  /function watchEffectInternal[^\n]+\{/,
-                  '$& if(getCurrentContext()?._o!==undefined) window.rowCosts.watches++;',
-                )
+          // Mark the row construction boundary independently of pushContext.
+          // A watch leaked to the surrounding window would still be counted.
+          if (file.endsWith('/core/src/virtual.ts'))
+            return code.replace(
+              /const entry = ops\b[^;]+;/,
+              'window.creatingRow = true; $& window.creatingRow = false;',
             );
+          if (file.endsWith('/core/src/control/keys.ts'))
+            return code.replace(/function createRow[^\n]+\{/, '$& window.rowCosts.scopes++;');
+          if (file.endsWith('/signals/src/scope.ts'))
+            return code
+              .replace(
+                /function pushContext[^\n]+\{/,
+                '$& if(ctx._o!==undefined) window.rowCosts.pushes++;',
+              )
+              .replace(
+                /function registerCleanup[^\n]+\{/,
+                '$& if(window.creatingRow) window.rowCosts.registrations++;',
+              );
+          // Records are objects. The window revision is numeric. Only keyed
+          // row owners have an order field. A shared release call can run
+          // without invoking any registered callbacks.
+          if (file.endsWith('/signals/src/signals.ts'))
+            return code
+              .replace(
+                /function itemSignalInternal[^\n]+\{/,
+                '$& if(typeof initial==="object") window.rowCosts.signals++;',
+              )
+              .replace(
+                /function watchEffectInternal[^\n]+\{/,
+                '$& if(window.creatingRow) window.rowCosts.watches++;',
+              )
+              .replace(
+                /function disposeScope[^\n]+\{/,
+                '$& if(scope._o!==undefined) window.rowCosts.releases++;',
+              )
+              .replace(
+                'disposers[i]();',
+                'if(scope._o!==undefined) window.rowCosts.cleanups++; $&',
+              );
           if (file.endsWith('/core/src/control/position.ts'))
             return code.replace(/function rowPosition[^\n]+\{/, '$& window.rowCosts.positions++;');
         },
@@ -72,7 +106,7 @@ async function bundle(fixed: boolean) {
   const [chunk] = result.output;
   assert(result.output.length === 1 && chunk.type === 'chunk');
   // Instrument the fixture's two getter literals after minification. Counting
-  // earlier can prevent inlining. The fixed control verifies all four probes.
+  // earlier can prevent inlining. The fixed control verifies each probe.
   return chunk.code.replace(
     /\(\)\s*=>\s*(?:String\([\w$]+(?:\(\))?\.id\)|[\w$]+(?:\(\))?\.id\b)/g,
     '(window.rowCosts.getters++, $&)',
@@ -87,7 +121,18 @@ try {
     page.on('pageerror', (error) => errors.push(error));
     await page.addScriptTag({ content: await bundle(fixed), type: 'module' });
     const counts = await page.evaluate(async () => {
-      const reset = () => (window.rowCosts = { signals: 0, positions: 0, getters: 0, watches: 0 });
+      const reset = () =>
+        (window.rowCosts = {
+          signals: 0,
+          positions: 0,
+          getters: 0,
+          watches: 0,
+          scopes: 0,
+          pushes: 0,
+          registrations: 0,
+          releases: 0,
+          cleanups: 0,
+        });
       const settle = async () => {
         for (let i = 0; i < 3; i++) await new Promise(requestAnimationFrame);
       };
@@ -108,7 +153,7 @@ try {
         return rows;
       };
       read(0, 18);
-      reset();
+      const jump = reset();
       port.scrollTop = 5000 * 32;
       await settle();
       let previous = read(4992, 26);
@@ -121,21 +166,30 @@ try {
           throw Error('Expected one entering row');
         previous = rows;
       }
-      reset();
+      const unmount = reset();
       app.unmount();
-      return { mount, slides };
+      if (port.isConnected || previous.some((row) => row.isConnected))
+        throw Error('Window still mounted');
+      return { mount, jump, slides, unmount };
     });
     await page.close();
     assert.deepEqual(errors, []);
     console.log({ fixed, ...counts });
-    const expected = (rows: number) => ({
+    const expected = (rows: number, released: number) => ({
       signals: rows,
       positions: rows,
       getters: rows * 2,
       watches: rows,
+      scopes: rows,
+      pushes: rows,
+      registrations: rows,
+      releases: released,
+      cleanups: released,
     });
-    assert.deepEqual(counts.mount, expected(fixed ? 18 : 0));
-    assert.deepEqual(counts.slides, expected(fixed ? 10 : 0));
+    assert.deepEqual(counts.mount, expected(fixed ? 18 : 0, 0));
+    assert.deepEqual(counts.jump, expected(fixed ? 26 : 0, fixed ? 18 : 0));
+    assert.deepEqual(counts.slides, expected(fixed ? 10 : 0, fixed ? 10 : 0));
+    assert.deepEqual(counts.unmount, expected(0, fixed ? 26 : 0));
   }
 } finally {
   await browser.close();

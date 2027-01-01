@@ -123,35 +123,39 @@ counts retained row updates, down from 25 to zero per step. Across 55
 forward and reverse steps, each array now receives one indexed write per
 step, down from 26 at `8059cea`. One row adapter serves all 55 updates.
 The ring index preserves logical order through measurement. A general
-diff or disposal restores physical order once. New DOM and reactive
-scopes still belong to the entering row.
+diff or disposal restores physical order once.
 
-Run `node benchmark/tools/window-allocations.ts` to count constructor calls
-and getter creation in the generated 10,000-row fixture. The explicit fixed
-window exercises the same counters as a positive control.
+Run `node benchmark/tools/window-allocations.ts` to count work in the
+generated 10,000-row fixture. Its display rows read only frozen IDs.
+The explicit fixed window exercises the same counters as a positive control.
 
-| Chromium 159, inferred window | Row signals | Position accessors | Interpolation getters | Row watches |
-| ----------------------------- | ----------: | -----------------: | --------------------: | ----------: |
-| Mount 18 rows at `062e925`    |           0 |                  0 |                     0 |          18 |
-| Mount 18 rows now             |           0 |                  0 |                     0 |           0 |
-| Ten steps at `062e925`        |           0 |                  0 |                     0 |          10 |
-| Ten steps now                 |           0 |                  0 |                     0 |           0 |
+| Chromium 159, inferred window | Row scopes at `24d8bc9` | Row scopes now | Scope releases at `24d8bc9` | Scope releases now |
+| ----------------------------- | ----------------------: | -------------: | --------------------------: | -----------------: |
+| Mount 18 rows                 |                      18 |              0 |                           0 |                  0 |
+| Jump to the middle            |                      26 |              0 |                          18 |                  0 |
+| Ten one-row moves             |                      10 |              0 |                          10 |                  0 |
+| Unmount                       |                       0 |              0 |                          26 |                  0 |
 
-The fixture displays only IDs from frozen records. Its production JS fell
-from 8,036 to 7,582 bytes gzip and from 7,359 to 6,933 bytes Brotli.
-Each entering row still owns its DOM and scope. The Orders desk reads a
-reactive position for `aria-rowindex` and a nested shipment stage signal,
-so its rows keep their watch. Orders and its shared runtime still total
-13,357 bytes gzip across the two chunks.
+The old keyed entry doubled as the row scope. It had no registered
+disposer, so a scope release called a shared function with no callbacks
+to run. The new entry keeps the nodes and DOM order without entering a
+reactive scope. Both builds created zero row signals, position accessors,
+interpolation getters and watches. At `062e925` the fixture still created
+18 watches on mount and 10 over ten moves.
 
-Run `node benchmark/tools/window-scroll.ts --before 062e925` separately.
-The control reproduces the watched row with the historical window and
-slide helper. Each mode warms up for ten steps before each of six rotating
-rounds of 24 steps. In one Chromium 159 run the median native event to DOM
-update was 0.445 ms before, 0.395 ms inferred and 0.550 ms fixed. From the
-scroll position write all three took about 17 ms before paint. Median task
-time per step including the harness was 2.969 ms before and 3.031 ms
-inferred. These timings do not establish an overall scrolling speedup.
+Compared with `24d8bc9`, production fixture JS fell from 7,582 to 7,579
+bytes gzip and stayed at 6,933 bytes Brotli. Orders and its shared runtime
+went from 13,357 to 13,350 bytes gzip. Orders keeps row scopes for the
+reactive position in `aria-rowindex` and the nested shipment stage signal.
+
+Run `node benchmark/tools/window-scroll.ts --before 24d8bc9` separately.
+The control uses the historical window and slide helper with scoped rows.
+Each mode warms up for ten steps before each of six rotating rounds of 24
+steps. In one Chromium 159 run the median native event to DOM update was
+0.515 ms before, 0.480 ms inferred and 0.605 ms fixed. From the scroll
+position write all three took about 17 ms before paint. Median task time
+per step including the harness was 4.062 ms before and 3.552 ms inferred.
+These timings do not establish an overall scrolling speedup.
 
 The following Chromium 159 production comparison at `bef18d3` kept the same
 desk and search code and swapped only the generated window renderer. At

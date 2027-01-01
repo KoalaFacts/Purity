@@ -285,7 +285,8 @@ export interface WindowHost {
   visible?: number | string | { expression: string };
   infer?: (row: ElementNode) => Pick<WindowHost, 'height' | 'visible'> | undefined;
   stable?: boolean;
-  direct?: 1 | 2;
+  /** Direct record, with position, or a display-only row without an owner. */
+  direct?: 1 | 2 | 3;
 }
 
 export function keyedSelections(

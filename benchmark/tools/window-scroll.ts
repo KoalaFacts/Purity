@@ -1,5 +1,5 @@
 // SV2-008, SV2-015. Run node benchmark/tools/window-scroll.ts --before <commit>
-// after package builds. Pair older virtual.ts with its three-argument factory.
+// after package builds. Pair each virtual.ts with its matching slide helper.
 // Report timings separately from the instrumented windowed-rows.ts checks.
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
@@ -16,16 +16,18 @@ const {
 const input = normalizePath(resolve(import.meta.dirname, 'fixtures/inferred-rows.ts'));
 const runtime = 'packages/core/src/virtual.ts';
 
+function historical(revision: string, path: string) {
+  assert.match(revision, /^[\da-f]{7,40}$/i);
+  return execFileSync('git', ['show', revision + ':' + path], {
+    cwd: import.meta.dirname,
+    encoding: 'utf8',
+  });
+}
+
 async function bundle(fixed: boolean, revision?: string) {
-  if (revision) assert.match(revision, /^[\da-f]{7,40}$/i);
   let loaded = false;
   let compiled = false;
-  const source =
-    revision &&
-    execFileSync('git', ['show', revision + ':' + runtime], {
-      cwd: import.meta.dirname,
-      encoding: 'utf8',
-    });
+  const source = revision && historical(revision, runtime);
   const result = await build({
     configFile: false,
     envDir: false,
@@ -61,7 +63,23 @@ async function bundle(fixed: boolean, revision?: string) {
           if (!fixed) {
             const arg = /,\s*__purity_slide__\)/;
             assert.match(code, arg);
-            if (source && !source.includes('WindowSlide')) return code.replace(arg, ')');
+            if (!revision) return;
+            if (!source?.includes('WindowSlide')) return code.replace(arg, ')');
+            // Read only the emitted function literal. Keep the current compiler
+            // for the rest of the fixture and never import the historical plugin.
+            const file = historical(revision, 'packages/vite-plugin/src/window-slide.ts');
+            const template = /return `(function \$\{name\}\([^`]+)`;/.exec(file);
+            assert(template, 'Unsupported historical slide template');
+            const name = '__purity_slide__';
+            const helper = this.parse(code, { lang: 'ts' }).body.find(
+              (n) => n.type === 'FunctionDeclaration' && n.id?.name === name,
+            );
+            assert(helper, 'Missing compiled slide helper');
+            return (
+              code.slice(0, helper.start) +
+              template[1].replace('${name}', name) +
+              code.slice(helper.end)
+            );
           }
         },
       },

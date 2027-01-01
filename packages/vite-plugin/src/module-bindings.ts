@@ -402,7 +402,7 @@ export function analyzeBindings(
       !shadowed('html', body.start)
     );
   }
-  const slotKinds = new Map<number, 'text' | 'fragment' | false>();
+  const slotKinds = new Map<number, 'text' | 'fragment' | boolean>();
   if (text) {
     for (const slot of slots) {
       if (shadowed('html', slot.start)) continue;
@@ -411,6 +411,13 @@ export function analyzeBindings(
         slotKinds.set(slot.start, 'fragment');
       else if (isChild(slot)) slotKinds.set(slot.start, false);
       else if (scalar(slot)) slotKinds.set(slot.start, 'text');
+      else if (!dynamic && slot.type === 'Identifier') {
+        // Escapes can change what a signal returns, but the local const
+        // still holds the original accessor. Keep general DOM replacement.
+        const init = initializer(slot.name, slot.start);
+        const factory = init && importedCall(init);
+        if (factory === 'state' || factory === 'compute') slotKinds.set(slot.start, true);
+      }
     }
   }
   return {

@@ -21,6 +21,20 @@ function scalar(code: string) {
 }
 
 describe('SV2-012 / SV2-015 scalar accessors in client text slots', () => {
+  it('recognizes callable state in a cloned template without assuming a text result', () => {
+    const nested = 'html`<main><span>${count}</span></main>`';
+    const code = transform(local + 'publish(count);' + nested);
+    general(code);
+    expect(code).not.toContain('typeof _xv');
+    for (const body of [
+      'let count = state(0); count = 3;' + nested,
+      'function render(state) {' + local + 'return ' + nested + '}',
+      local + 'function render(count) {return ' + nested + '}',
+      local + 'eval(code);' + nested,
+    ])
+      expect(transform(body)).toContain('typeof _xv');
+  });
+
   it.each([
     'const count = () => read() + 1;',
     'const read = () => input() ? "on" : null; const alias = read; const count = alias;',

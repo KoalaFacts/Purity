@@ -466,8 +466,11 @@ duplicate check.
 When the inferred window moves by one row without changing its length or
 source, the compiler emits a shared helper for that module. It reads the
 entering key, creates one row and disposes the outgoing row. The overlapping
-rows keep their DOM, source positions and subscriptions. Source changes,
-range resizing and larger jumps go through normal keyed reconciliation.
+rows keep their DOM, source positions and subscriptions. The helper overwrites
+one slot each in the row and key arrays and advances a shared ring index.
+Measurement follows DOM order across the wrap. Source changes, range resizing
+and larger jumps restore that order before normal keyed reconciliation.
+Each new row still gets its own DOM and reactive scope.
 Explicit height hints alone do not prove that keys are safe to skip.
 
 For the initial range, give the row a single inline `height:32px` or use a

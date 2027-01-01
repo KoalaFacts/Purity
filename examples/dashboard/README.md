@@ -97,7 +97,7 @@ building the packages to check all 26 mounted records at every step.
 | Spacer rectangle reads, ten steps              |                    40 |           20 |                 20 |
 | Row additions to observation sets, ten steps   |                   260 |            0 |                  0 |
 | Row observe / unobserve calls, ten steps       |               10 / 10 |      10 / 10 |              0 / 0 |
-| Orders and shared runtime, gzip bytes          |                13,561 |       13,645 |             12,654 |
+| Orders and shared runtime, gzip bytes          |                13,561 |       13,525 |             12,465 |
 
 The inferred window still observes each entering row and checks the
 trailing spacer against the scroll offset. The counts exclude scrollport
@@ -105,7 +105,7 @@ reads and do not measure elapsed time. Production sizes sum the two
 individually gzipped scripts at level 9. Sharing repeated ordinary AOT
 attribute writes alone took the inferred build to 13,442 B. The window
 changes took it to 13,424 B at `78e1a28`, then 13,402 B at `0e1152b`.
-The single-row update adds 243 B to that inferred build.
+The first single-row update took it to 13,645 B at `8059cea`.
 
 When three filters replaced all 18 rows before one animation frame,
 observation calls dropped from 54 to 18 and removals from 54 to 18
@@ -116,19 +116,22 @@ window correctly shrank to 17 rows and returned to 18 after restoration.
 For SV2-008 and SV2-015, ten one-row moves across the middle of the
 10,000-row fixture read 10 keys, down from 260 at `0e1152b`. Each step kept
 25 of 26 DOM nodes. The focused `virtual-position.test.ts` check also
-counts retained row updates, down from 25 to zero per step. The two
-ordered arrays still shift references. The compiler skips the per-row
-work, and the next general diff restores its order numbers once.
+counts retained row updates, down from 25 to zero per step. Across 55
+forward and reverse steps, each array now receives one indexed write per
+step, down from 26 at `8059cea`. One row adapter serves all 55 updates.
+The ring index preserves logical order through measurement. A general
+diff or disposal restores physical order once. New DOM and reactive
+scopes still belong to the entering row.
 
-Run `node benchmark/tools/window-scroll.ts --before 0e1152b` separately.
-The control loads the previous `virtual.ts` and omits the new compiler
-argument. Each mode warms up for ten steps before each of six rotating
-rounds of 24 steps. In one isolated Chromium 159 run, median native event
-to DOM update was 0.640 ms before, 0.585 ms inferred and 0.625 ms fixed.
-From the scroll position write, all three took about 17 ms before paint.
-Median task time per step, including the harness, rose from 4.365 to
-4.902 ms for inferred rows. These timings do not establish an overall
-scrolling speedup.
+Run `node benchmark/tools/window-scroll.ts --before 8059cea` separately.
+The control pairs the historical `virtual.ts` with its generated slide
+helper. All modes use the current template compiler. Each mode warms up
+for ten steps before each of six rotating rounds of 24 steps. In one
+Chromium 159 run the median native event to DOM update was 0.545 ms
+before, 0.505 ms inferred and 0.570 ms fixed. From the scroll position
+write, all three took about 17 ms before paint. Median task time per
+step including the harness was 3.574 ms before and 3.583 ms inferred.
+These timings do not establish an overall scrolling speedup.
 
 The following Chromium 159 production comparison at `bef18d3` kept the same
 desk and search code and swapped only the generated window renderer. At

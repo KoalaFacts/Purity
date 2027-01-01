@@ -37,17 +37,32 @@ describe('compiler linkage metadata', () => {
     } as const;
     const { code, helpers } = generateLinked(ast, options);
     expect(code.match(/function _attr\(/g)).toHaveLength(1);
-    expect(code.match(/=_attr\(/g)).toHaveLength(3);
+    // The three ordinary bindings activate the writer. The boolean
+    // getter reuses it, while the URL and property keep separate checks.
+    expect(code.match(/=_attr\(/g)).toHaveLength(4);
+    expect(code).toContain('"hidden",!!');
     expect(helpers).toEqual(new Set(['url']));
     const check = vi.fn(() => 'checked');
     const render = new Function('__purity_url__', `return ${code}`)(check);
+    let hidden: unknown = 'yes';
+    let update!: () => void;
     const el = render(
-      [() => 't', () => 2, () => true, () => 'raw', () => true, () => 7, 'once', 'link'],
-      immediate,
+      [() => 't', () => 2, () => true, () => 'raw', () => hidden, () => 7, 'once', 'link'],
+      (effect: () => void) => {
+        update = effect;
+        update();
+      },
     );
     expect(check).toHaveBeenCalledWith('raw');
     expect(el.getAttribute('href')).toBe('checked');
     expect(el.hidden).toBe(true);
+    const set = vi.spyOn(el, 'setAttribute');
+    hidden = 1;
+    update();
+    expect(set).not.toHaveBeenCalled();
+    hidden = 0;
+    update();
+    expect(el.hidden).toBe(false);
     expect(el.value).toBe(7);
     expect(el.getAttribute('data-init')).toBe('once');
     expect(el.getAttribute('role')).toBe('link');

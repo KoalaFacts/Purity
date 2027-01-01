@@ -21,38 +21,45 @@ for (const fw of frameworks) {
 }
 
 const production = productionConfig();
-export default defineConfig(({ command }) => ({
-  base: '/Purity/',
-  plugins: [
-    {
-      name: 'solid-comparator',
-      apply: 'build',
-      buildStart() {
-        this.emitFile({
-          type: 'asset',
-          fileName: 'solid-target.json',
-          source: JSON.stringify(verifySolidTarget(), null, 2),
-        });
+export default defineConfig(({ command }) => {
+  let buildSettings: object;
+  return {
+    base: '/Purity/',
+    plugins: [
+      {
+        name: 'solid-comparator',
+        apply: 'build',
+        configResolved({ mode, isProduction, build }) {
+          const { minify, target, modulePreload } = build;
+          buildSettings = { mode, isProduction, minify, target, modulePreload };
+        },
+        buildStart() {
+          this.emitFile({
+            type: 'asset',
+            fileName: 'solid-target.json',
+            source: JSON.stringify({ ...verifySolidTarget(), build: buildSettings }, null, 2),
+          });
+        },
       },
+      purity(),
+      svelte({ compilerOptions: { runes: true } }),
+      // Solid and React both use .tsx. Each JSX plugin is scoped to its own app
+      // directory so the two JSX transforms never see the same file.
+      solid({ extensions: ['.tsx'], exclude: ['**/apps/react/**'] }),
+      react({ include: /apps[\\/]react[\\/].*\.tsx$/ }),
+      vue(),
+    ],
+    resolve: command === 'serve' ? { alias: workspaceAliases() } : production.resolve,
+    build: {
+      target: production.build.target,
+      modulePreload: production.build.modulePreload,
+      outDir: 'dist',
+      // Sourcemaps so tools/analyze.ts can map minified frames in the
+      // .cpuprofile back to source files. Set PROFILE_MINIFY=0 to also
+      // disable minification when you need to read raw identifier names.
+      sourcemap: true,
+      minify: process.env.PROFILE_MINIFY === '0' ? false : production.build.minify,
+      rolldownOptions: { input: inputs },
     },
-    purity(),
-    svelte({ compilerOptions: { runes: true } }),
-    // Solid and React both use .tsx. Each JSX plugin is scoped to its own app
-    // directory so the two JSX transforms never see the same file.
-    solid({ extensions: ['.tsx'], exclude: ['**/apps/react/**'] }),
-    react({ include: /apps[\\/]react[\\/].*\.tsx$/ }),
-    vue(),
-  ],
-  resolve: command === 'serve' ? { alias: workspaceAliases() } : production.resolve,
-  build: {
-    target: production.build.target,
-    modulePreload: production.build.modulePreload,
-    outDir: 'dist',
-    // Sourcemaps so tools/analyze.ts can map minified frames in the
-    // .cpuprofile back to source files. Set PROFILE_MINIFY=0 to also
-    // disable minification when you need to read raw identifier names.
-    sourcemap: true,
-    minify: process.env.PROFILE_MINIFY === '0' ? false : production.build.minify,
-    rolldownOptions: { input: inputs },
-  },
-}));
+  };
+});

@@ -21,7 +21,7 @@ export function productionConfig() {
     build: {
       write: false as const,
       target: settings.target,
-      minify: settings.minify,
+      minify: settings.minify ? ('oxc' as const) : false,
       sourcemap: false,
       modulePreload: false,
     },

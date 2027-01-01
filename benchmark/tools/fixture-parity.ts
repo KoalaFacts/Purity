@@ -62,6 +62,14 @@ export async function checkFixtureParity(
   output?: string,
 ) {
   assert.equal(pages.length, 2);
+  for (const page of pages) {
+    const missing = await page
+      .locator('link[rel="stylesheet"]')
+      .evaluateAll((links) =>
+        (links as HTMLLinkElement[]).filter((link) => !link.sheet).map((link) => link.href),
+      );
+    assert.deepEqual(missing, [], 'Benchmark stylesheets must load before measuring layout');
+  }
   const actions =
     scene === 'index'
       ? [

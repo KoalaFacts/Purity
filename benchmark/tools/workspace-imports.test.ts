@@ -72,4 +72,5 @@ test('public source aliases match exact exported paths and exclude test helpers'
     true,
   );
   expect(() => workspaceAliases('@purityjs/core/private')).toThrow(/Missing workspace/);
+  expect(() => workspaceAliases('@purity-test/core/helpers')).toThrow(/Missing workspace/);
 });

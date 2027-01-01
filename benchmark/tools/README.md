@@ -13,20 +13,20 @@ to check both built counters in Chromium. See the
 
 ## Prereqs
 
-The vite preview must be running on port 4173:
+For tools that use a preview on port 4173, start from the repository root
+with Node 24 and the root lock installed.
 
 ```bash
-cd benchmark
-npm run build       # uses development condition → no rebuild of @purityjs/core needed
-npm run preview &   # likewise
+npm run build:packages
+npm run build -w benchmark
+npm run preview -w benchmark -- --port 4173
 ```
 
-`npm run build` and `npm run preview` set `NODE_OPTIONS='--conditions=development'`,
-and `benchmark/vite.config.ts` aliases the `@purityjs/core` entries to their
-source files, so edits to core runtime source flow through one bench build. The
-Vite plugin loads `@purityjs/compiler` in Node, where its `development`
-condition resolves to `dist` (see `packages/compiler/package.json`), so after editing
-`packages/compiler/src/codegen.ts` run `npm run build -w @purityjs/compiler` first.
+Production builds consume the built package exports. Rebuild the affected
+packages and the benchmark after source changes. Only the development server
+uses local source aliases. Preview serves the existing output. An unminified
+`PROFILE_MINIFY=0` build is useful for profiling. Rebuild without that option
+before collecting production comparisons.
 
 Set `CHROMIUM_PATH` to use a system Chrome/Chromium instead of Playwright's
 bundled browser. `run-bench.ts`, `tools/profile.ts`, `tools/sanity.ts` and
@@ -45,7 +45,7 @@ node tools/profile.ts <framework> <scenario>
 node tools/analyze.ts <profile-dir>
 ```
 
-(Node 22+ runs `.ts` files natively — no bundler step.)
+Run these commands from `benchmark` using Node 24.
 
 Frameworks: `purity | solid | svelte | vue`
 Scenarios: `create | append | replace | update | swap | clear-after-create`

@@ -3,6 +3,7 @@ import { createHash } from 'node:crypto';
 import { readFileSync, realpathSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { resolve, sep } from 'node:path';
+import { productionConfig } from '../bundle-size/production.ts';
 
 type Identity = { version: string; integrity: string };
 const hash = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex');
@@ -53,11 +54,24 @@ export function verifySolidTarget(root = resolve(import.meta.dirname, '../..')) 
   };
 }
 
-export function verifySolidBuild() {
-  const target = verifySolidTarget();
-  const built = JSON.parse(
+export function verifySolidBuild(
+  built: unknown = JSON.parse(
     readFileSync(resolve(import.meta.dirname, '../dist/solid-target.json'), 'utf8'),
+  ),
+) {
+  const target = verifySolidTarget();
+  const {
+    mode,
+    build: { minify, target: jsTarget, modulePreload },
+  } = productionConfig();
+  const expected = {
+    ...target,
+    build: { mode, isProduction: true, minify, target: jsTarget, modulePreload },
+  };
+  assert.deepEqual(
+    built,
+    expected,
+    'Rebuild the benchmark with the current lock and production settings',
   );
-  assert.deepEqual(built, target, 'Rebuild the benchmark with the current lock');
-  return target;
+  return expected;
 }

@@ -37,7 +37,7 @@ import { keyedSelections, type KeyedList, type KeyedRow, type WindowHost } from 
 import { analyzeBindings, type FilterMode, type ModuleBindings } from './module-bindings.ts';
 import { bindingTarget, displayReads, foldStaticBindings, getterKind } from './static-bindings.ts';
 import { readWindowStyles, rowStride, windowCapacity, type WindowStyles } from './window-styles.ts';
-import { windowSlide } from './window-slide.ts';
+import { elementWindow, windowSlide } from './window-slide.ts';
 import { windowInstance } from './window-instance.ts';
 
 import {
@@ -1350,6 +1350,7 @@ interface CompileContext {
   windowed?: boolean;
   fixedWindow?: boolean;
   stableWindow?: boolean;
+  elementWindow?: boolean;
   // A CSR template needs watch only when its generated factory references it.
   needsWatch: boolean;
   helpers: Set<ClientHelper>;
@@ -1886,11 +1887,18 @@ function renderNode(
         visible = `globalThis.Math.ceil(${value}.match(/^(\\d+(?:\\.\\d+)?)px$/)?.[1]/${node.height})`;
       } else if (typeof visible === 'object') visible = visible.expression;
       if (node.stable) {
+        const args = `${node.height}${host || ',void 0'},${visible ?? 'void 0'}`;
+        if (node.direct === 3) {
+          const update = `${ctx.prefix}_elements__`;
+          if (!ctx.elementWindow) ctx.hoists.push(elementWindow(update));
+          ctx.elementWindow = true;
+          return `${ctx.prefix}_element__(${args},${update})`;
+        }
         const slide = `${ctx.prefix}_slide__`;
         if (!ctx.stableWindow) ctx.hoists.push(windowSlide(slide));
         ctx.stableWindow = true;
         const mode = node.direct ? `,${node.direct}` : '';
-        return `${ctx.prefix}_stable__(${node.height}${host || ',void 0'},${visible ?? 'void 0'},${slide}${mode})`;
+        return `${ctx.prefix}_stable__(${args},${slide}${mode})`;
       }
       ctx.fixedWindow = true;
       const args = visible ? `${host || ',void 0'},${visible}` : host;
@@ -2306,6 +2314,7 @@ function compileTemplates(
   if (ctx.windowed) windows.push(`virtualEach as ${prefix}_window__`);
   if (ctx.fixedWindow) windows.push(`fixedEach as ${prefix}_fixed__`);
   if (ctx.stableWindow) windows.push(`stableEach as ${prefix}_stable__`);
+  if (ctx.elementWindow) windows.push(`elementEach as ${prefix}_element__`);
   const windowImport = windows.length
     ? `import { ${windows.join(', ')} } from '@purityjs/core/virtual';\n`
     : '';

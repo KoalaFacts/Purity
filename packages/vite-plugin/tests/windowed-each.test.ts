@@ -115,7 +115,7 @@ describe('windowed each', () => {
       ['(item, _, position)', 'item().id + position()', 2],
     ] as const) {
       const code = compile(direct.replace('item =>', params + ' =>').replace('item().id', read));
-      expect(code).toContain(`__purity_slide__,${mode})`);
+      expect(code).toContain(mode === 3 ? '__purity_elements__)' : `__purity_slide__,${mode})`);
       expect(code).not.toContain('item()');
       if (mode === 2) expect(code).toContain('position()');
     }
@@ -160,7 +160,8 @@ describe('windowed each', () => {
       direct.replace('${() => item().id}', '${() => "Ready"}'),
     ]) {
       const code = compile(input);
-      expect(code).toContain('__purity_slide__,3)');
+      expect(code).toContain('__purity_element__(32,void 0,10,__purity_elements__)');
+      expect(code).not.toMatch(/__purity_slide__|\.nodes\[0\]|\._o\b/);
       expect(code).not.toContain('__purity_watch__');
       expect(code).not.toContain('item()');
     }
@@ -310,14 +311,18 @@ describe('windowed each', () => {
     }
   });
 
-  it('keeps the row calling convention local to each list sharing a slide helper', () => {
+  it('shares one helper per row representation even with a locally shadowed Map', () => {
     const other = direct
       .slice(direct.indexOf('export const view'))
       .replace('view', 'other')
       .replace('</div>', '${publish(item)}</div>');
     const dynamic = other.replace('other', 'dynamic').replace('publish(item)', 'read()');
-    const code = compile(direct + other + dynamic);
-    expect(code).toContain('__purity_slide__,3)');
+    const repeat = direct.slice(direct.indexOf('export const view')).replace('view', 'repeat');
+    const code = compile('const Map = null;' + direct + other + dynamic + repeat);
+    expect(code.match(/__purity_elements__\)/g)).toHaveLength(2);
+    expect(code.match(/function __purity_elements__/g)).toHaveLength(1);
+    expect(code.match(/function __purity_slide__/g)).toHaveLength(1);
+    expect(code).toContain('new globalThis.Map');
     expect(code).toContain('__purity_slide__,1)');
     expect(code).toContain('__purity_slide__)');
     expect(code.match(/item\(\)\.id/g)).toHaveLength(1);
@@ -338,6 +343,7 @@ describe('windowed each', () => {
       compile(direct, { windowedEach: true, execution: 'wasm' }),
     ]) {
       expect(code).not.toContain('__purity_slide__,');
+      expect(code).not.toContain('__purity_elements__');
       expect(code).toContain('item().id');
     }
   });

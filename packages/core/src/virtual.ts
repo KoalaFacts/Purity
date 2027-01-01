@@ -21,25 +21,16 @@ import {
   reconcileEach,
   registerEachAutoDispose,
   renderEach,
-  replaceOwnedNodes,
+  replaceOwnedNode,
   trackEntry,
 } from './control.ts';
 import { warnDuplicateKey } from './control/keys.ts';
 import type { SSRHtml } from './hooks.ts';
 
-type WindowEntry = KeyedEntry & { observed?: boolean };
-
-// Internal AOT calling convention. 1 reads a stable record, 2 also reads
-// its position, 3 only creates one element from immutable display data.
-type DirectRow = 1 | 2 | 3;
+// Internal AOT calling convention for rows with a reactive scope.
+type DirectRow = 1 | 2;
 
 const ROW_BOX: ResizeObserverOptions = { box: 'border-box' };
-
-function observeRow(entry: WindowEntry, observer: ResizeObserver) {
-  if (entry.observed) return;
-  observer.observe(entry.nodes[0] as Element, ROW_BOX);
-  entry.observed = true;
-}
 
 const EACH_WINDOW_INITIAL_ROWS = 40;
 const EACH_WINDOW_OVERSCAN = 8;
@@ -52,7 +43,7 @@ interface WindowData<T> {
   indices?: number[];
 }
 
-type WindowState = { entries: KeyedEntry[]; head?: number };
+type WindowState = { entries: (KeyedEntry | Element)[]; head?: number };
 
 interface WindowHeights {
   start: number;
@@ -61,6 +52,7 @@ interface WindowHeights {
   prefix(count: number): number;
   indexAt(offset: number): number;
   uniform?: boolean;
+  pending?: Set<Element>;
   measure?(
     state: WindowState,
     parent: Element,
@@ -115,7 +107,9 @@ function measuredHeights(
   snapshot?: typeof keyedSnapshot,
   sample?: typeof sampleHeight,
 ): WindowHeights {
-  let observed = snapshot && new Set<Element>();
+  // Fragment windows diff the last observed roots. Inferred windows need
+  // only the new roots awaiting their first measurement.
+  let roots = new Set<Element>();
   let keys: unknown[];
   let measured: Map<unknown, number> | undefined;
   let tree: Float64Array | undefined;
@@ -141,11 +135,11 @@ function measuredHeights(
     const key = keys[index];
     const previous = measured?.get(key);
     const delta = height - (previous ?? estimate);
-    if (previous && (snapshot ? Math.abs(delta) < 0.5 : !delta)) return false;
+    if (snapshot ? previous && Math.abs(delta) < 0.5 : !delta) return false;
 
     if (!snapshot && height === estimate) {
-      if (!measured?.delete(key)) return false;
-      if (!measured.size) {
+      measured!.delete(key);
+      if (!measured!.size) {
         tree = measured = undefined;
         return true;
       }
@@ -167,6 +161,7 @@ function measuredHeights(
 
   const heights: WindowHeights = {
     start: -1,
+    pending: snapshot ? undefined : roots,
     get estimate() {
       return estimate;
     },
@@ -210,10 +205,10 @@ function measuredHeights(
       heights.uniform = false;
       if (heights.start < 0) return false;
       // Fragment roots can change under a retained key. Track them as we measure.
-      const next = observed && observer && new Set<Element>();
+      const next = snapshot && observer && new Set<Element>();
       const count = entries.length;
       let changed = false;
-      let uniform = 0;
+      let uniform: number | undefined;
       let tight = !!observer;
       const gap =
         viewportHeight && count && (parseFloat(view.getComputedStyle(parent).rowGap) || 0);
@@ -222,16 +217,19 @@ function measuredHeights(
         // A measured neighbour is the next row in DOM order, including
         // across a ring wrap. No need to rotate either backing array.
         const entry = entries[(head + i) % count];
-        if (!observed && observer) observeRow(entry, observer);
+        const nodes = 'nodeType' in entry ? undefined : entry.nodes;
         let top = Infinity,
           bottom = -Infinity;
         let last: Element | undefined;
-        for (const node of entry.nodes) {
+        for (let j = 0; j < (nodes?.length ?? 1); j++) {
+          const node = nodes ? nodes[j] : (entry as Element);
           if (node.nodeType !== 1) continue;
           const row = node as Element;
           if (next) {
             next.add(row);
-            if (!observed!.delete(row)) observer!.observe(row);
+            if (!roots.delete(row)) observer!.observe(row);
+          } else if (observer && roots.delete(row)) {
+            observer.observe(row, ROW_BOX);
           }
           if (!viewportHeight) continue;
           const rect = row.getBoundingClientRect();
@@ -250,17 +248,22 @@ function measuredHeights(
         // Keep probing those rows even when spacing changes cancel out.
         if (bottom - top !== height) tight = false;
         nextTop = last && top;
-        uniform = i === count - 1 || uniform === height ? height : 0;
+        if ((uniform ??= height) !== height) uniform = 0;
         sizes[i] = height;
       }
       if (next) {
-        for (const row of observed!) observer!.unobserve(row);
-        observed = next;
+        for (const row of roots) observer!.unobserve(row);
+        roots = next;
       }
       // Subpixel differences compound over long lists. Only calibrate
       // at the start, never from a distant block of locally uniform rows.
-      if (!heights.start && count >= EACH_WINDOW_OVERSCAN && uniform >= 1 && uniform !== estimate) {
-        estimate = uniform;
+      if (
+        !heights.start &&
+        count >= EACH_WINDOW_OVERSCAN &&
+        uniform! >= 1 &&
+        uniform !== estimate
+      ) {
+        estimate = uniform!;
         tree = measured = undefined;
         return true;
       }
@@ -279,7 +282,12 @@ function measuredHeights(
   return heights;
 }
 
-function createEachSpacer(parent: Node, host?: string, old?: HTMLElement) {
+function createEachSpacer(
+  parent: Node,
+  host?: string,
+  old?: HTMLElement,
+  controls?: typeof scoped,
+) {
   const name = (parent as Element).localName ?? host ?? '';
   const tag = /^[uo]l$/.test(name) ? 'li' : /^t(body|head|foot)$/.test(name) ? 'tr' : 'div';
   if (old?.localName === tag) return old;
@@ -300,7 +308,7 @@ function createEachSpacer(parent: Node, host?: string, old?: HTMLElement) {
   if (old) {
     sizeEachSpacer(spacer, parseFloat(old.style.height));
     old.replaceWith(spacer);
-    replaceOwnedNodes([old], [spacer]);
+    controls?.replace(old, spacer);
   }
   return spacer;
 }
@@ -355,17 +363,42 @@ type WindowSlide = <T>(
       ]
 ) => boolean;
 
+type ElementUpdate = <T>(
+  state: { entries: Element[]; keys: unknown[]; keyToEntry: Map<unknown, Element>; head?: number },
+  items: T[],
+  start: number,
+  end: number,
+  previous: number,
+  bottom: HTMLElement,
+  key: (item: T, index: number) => unknown,
+  render: (item: T) => Element,
+  observe: (row: Element) => void,
+  release: (row: Element) => void,
+) => void;
+
+// Only scoped windows can hydrate, replace owned roots or reconcile fragments.
+// Pass those dependencies together so display-only applications can omit them.
+const scoped = {
+  track: trackEntry,
+  release: disposeEntry,
+  warnDuplicateKey: warnWindowKey,
+  ops: eachRowOps,
+  reconcile: reconcileEach,
+  dispose: registerEachAutoDispose,
+  replace: replaceOwnedNode,
+};
+
 function windowRenderer(
+  controls: typeof scoped | undefined,
   createHeights: () => WindowHeights,
   host?: string,
   visible?: number,
   slide?: WindowSlide,
   direct?: DirectRow,
+  elements?: ElementUpdate,
 ): WindowRenderer {
   const adapter: EachHydrationAdapter = {
-    track: trackEntry,
-    release: disposeEntry,
-    warnDuplicateKey: warnWindowKey,
+    ...controls!,
     finish(eachState, getList, mapFn, getKey, containerNode, endMarker) {
       // AOT knows the host before the fragment is attached. Recheck the
       // actual parent at mount in case the fragment has been moved.
@@ -396,24 +429,30 @@ function windowRenderer(
       let offset: number;
       let revision = 0;
       const changed = itemSignalInternal(0);
-      // A display-only row has no setters or owned work. Keep its DOM order
-      // and observer bookkeeping but never enter or dispose a reactive scope.
-      const ops = direct === 3 ? undefined : eachRowOps(mapFn, direct);
+      // A uniform scroll observes its entering row immediately. During a
+      // filter, only observe roots that survive until the next measurement.
+      const pending = heights.pending;
+      const observe = (row: Element) => {
+        if (heights.uniform) observer!.observe(row, ROW_BOX);
+        else pending?.add(row);
+      };
+      const release = (row: Element) => {
+        if (pending && (heights.uniform || !pending.delete(row))) observer?.unobserve(row);
+      };
+      const ops = controls?.ops(mapFn, direct);
       const position = (i: number) => data.indices?.[i] ?? i;
       const windowKey = (item: any, index: number) =>
         data.keys ? data.keys[offset + index] : getKey(item, offset + index);
-      const rows: ReturnType<typeof eachRowOps> = {
+      const rows: ReturnType<typeof eachRowOps> | undefined = ops && {
         create(item, index) {
-          const entry = ops
-            ? ops.create(item, position(offset + index))
-            : { nodes: [(mapFn as (item: unknown) => Element)(item)], _o: 0 };
-          if (heights.uniform) observeRow(entry, observer!);
+          const entry = ops.create(item, position(offset + index));
+          observe(entry.nodes[0] as Element);
           return entry;
         },
-        update: (entry, item, index) => ops?.update(entry, item, position(offset + index)),
+        update: (entry, item, index) => ops.update(entry, item, position(offset + index)),
         release(entry) {
-          if ((entry as WindowEntry).observed) observer?.unobserve(entry.nodes[0] as Element);
-          ops?.release(entry);
+          release(entry.nodes[0] as Element);
+          ops.release(entry);
         },
       };
       const disposeItems = watchEffectInternal(() => {
@@ -436,8 +475,28 @@ function windowRenderer(
           const length = items.length;
           const end = Math.min(length, to);
           offset = from >= length ? Math.max(0, length - to + from) : from;
-          if (!slide?.(eachState, items, offset, end, heights.start, bottom, getKey, rows))
-            reconcileEach(eachState, items.slice(offset, end), container, bottom, windowKey, rows);
+          if (elements)
+            elements(
+              eachState as unknown as Parameters<ElementUpdate>[0],
+              items,
+              offset,
+              end,
+              heights.start,
+              bottom,
+              getKey,
+              mapFn as (item: unknown) => Element,
+              observe,
+              release,
+            );
+          else if (!slide?.(eachState, items, offset, end, heights.start, bottom, getKey, rows!))
+            controls!.reconcile(
+              eachState,
+              items.slice(offset, end),
+              container,
+              bottom,
+              windowKey,
+              rows!,
+            );
           sizeEachSpacer(top, heights.prefix(offset));
           sizeEachSpacer(bottom, heights.prefix(length) - heights.prefix(end));
           heights.start = offset;
@@ -470,8 +529,8 @@ function windowRenderer(
         if (!parent) return;
         pendingObserver?.disconnect();
         pendingObserver = undefined;
-        top = createEachSpacer(parent, host, top);
-        bottom = createEachSpacer(parent, host, bottom);
+        top = createEachSpacer(parent, host, top, controls);
+        bottom = createEachSpacer(parent, host, bottom, controls);
 
         const scrollport = findEachScrollport(parent, view);
         const viewport = scrollport ?? view;
@@ -561,7 +620,7 @@ function windowRenderer(
         cleanup = null;
         slide?.(eachState);
       });
-      registerEachAutoDispose(eachState, endMarker, rows.release, () => {
+      controls?.dispose(eachState, endMarker, rows!.release, () => {
         top.remove();
         bottom.remove();
       });
@@ -581,7 +640,25 @@ export function stableEach(
   slide?: WindowSlide,
   direct?: DirectRow,
 ): typeof virtualEach {
-  return windowRenderer(() => measuredHeights(height), host, visible, slide, direct);
+  return windowRenderer(scoped, () => measuredHeights(height), host, visible, slide, direct);
+}
+
+/** @internal Strict client AOT. The containing host owns all display roots. */
+export function elementEach(
+  height: number,
+  host: 'ul' | 'tbody' | undefined,
+  visible: number,
+  update: ElementUpdate,
+): typeof virtualEach {
+  return windowRenderer(
+    undefined,
+    () => measuredHeights(height),
+    host,
+    visible,
+    undefined,
+    undefined,
+    update,
+  );
 }
 
 /** @internal Strict client AOT. Dense arrays with stable unique keys and a
@@ -592,6 +669,7 @@ export function fixedEach(
   visible?: number,
 ): typeof virtualEach {
   return windowRenderer(
+    scoped,
     () => ({
       start: 0,
       estimate: height,
@@ -608,6 +686,6 @@ export function fixedEach(
  * Automatically measures dynamic row heights via `ResizeObserver` and maintains
  * O(log n) Fenwick-tree prefix offsets with top/bottom spacers.
  */
-export const virtualEach = /* @__PURE__ */ windowRenderer(() =>
+export const virtualEach = /* @__PURE__ */ windowRenderer(scoped, () =>
   measuredHeights(EACH_WINDOW_ESTIMATED_ROW_HEIGHT, keyedSnapshot, sampleHeight),
 );

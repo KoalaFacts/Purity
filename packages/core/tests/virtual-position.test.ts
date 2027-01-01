@@ -1,9 +1,9 @@
 import { describe, expect, it, onTestFinished, vi } from 'vite-plus/test';
 import { state, watch } from '@purityjs/signals';
 import { mount, onDispose } from '../src/component.ts';
-import { windowSlide } from '../../vite-plugin/src/window-slide.ts';
-import * as control from '../src/control.ts';
-import { fixedEach, stableEach, virtualEach } from '../src/virtual.ts';
+import { elementWindow, windowSlide } from '../../vite-plugin/src/window-slide.ts';
+import type { EachState, KeyedEntry, RowOps } from '../src/control.ts';
+import { type elementEach, fixedEach, stableEach, virtualEach } from '../src/virtual.ts';
 
 const tick = () => new Promise<void>((resolve) => queueMicrotask(resolve));
 
@@ -248,6 +248,75 @@ describe('virtualEach() current position (SV2-008 slice 2)', () => {
 });
 
 describe('fixed-height windows (SV2-008, SV2-015)', () => {
+  it('commits only complete element windows, including after a wrapped slide', () => {
+    type Update = Parameters<typeof elementEach>[3];
+    const update: Update = new Function('return ' + elementWindow('update'))();
+    const live: Parameters<Update>[0] = { entries: [], keys: [], keyToEntry: new Map() };
+    const host = document.createElement('div');
+    const bottom = document.createElement('div');
+    host.append(bottom);
+    const rows = rowsOf(12);
+    const observe = vi.fn();
+    const release = vi.fn();
+    let fail = -1;
+    const commit = (items: Row[], start = 0, previous = -1, count = 3) =>
+      update(
+        live,
+        items,
+        start,
+        start + count,
+        previous,
+        bottom,
+        (row) => row.id,
+        (row) => {
+          if (row.id === fail) throw Error('interrupted row');
+          const node = document.createElement('span');
+          node.textContent = row.label;
+          return node;
+        },
+        observe,
+        release,
+      );
+    commit(rows);
+    const [zero, one, two] = live.entries;
+    commit(rows, 1, 0);
+    const three = live.entries[0];
+    expect(observe).toHaveBeenLastCalledWith(three);
+    expect(release).toHaveBeenCalledExactlyOnceWith(zero);
+    const { entries, keys, keyToEntry } = live;
+    observe.mockClear();
+    release.mockClear();
+    for (const [start, id] of [
+      [2, 4],
+      [7, 8],
+    ]) {
+      fail = id;
+      expect(() => commit(rows, start, 1)).toThrow('interrupted row');
+      expect(live.entries).toBe(entries);
+      expect(live.keys).toBe(keys);
+      expect(live.keyToEntry).toBe(keyToEntry);
+      expect(live.head).toBe(1);
+      expect(keys).toEqual([3, 1, 2]);
+      expect(keyToEntry.size).toBe(3);
+      [one, two, three].forEach((node, i) => {
+        expect(host.children[i]).toBe(node);
+        expect(keyToEntry.get(i + 1)).toBe(node);
+      });
+      expect(observe).not.toHaveBeenCalled();
+      expect(release).not.toHaveBeenCalled();
+    }
+    commit([rows[0], rows[2], rows[3]]);
+    expect(host.textContent).toBe('r0r2r3');
+    expect(host.children[1]).toBe(two);
+    expect(host.children[2]).toBe(three);
+    expect(release).toHaveBeenCalledExactlyOnceWith(one);
+    expect(observe).toHaveBeenCalledExactlyOnceWith(host.children[0]);
+    commit(rows, 1, -1, 1);
+    commit(rows, 0, 1, 1);
+    expect(host.textContent).toBe('r0');
+    expect(host.lastChild).toBe(bottom);
+  });
+
   it('slides stable windows by one row in either direction and resumes keyed updates after filtering', async () => {
     const frames: FrameRequestCallback[] = [];
     vi.stubGlobal('requestAnimationFrame', (fn: FrameRequestCallback) => frames.push(fn));
@@ -263,9 +332,7 @@ describe('fixed-height windows (SV2-008, SV2-015)', () => {
         disconnect = vi.fn();
       },
     );
-    const factory = vi.spyOn(control, 'eachRowOps');
     onTestFinished(() => {
-      factory.mockRestore();
       vi.unstubAllGlobals();
     });
     const host = document.createElement('div');
@@ -281,8 +348,8 @@ describe('fixed-height windows (SV2-008, SV2-015)', () => {
     const failure = new Error('failed to render an incoming row');
     type Slide = NonNullable<Parameters<typeof stableEach>[3]>;
     const compiled = new Function('return ' + windowSlide('slide'))() as Slide;
-    let live!: Pick<control.EachState<unknown, control.KeyedEntry>, 'entries' | 'keys'>;
-    const adapters = new Set<unknown>();
+    let live!: Pick<EachState<unknown, KeyedEntry>, 'entries' | 'keys'>;
+    const adapters = new Set<Pick<RowOps<unknown, KeyedEntry>, 'update'>>();
     const slide: Slide = (state, ...change) => {
       live = state;
       if (change.length) adapters.add(change[6]);
@@ -349,7 +416,7 @@ describe('fixed-height windows (SV2-008, SV2-015)', () => {
       }
       // Return to the last committed offset before retrying the failed step.
       await scroll(5000);
-      const update = vi.spyOn(factory.mock.results[0].value, 'update');
+      const update = vi.spyOn([...adapters][0], 'update');
       const writes = { entries: 0, keys: 0 };
       function countWrites<T>(array: T[], name: keyof typeof writes) {
         return new Proxy(array, {

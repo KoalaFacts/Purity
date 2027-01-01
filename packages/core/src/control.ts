@@ -113,8 +113,13 @@ function untrackOwnedNodes(state: NodeOwner, nodes: Node[]): void {
   }
 }
 
-/** @internal */
-export function replaceOwnedNodes(oldNodes: Node[], newNodes: Node[]): void {
+/** @internal A spacer replacement always has exactly one old root. */
+export function replaceOwnedNode(oldNode: Node, newNode: Node): void {
+  const owners = nodeOwners.get(oldNode);
+  if (owners) replaceOwnerRange(owners, [oldNode], [newNode]);
+}
+
+function replaceOwnedNodes(oldNodes: Node[], newNodes: Node[]): void {
   const affected = new Set<NodeOwner>();
   for (const node of oldNodes) {
     const owners = nodeOwners.get(node);
@@ -455,13 +460,13 @@ export function eachRowOps<T>(mapFn: EachMapFn<T>, direct?: 1 | 2): RowOps<T, Ea
 // A foreign node can replace a middle row without changing the length.
 // Check the complete sibling chain without allocating a NodeList.
 function clearRows(entries: KeyedEntry[], marker: Node): boolean {
+  if (entries.length <= 32) return false;
   const parent = entries[0].nodes[0]?.parentNode;
   if (!parent || marker.nextSibling) return false;
   let next = parent.firstChild;
-  for (let i = 0; i < entries.length; i++) {
-    const nodes = entries[i].nodes;
-    for (let j = 0; j < nodes.length; j++) {
-      if (nodes[j] !== next) return false;
+  for (const { nodes } of entries) {
+    for (const node of nodes) {
+      if (node !== next) return false;
       next = next.nextSibling;
     }
   }
@@ -476,11 +481,12 @@ function releaseRows<E extends KeyedEntry>(
   release: (entry: E) => void,
   detach: boolean,
   marker: Node,
+  clear?: typeof clearRows,
 ): void {
-  if (detach && entries.length > 32 && clearRows(entries, marker)) detach = false;
-  for (let i = 0; i < entries.length; i++) {
-    if (detach) detachNodes(entries[i].nodes);
-    release(entries[i]);
+  if (detach && clear?.(entries, marker)) detach = false;
+  for (const entry of entries) {
+    if (detach) detachNodes(entry.nodes);
+    release(entry);
   }
 }
 
@@ -491,6 +497,7 @@ export interface EachState<T, E extends KeyedEntry = EachEntry<T>> {
   entries: E[];
   keys: unknown[];
   initialOwner?: ComponentContext | null;
+  clear?: typeof clearRows;
 }
 
 /** @internal */
@@ -543,7 +550,7 @@ export function reconcileEach<T, E extends KeyedEntry>(
 }
 
 function appendRow(fragment: DocumentFragment, { nodes }: KeyedEntry): void {
-  for (let i = 0; i < nodes.length; i++) fragment.appendChild(nodes[i]);
+  for (const node of nodes) fragment.appendChild(node);
 }
 
 function reconcileKeys<T, E extends KeyedEntry>(
@@ -622,13 +629,14 @@ function reconcileKeys<T, E extends KeyedEntry>(
     if (prevLen) {
       if (!newLen) keyToEntry.clear();
       else for (const key of prevKeys) keyToEntry.delete(key);
-      releaseRows(previous, ops.release, true, endMarker);
+      releaseRows(previous, ops.release, true, endMarker, eachState.clear);
     }
     if (!newLen) return;
     const frag = initial ?? document.createDocumentFragment();
-    for (let i = 0; i < newLen; i++) {
-      entries[i]._o = i + 1;
-      if (!initial) appendRow(frag, entries[i]);
+    let order = 0;
+    for (const entry of entries) {
+      entry._o = ++order;
+      if (!initial) appendRow(frag, entry);
     }
     parent.insertBefore(frag, endMarker);
     return;
@@ -690,7 +698,7 @@ function reconcileKeys<T, E extends KeyedEntry>(
         nextSibling = first;
         batch = null;
       }
-      if (move) for (let k = 0; k < nodes.length; k++) moveOrInsert(parent, nodes[k], nextSibling);
+      if (move) for (const node of nodes) moveOrInsert(parent, node, nextSibling);
       // Retained empty rows separate insertion runs without adding an anchor.
       nextSibling = nodes[0] ?? nextSibling;
     }
@@ -722,7 +730,7 @@ export function registerEachAutoDispose<T, E extends KeyedEntry>(
   // The effects register their own stop handles before this row cleanup.
   addDisposer(() => {
     const remove = removeOwnedNodesOnDispose(component, endMarker);
-    releaseRows(eachState.entries, release, remove, endMarker);
+    releaseRows(eachState.entries, release, remove, endMarker, eachState.clear);
     if (remove) {
       removeExtras?.();
       (endMarker as ChildNode).remove();
@@ -764,6 +772,8 @@ function watchRows<T, E extends KeyedEntry>(
   ops: RowOps<T, E>,
   bind?: BindRows,
 ): void {
+  // Only ordinary lists can own the whole parent. Windows have spacers.
+  state.clear = clearRows;
   watchEffectInternal(() => {
     const items = getList() || [];
     const parent = endMarker.parentNode;

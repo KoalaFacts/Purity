@@ -50,14 +50,14 @@ Run these commands from `benchmark` using Node 24.
 Frameworks: `purity | solid | svelte | vue | react`
 Scenarios: `create | append | replace | update | swap | clear-after-create`
 
-Each run writes artifacts to `<temporary directory>/purity-profiles/<framework>-<scenario>-<timestamp>/`:
+Each run writes artifacts to `<temporary directory>/purity-profiles/<framework>-<scenario>-<timestamp>-<id>/`:
 
 - `cpu.cpuprofile` — Chrome CPU profile. Drag into DevTools "Performance" tab
   to view a flame chart.
 - `heap-before.heapsnapshot`, `heap-after.heapsnapshot` — heap snapshots taken
   before and after the captured operation. Drag into DevTools "Memory" tab.
 - `metrics.json` — `Performance.getMetrics` deltas (DOM nodes, layout count,
-  paint count, script duration), network bytes, and timeline metadata.
+  script duration), network bytes, and timeline metadata.
 
 `analyze.mjs` prints CPU buckets (jsUser / domOps / GC / program), memory and
 DOM deltas, and the top-N hot functions by self time.
@@ -93,7 +93,11 @@ requested script once across rows and binding. Code shared with other pages
 can affect that measurement. Keep it separate from standalone production
 payloads. Archived reports retain their original versions.
 
-For a single scenario from the benchmark directory, run
+For a single scenario, start the preview and run the following command from
+the benchmark directory. It profiles five frameworks in sequence and reads
+the exact capture directory returned by each child. Set `PROFILE_OUT_DIR` to
+choose the parent directory. If any capture fails, comparison stops before
+printing the Markdown table.
 
 ```bash
 node tools/compare.ts <scenario>
@@ -170,7 +174,8 @@ forward. Download a verified run from the report or the workflow artifact.
 
 Raw JSON under `benchmark/dist/benchmark-runs/` includes execution order,
 environment, source revision and dirty flag, lock and target hashes, locked
-package versions, errors and partial samples. Copy it before rebuilding since
+package versions, errors and partial samples. A change to HEAD, the lock, the
+target or the dirty flag during a run invalidates the evidence. Copy it before rebuilding since
 the build replaces `dist`. Reproduce at the named commit using its root lock
 and recorded settings. Use the dedicated comparison above for cross-engine
 DOM parity and standalone or shared JavaScript size. Neither suite measures
@@ -261,8 +266,6 @@ benchmark can't see: a template where every row renders `undefined` still
 counts the right number of `<tr>`s. Run after any change that touches
 the reactivity, codegen, or `each()` paths.
 
-Profiles all four frameworks back-to-back and prints a Markdown table.
-
 ## Memory retention check
 
 `npm run test:browser:memory` builds a Purity-only production fixture and runs
@@ -278,8 +281,8 @@ that the probe detects them. The result appears in the CI job summary.
 
 ## Caveats
 
-- CDP profiling adds ~3× overhead vs the raw bench. Use these numbers for
-  **relative comparison** between frameworks, not absolute timings.
+- CDP profiling and heap snapshots perturb runtime. Use these diagnostics to
+  investigate bottlenecks separately from the benchmark samples.
 - Function names in production builds are minified. To get readable names,
   rebuild with `--mode development` (or pass `build.minify: false` in
   `vite.config.ts`).

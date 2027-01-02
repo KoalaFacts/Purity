@@ -7,7 +7,8 @@
 // Markdown table.
 
 import { spawnSync } from 'node:child_process';
-import { readdirSync, readFileSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
+import assert from 'node:assert/strict';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
@@ -21,14 +22,14 @@ if (!scenario) {
   process.exit(1);
 }
 
-const PROFILES_ROOT = '/tmp/profiles';
-
 interface CpuProfileSlim {
   nodes: { id: number; callFrame: { functionName: string } }[];
   samples: number[];
   timeDeltas: number[];
 }
 interface Metrics {
+  framework: string;
+  scenario: string;
   captureWallMs: number;
   trCount: number;
   network: { bytesIn: number; requestCount: number };
@@ -83,23 +84,19 @@ const results: Partial<Record<Framework, Result>> = {};
 for (const fw of FRAMEWORKS) {
   process.stdout.write(`profiling ${fw}/${scenario}... `);
   const r = spawnSync(
-    'node',
-    ['--conditions=development', join(__dirname, 'profile.ts'), fw, scenario],
-    {
-      encoding: 'utf-8',
-    },
+    process.execPath,
+    ['--conditions=development', join(__dirname, 'profile.ts'), fw, scenario, '--artifacts-json'],
+    { encoding: 'utf8' },
   );
-  if (r.status !== 0) {
-    console.error(`\n${r.stderr || r.stdout}`);
-    continue;
-  }
-  // Find the most recent dir for this fw+scenario.
-  const dirs = readdirSync(PROFILES_ROOT)
-    .filter((d) => d.startsWith(`${fw}-${scenario}-`))
-    .sort();
-  const latest = join(PROFILES_ROOT, dirs[dirs.length - 1]);
-  const meta: Metrics = JSON.parse(readFileSync(join(latest, 'metrics.json'), 'utf-8'));
-  const profile: CpuProfileSlim = JSON.parse(readFileSync(join(latest, 'cpu.cpuprofile'), 'utf-8'));
+  if (r.error) throw r.error;
+  if (r.status !== 0)
+    throw new Error('Profiler failed for ' + fw + '/' + scenario + '\n' + (r.stderr || r.stdout));
+  // Consume only the capture returned by this child, never a previous run.
+  const { outDir } = JSON.parse(r.stdout);
+  const meta: Metrics = JSON.parse(readFileSync(join(outDir, 'metrics.json'), 'utf8'));
+  assert.equal(meta.framework, fw);
+  assert.equal(meta.scenario, scenario);
+  const profile: CpuProfileSlim = JSON.parse(readFileSync(join(outDir, 'cpu.cpuprofile'), 'utf8'));
 
   const selfUs = new Map<number, number>();
   for (let i = 0; i < profile.samples.length; i++) {
@@ -144,7 +141,7 @@ for (const fw of FRAMEWORKS) {
 
 // ---- print Markdown table ----------------------------------------------
 console.log('');
-console.log(`# Comparison: ${scenario}`);
+console.log(`# Instrumented profiles for ${scenario}`);
 console.log('');
 
 function row(label: string, key: keyof Result, fmt: (v: number) => string = (v) => v.toFixed(1)) {
@@ -171,4 +168,4 @@ console.log(row('heap used Δ (MB)', 'heapUsedMB', (v) => v.toFixed(2)));
 console.log(row('heap total Δ (MB)', 'heapTotalMB', (v) => v.toFixed(2)));
 console.log(row('DOM nodes Δ', 'domNodes', (v) => `${v}`));
 console.log(row('listeners Δ', 'listeners', (v) => `${v}`));
-console.log(row('network KB', 'networkKB'));
+console.log(row('network KiB', 'networkKB'));

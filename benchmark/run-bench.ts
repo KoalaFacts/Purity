@@ -190,8 +190,9 @@ async function main(port: number, host: string) {
       'Publication requires the complete inventory, five warmups, twenty samples and three heap rounds',
     );
   }
-  const start = forPublication ? collectBenchProvenance() : undefined;
-  if (start?.sourceDirty) invalidSettings.push('Publication requires a clean working tree');
+  const start = collectBenchProvenance();
+  if (forPublication && start.sourceDirty)
+    invalidSettings.push('Publication requires a clean working tree');
   if (invalidSettings.length > 0) {
     failBeforeMeasurements('settings', invalidSettings);
     return;
@@ -506,8 +507,22 @@ async function main(port: number, host: string) {
     memory: memoryResults,
     errors,
   };
+  const finish = collectBenchProvenance();
+  try {
+    validateReportSource({ provenance: start }, finish);
+    if (start.sourceDirty !== finish.sourceDirty)
+      throw new Error('Working tree status changed during measurement');
+  } catch (error) {
+    errors.push({
+      phase: 'runner',
+      scenario: '*',
+      operation: 'source',
+      framework: 'runner',
+      message: error instanceof Error ? error.message : String(error),
+    });
+  }
   const validationErrors = validateBenchRunInput(evidence);
-  const evidencePath = persistBenchRun(evidence);
+  const evidencePath = persistBenchRun(evidence, start);
   console.log(`\nRaw evidence: ${evidencePath}`);
   if (errors.length > 0 || validationErrors.length > 0) {
     console.error(
@@ -515,10 +530,10 @@ async function main(port: number, host: string) {
     );
     process.exitCode = 1;
   } else {
-    if (start) {
+    if (forPublication) {
       const report: unknown = JSON.parse(readFileSync(evidencePath, 'utf8'));
       validatePublicReport(report);
-      validateReportSource(report, start);
+      validateReportSource(report, finish);
       copyFileSync(evidencePath, resolve(import.meta.dirname, 'dist/benchmark-results.json'));
     }
     console.log(

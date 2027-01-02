@@ -68,6 +68,16 @@ describe('benchmark runner evidence (synthetic browser)', () => {
     expect(output).toContain('diagnostic only');
   });
 
+  it('never prints a partial comparison when the diagnostic profiler fails', () => {
+    const result = spawnSync(process.execPath, ['benchmark/tools/compare.ts', 'unknown-scenario'], {
+      cwd: root,
+      encoding: 'utf8',
+      timeout: 10000,
+    });
+    expect(result.status).toBe(1);
+    expect(result.stderr).toContain('Profiler failed for purity/unknown-scenario');
+    expect(result.stdout).not.toContain('| purity |');
+  });
   it('rejects linked stylesheets before recording samples', () => {
     const { exit, report } = run('stylesheet');
     expect(exit).toBe(1);

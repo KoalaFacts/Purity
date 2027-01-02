@@ -1,7 +1,7 @@
 // Analyze a single profile artifact directory. Produces a top-N hot
 // functions table and a metrics summary, both as plain text on stdout.
 //
-// Usage: node tools/analyze.ts /tmp/profiles/<dir> [topN]
+// Usage: node tools/analyze.ts <profile-dir> [topN]
 
 import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';

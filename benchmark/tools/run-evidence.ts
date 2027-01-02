@@ -404,7 +404,10 @@ export function validatePublicReport(value: unknown): asserts value is BenchRepo
 }
 
 // Only the source revision that actually produced a report may stage it.
-export function validateReportSource(report: BenchReport, current = collectBenchProvenance()) {
+export function validateReportSource(
+  report: Pick<BenchReport, 'provenance'>,
+  current = collectBenchProvenance(),
+) {
   assert.equal(
     report.provenance.sourceRevision,
     current.sourceRevision,
@@ -446,10 +449,13 @@ export function writeBenchEvidence(
   return file;
 }
 
-export function persistBenchRun(input: BenchRunInput): string {
+export function persistBenchRun(
+  input: BenchRunInput,
+  provenance = collectBenchProvenance(),
+): string {
   return writeBenchEvidence(
     input,
-    collectBenchProvenance(),
+    provenance,
     resolve(import.meta.dirname, '../dist/benchmark-runs'),
   );
 }

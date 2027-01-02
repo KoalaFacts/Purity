@@ -140,6 +140,15 @@ and `diamond` use different graph models. `cart`, `conditional`, `tree` and
 `master-detail` lack complete outcome checks. These are diagnostic workloads.
 A successful diagnostic trace does not qualify for the public report.
 
+### Cold navigation and responsive filtering (SV2-001 and SV2-015)
+
+Measure the filter journey separately from the scripted operations. Start
+each sample in an empty browser context, populate 10,000 rows, type `e` to
+leave 9,048 matches and clear the query to restore the original 10,000.
+Compare the same production pages on desktop and a constrained touch profile.
+Verify actual layout widths, input delivery and the visible result before
+using a sample. Keep browser timings local and separate from the public table.
+
 ### How to read a run
 
 Each operation and framework gets a fresh page. Order rotates by operation

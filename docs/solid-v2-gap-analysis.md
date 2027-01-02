@@ -433,6 +433,7 @@ Use the verified Solid versions in [SV2-001](#sv2-001) for each matched applicat
 
 - `node benchmark/tools/solid-payload.ts` measures standalone production JavaScript for a counter, rows and input binding. Compare each application separately. Summing standalone outputs would count shared code more than once.
 - `node benchmark/tools/bench-solid.ts` compares rows and binding using one benchmark build. Its combined script inventory counts each shared chunk once per framework. Timing and forced-GC memory results describe those workloads only.
+- The [cold filter journey](../benchmark/tools/README.md#cold-navigation-and-responsive-filtering-sv2-001-and-sv2-015) checks first contentful paint and browser input timing on two profiles. Keep this lab evidence separate from scripted timings and field observations.
 - [Purity package budgets](../benchmark/bundle-size/README.md) cover published entries and selected fixtures. They serve as regression gates. A package entry can have a different export surface from a deployed application.
 
 Follow the [benchmark setup and parity checks](../benchmark/tools/README.md) before timing. The [December 2026 exploratory snapshot](../benchmark/solid-v2/exploratory/2026-12-03/README.md) used Purity `668e62a` and Solid 2.0.4. The [older matched rows and binding report](../benchmark/solid-v2/sv2-015-rc18-rows-binding-report.json) used rc.18. Both retain their original scope.

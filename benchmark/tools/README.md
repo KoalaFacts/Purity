@@ -149,6 +149,53 @@ Compare the same production pages on desktop and a constrained touch profile.
 Verify actual layout widths, input delivery and the visible result before
 using a sample. Keep browser timings local and separate from the public table.
 
+After the production builds above, run from the repository root
+
+```bash
+node benchmark/tools/bench-experience.ts --check
+node benchmark/tools/bench-experience.ts --explore
+node benchmark/tools/bench-experience.ts --measure
+```
+
+Choose one mode. CI runs `--check` for ten journeys and reports no performance
+numbers. On a clean checkout, `--explore` measures five rounds for medians.
+`--measure` measures twenty rounds for medians and nearest-rank p95. Frameworks
+rotate through the five positions and the two profiles alternate which goes
+first in each round. All rounds count, including the first. Each sampled run
+writes a unique `benchmark/dist/experience-runs/*.json` with raw events, order,
+summaries, environment, profiles, source revision and production build stamp.
+The existing public report cannot consume this schema.
+
+| Profile           | CSS viewport | Input              | CPU slowdown | Network                                         |
+| ----------------- | ------------ | ------------------ | ------------ | ----------------------------------------------- |
+| Desktop           | 1280 × 800   | Mouse and keyboard | 1×           | Local preview                                   |
+| Constrained touch | 390 × 844    | Tap and keyboard   | 4×           | 150 ms latency, 200,000 B/s down, 93,750 B/s up |
+
+- **Cold navigation** uses a fresh Chromium context per journey, disables HTTP
+  cache and blocks service workers. It checks document and script transfers and
+  the restricted profile's network rule on each request. [First contentful
+  paint](https://www.w3.org/TR/paint-timing/) measures navigation to initial
+  content on the multi-page production build. The browser process and local
+  server stay running. Control readiness is checked separately.
+- **Input delay** is the elapsed time from the browser event timestamp to
+  processing start. **Duration** is the browser's rounded [Event Timing](https://www.w3.org/TR/event-timing/)
+  estimate through the next paint. Both use milliseconds. Buttons use the
+  trusted `click` event after a mouse click or tap. Filtering uses the `e`
+  keydown after focus. This excludes focus time and any delay before the
+  named event, including touch-down to click. The input delay is already
+  included in duration. Missing entries, including events below the 16 ms
+  observation threshold, invalidate the run. No fallback or sample retries.
+- **Visible change** checks the query and ninth row ID (9 → 10 → 9) in
+  the first animation callback after each event. This is a DOM check before
+  paint. Once the browser delivers timing, the runner checks the row is in
+  view and verifies every ID and label. The callback does not measure screen
+  presentation. Event Timing has 8 ms granularity for durations and may use
+  a fallback when presentation feedback is unavailable.
+
+These are automated lab inputs on one host. The constrained profile emulates
+CPU, network, touch and viewport only. It cannot establish physical device
+performance, software keyboard behavior, field INP or a framework ranking.
+
 ### How to read a run
 
 Each operation and framework gets a fresh page. Order rotates by operation

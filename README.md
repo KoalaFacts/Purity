@@ -149,6 +149,8 @@ See each package README for full API documentation.
 Framework comparisons require current versions and equivalent, framework-native
 workloads. See the [measurement guide](./benchmark/tools/README.md#five-framework-measurements-sv2-001-and-sv2-015)
 for workload checks, reproduction steps and the limits of the [public report](https://koalafacts.github.io/Purity/).
+The separate [filter journey](./benchmark/tools/README.md#cold-navigation-and-responsive-filtering-sv2-001-and-sv2-015)
+measures cold navigation and input latency on desktop and emulated touch profiles.
 
 **Live demo** — a polling dashboard built end-to-end on Purity (state,
 compute, resource with retry+pollInterval, lazyResource, debounced,

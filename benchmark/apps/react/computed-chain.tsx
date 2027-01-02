@@ -37,14 +37,14 @@ function App() {
       <button type="button" id="setup" onClick={() => setupChain(1000)}>
         Setup Chain (1000 levels)
       </button>
-      <button type="button" id="update" onClick={() => setSource((Math.random() * 100) | 0)}>
+      <button type="button" id="update" onClick={() => setSource((value) => value + 1)}>
         Update Source
       </button>
       <button
         type="button"
         id="update-10x"
         onClick={() => {
-          for (let i = 0; i < 10; i++) setSource((Math.random() * 100) | 0);
+          for (let i = 0; i < 10; i++) setSource((value) => value + 1);
         }}
       >
         Update 10x

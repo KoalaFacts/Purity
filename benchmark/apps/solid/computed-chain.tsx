@@ -1,14 +1,14 @@
 // Computed chain benchmark — idiomatic Solid version.
 // Uses: createSignal, createMemo, JSX onClick. Zero vanilla JS for UI wiring.
 
-import { type Accessor, createMemo, createSignal } from 'solid-js';
+import { type Accessor, createMemo, createSignal, type Setter } from 'solid-js';
 import { render } from '@solidjs/web';
 
 // ---------------------------------------------------------------------------
 // Module-level state for chain setup/teardown
 // ---------------------------------------------------------------------------
 
-let setSource: (v: number) => void = () => {};
+let setSource: Setter<number> | null = null;
 let disposeChain: (() => void) | null = null;
 const MOD = 1_000_000_007;
 
@@ -44,14 +44,14 @@ function App() {
       <button type="button" id="setup" onClick={() => setupChain(1000)}>
         Setup Chain (1000 levels)
       </button>
-      <button type="button" id="update" onClick={() => setSource((Math.random() * 100) | 0)}>
+      <button type="button" id="update" onClick={() => setSource?.((value) => value + 1)}>
         Update Source
       </button>
       <button
         type="button"
         id="update-10x"
         onClick={() => {
-          for (let i = 0; i < 10; i++) setSource((Math.random() * 100) | 0);
+          for (let i = 0; i < 10; i++) setSource?.((value) => value + 1);
         }}
       >
         Update 10x

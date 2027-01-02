@@ -28,12 +28,12 @@ function setup(count = 1000) {
 function updateAll() {
   const src = sources.value;
   for (let i = 0; i < src.length; i++) {
-    src[i].value = i + ((Math.random() * 100) | 0);
+    src[i].value = i + ((i * 17 + 23) % 100);
   }
 }
 function updateOne() {
   const src = sources.value;
-  if (src.length > 0) src[0].value = (Math.random() * 100) | 0;
+  if (src.length > 0) src[0].value = 23;
 }
 
 setup(1000);

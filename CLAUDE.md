@@ -25,7 +25,7 @@ Each package's CLAUDE.md (or README) carries the detailed API, file layout, and 
 
 - `packages/*` — the eight published packages above.
 - `examples/*` — runnable apps, each a workspace: `dashboard` (polling demo), `docs-site` (the public docs site), `islands-blog`, `ssr`, and three streaming-SSR adapter examples (`ssr-stream-cf-workers`, `ssr-stream-deno`, `ssr-stream-vercel-edge`).
-- `benchmark/` — headless-Chromium runtime benchmarks (18 scenarios) plus Node heap-diff tools; published to GitHub Pages.
+- `benchmark/` — five-framework Chromium workload checks, diagnostic profiles and the GitHub Pages report. See [measurement methodology](./benchmark/tools/README.md).
 - `docs/` — long-form guides (`typescript.md`, `islands.md`, `shadow-dom-rationale.md`, `accessibility.md`, `migration.md`, `debugging.md`), **`docs/decisions/`**, the ADR log (`NNNN-title.md`, indexed in its README), and the active plan ledger [`docs/plans/surpass-solid.md`](./docs/plans/surpass-solid.md). [`docs/README.md`](./docs/README.md) indexes every doc. Nearly every feature traces to an ADR — when changing behavior, find and update the corresponding ADR; when adding one, follow the existing numbering.
 
 ## Architecture (the big picture)

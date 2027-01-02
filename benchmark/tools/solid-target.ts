@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
-import { readFileSync, realpathSync } from 'node:fs';
+import { readFileSync, realpathSync, readdirSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { resolve, sep } from 'node:path';
 import { productionConfig } from '../bundle-size/production.ts';
@@ -11,6 +11,24 @@ const hash = (bytes: Buffer) => createHash('sha256').update(bytes).digest('hex')
 // The workspace pins the inputs. A grouped dependency PR updates the one lock
 // used by the application, timing and standalone payload builds.
 export function verifySolidTarget(root = resolve(import.meta.dirname, '../..')) {
+  // A production preview built against an earlier fixture can have the same lock.
+  const fixtureHash = createHash('sha256');
+  const apps = resolve(root, 'benchmark/apps');
+  for (const file of readdirSync(apps, { recursive: true, withFileTypes: true })
+    .filter((f) => f.isFile())
+    .map((f) =>
+      resolve(f.parentPath, f.name)
+        .slice(apps.length + 1)
+        .replaceAll('\\', '/'),
+    )
+    .sort()) {
+    fixtureHash
+      .update(file)
+      .update('\0')
+      .update(readFileSync(resolve(apps, file)))
+      .update('\0');
+  }
+  fixtureHash.update(readFileSync(resolve(root, 'benchmark/vite.config.ts')));
   const targetBytes = readFileSync(resolve(root, 'benchmark/solid-v2/target.json'));
   const lockBytes = readFileSync(resolve(root, 'package-lock.json'));
   const target: { runtime: string[]; build: string[] } = JSON.parse(targetBytes.toString());
@@ -19,6 +37,35 @@ export function verifySolidTarget(root = resolve(import.meta.dirname, '../..')) 
   const { dependencies } = JSON.parse(readFileSync(manifest, 'utf8'));
   const packages: Record<string, Identity> = {};
   const from = createRequire(manifest);
+  // Resolve from the benchmark workspace, including any nested installs.
+  for (const name of [
+    'react',
+    'react-dom',
+    'vue',
+    'svelte',
+    '@sveltejs/vite-plugin-svelte',
+    '@vitejs/plugin-react',
+    '@vitejs/plugin-vue',
+  ]) {
+    const entry = lock['benchmark/node_modules/' + name]
+      ? 'benchmark/node_modules/' + name
+      : 'node_modules/' + name;
+    const dir = realpathSync(resolve(root, entry));
+    const installed = JSON.parse(readFileSync(resolve(dir, 'package.json'), 'utf8'));
+    assert.equal(installed.name, name);
+    assert.equal(installed.version, lock[entry].version, 'Reinstall ' + name);
+    assert.equal(
+      dependencies[name],
+      lock.benchmark.dependencies[name],
+      'Stale workspace lock for ' + name,
+    );
+    // Some compiler plugins expose only an import condition.
+    if (['react', 'react-dom', 'vue', 'svelte'].includes(name))
+      assert(
+        from.resolve(name).startsWith(dir + sep),
+        'Unexpected workspace resolution of ' + name,
+      );
+  }
   const runtimeVersion = dependencies['solid-js'];
   assert.match(runtimeVersion, /^2\.\d+\.\d+$/, 'Pin a stable Solid v2 release');
   for (const name of [...target.runtime, ...target.build]) {
@@ -49,6 +96,7 @@ export function verifySolidTarget(root = resolve(import.meta.dirname, '../..')) 
   return {
     baseline: `Solid ${runtimeVersion}`,
     packages,
+    fixtureSha256: fixtureHash.digest('hex'),
     lockSha256: hash(lockBytes),
     targetSha256: hash(targetBytes),
   };

@@ -9,7 +9,7 @@ import { html } from '@purityjs/core/jit';
 // ---------------------------------------------------------------------------
 
 let sources: ReturnType<typeof state<number>>[] = [];
-let total: (() => number) | null = null;
+let stopWatching: (() => void) | null = null;
 
 const result = state('—');
 
@@ -18,6 +18,7 @@ const result = state('—');
 // ---------------------------------------------------------------------------
 
 function setup(count = 1000) {
+  stopWatching?.();
   sources = [];
   const results: (() => number)[] = [];
   for (let i = 0; i < count; i++) {
@@ -28,13 +29,13 @@ function setup(count = 1000) {
     sources.push(a);
     results.push(d);
   }
-  total = compute(() => {
+  const total = compute(() => {
     let s = 0;
     for (let i = 0; i < results.length; i++) s += results[i]();
     return s;
   });
-  watch(() => {
-    result(String(total!()));
+  stopWatching = watch(() => {
+    result(String(total()));
   });
 }
 

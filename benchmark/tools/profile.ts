@@ -2,24 +2,23 @@
 //
 // Usage:
 //   node tools/profile.ts <framework> <scenario>
-//     framework: purity | solid | svelte | vue
+//     framework: purity | solid | svelte | vue | react
 //     scenario:  create | replace | append | update | swap | clear-after-create
 //
-// Output: /tmp/profiles/<framework>-<scenario>-<timestamp>/
+// Output: <temporary directory>/purity-profiles/<framework>-<scenario>-<timestamp>-<id>/
 //   cpu.cpuprofile     — load into Chrome DevTools Performance tab to view
 //   heap-before.heapsnapshot, heap-after.heapsnapshot
-//   metrics.json       — DOM nodes, layout count, paint count, network bytes
-//   timeline.json      — phase timings (warmup, capture, paint)
+//   metrics.json       — DOM nodes, layout count, capture duration, network bytes
 //
-// Note: in-browser CDP profiling adds ~3x overhead vs raw bench. Use these
-// numbers for RELATIVE comparison between frameworks, not absolute timings.
+// Profiling and heap snapshots perturb timing. Keep these diagnostics separate from public samples.
 
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
 
-type Framework = 'purity' | 'solid' | 'svelte' | 'vue' | 'react';
+import { ALL_FRAMEWORKS } from './scenarios.ts';
+type Framework = (typeof ALL_FRAMEWORKS)[number];
 type ProfileStep =
   | { click: string; input?: undefined; value?: undefined }
   | { input: string; value: string; click?: undefined };
@@ -30,7 +29,7 @@ type Scenario = {
   capture: ProfileStep[];
 };
 
-const FRAMEWORKS = new Set<Framework>(['purity', 'solid', 'svelte', 'vue', 'react']);
+const FRAMEWORKS = new Set<Framework>(ALL_FRAMEWORKS);
 
 // scenario → (page, warmup steps, setup steps, capture step). Each step is a CSS
 // selector click or input update; the capture step is the operation we time and
@@ -90,8 +89,8 @@ const SCENARIOS: Record<string, Scenario> = {
   },
   'create-10k-bound': {
     page: 'binding',
-    warmup: [{ click: '#create-1000' }, { click: '#create-10' }],
-    setup: [],
+    warmup: [{ click: '#create-1000' }],
+    setup: [{ click: '#reset-fields' }],
     capture: [{ click: '#create-10k' }],
   },
 };
@@ -112,8 +111,8 @@ const url = `${BASE}/apps/${fw}/${scenario.page}.html`;
 
 const ts = new Date().toISOString().replace(/[:.]/g, '-').replace('T', '_').slice(0, 19);
 const outRoot = process.env.PROFILE_OUT_DIR || join(tmpdir(), 'purity-profiles');
-const outDir = join(outRoot, `${fw}-${scenarioName}-${ts}`);
-mkdirSync(outDir, { recursive: true });
+mkdirSync(outRoot, { recursive: true });
+const outDir = mkdtempSync(join(outRoot, `${fw}-${scenarioName}-${ts}-`));
 
 const timeline: Record<string, unknown> = {
   framework: fw,
@@ -126,6 +125,8 @@ const timeline: Record<string, unknown> = {
 // Same browser override as run-bench.ts (CQ-13).
 const browser = await chromium.launch({ executablePath: process.env.CHROMIUM_PATH });
 const page = await browser.newPage();
+const errors: string[] = [];
+page.on('pageerror', (error) => errors.push(error.message));
 const cdp = await page.context().newCDPSession(page);
 
 // CDP domains we use
@@ -155,7 +156,7 @@ async function runStepAndPaint(step: ProfileStep): Promise<void> {
   await page.evaluate(async (s) => {
     if (s.input) {
       const el = document.querySelector(s.input) as HTMLInputElement;
-      el.value = s.value;
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(el, s.value);
       el.dispatchEvent(new Event('input', { bubbles: true }));
     } else if (s.click) {
       (document.querySelector(s.click) as HTMLElement).click();
@@ -202,6 +203,10 @@ for (const step of scenario.capture) {
 timeline.captureWallMs = Date.now() - captureStart;
 
 const { profile } = await cdp.send('Profiler.stop');
+if (!profile.samples?.length || profile.samples.length !== profile.timeDeltas?.length) {
+  await browser.close();
+  throw new Error('Missing or incomplete CPU samples');
+}
 writeFileSync(join(outDir, 'cpu.cpuprofile'), JSON.stringify(profile));
 timeline.cpuSamples = profile.samples.length;
 
@@ -210,6 +215,8 @@ const memAfter = await cdp.send('Performance.getMetrics');
 timeline.heapAfterBytes = await snapshot('heap-after.heapsnapshot');
 
 const trCount = await page.locator('tr').count();
+await browser.close();
+if (errors.length) throw new Error('Profiler page errors: ' + errors.join(' | '));
 timeline.trCount = trCount;
 timeline.network = { bytesIn, requestCount };
 
@@ -240,19 +247,21 @@ timeline.metricsDelta = metricsDelta;
 
 writeFileSync(join(outDir, 'metrics.json'), JSON.stringify(timeline, null, 2));
 
-console.log(
-  `[${fw}/${scenarioName}] wall=${timeline.captureWallMs}ms tr=${trCount} samples=${profile.samples.length}`,
-);
-console.log(
-  `  heap delta: ${(metricsDelta.jsHeapUsedSize / 1e6).toFixed(2)}MB used (+${(metricsDelta.jsHeapTotalSize / 1e6).toFixed(2)}MB total)`,
-);
-console.log(`  DOM: +${metricsDelta.domNodes} nodes, +${metricsDelta.domListeners} listeners`);
-console.log(
-  `  layout: ${metricsDelta.layoutCount} (${(metricsDelta.layoutDuration * 1000).toFixed(1)}ms), styles: ${metricsDelta.recalcStyleCount} (${(metricsDelta.recalcStyleDuration * 1000).toFixed(1)}ms)`,
-);
-console.log(
-  `  script: ${(metricsDelta.scriptDuration * 1000).toFixed(1)}ms / task: ${(metricsDelta.taskDuration * 1000).toFixed(1)}ms`,
-);
-console.log(`  artifacts: ${outDir}`);
-
-await browser.close();
+if (process.argv[4] === '--artifacts-json') {
+  console.log(JSON.stringify({ outDir }));
+} else {
+  console.log(
+    `[${fw}/${scenarioName}] wall=${timeline.captureWallMs}ms tr=${trCount} samples=${profile.samples.length}`,
+  );
+  console.log(
+    `  heap delta: ${(metricsDelta.jsHeapUsedSize / 1e6).toFixed(2)}MB used (+${(metricsDelta.jsHeapTotalSize / 1e6).toFixed(2)}MB total)`,
+  );
+  console.log(`  DOM: +${metricsDelta.domNodes} nodes, +${metricsDelta.domListeners} listeners`);
+  console.log(
+    `  layout: ${metricsDelta.layoutCount} (${(metricsDelta.layoutDuration * 1000).toFixed(1)}ms), styles: ${metricsDelta.recalcStyleCount} (${(metricsDelta.recalcStyleDuration * 1000).toFixed(1)}ms)`,
+  );
+  console.log(
+    `  script: ${(metricsDelta.scriptDuration * 1000).toFixed(1)}ms / task: ${(metricsDelta.taskDuration * 1000).toFixed(1)}ms`,
+  );
+  console.log(`  artifacts: ${outDir}`);
+}

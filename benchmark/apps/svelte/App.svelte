@@ -1,59 +1,5 @@
 <script lang="ts">
-const A = [
-  'pretty',
-  'large',
-  'big',
-  'small',
-  'tall',
-  'short',
-  'long',
-  'handsome',
-  'plain',
-  'quaint',
-  'clean',
-  'elegant',
-  'easy',
-  'angry',
-  'crazy',
-  'helpful',
-  'mushy',
-  'odd',
-  'unsightly',
-  'adorable',
-  'important',
-  'inexpensive',
-  'cheap',
-  'expensive',
-  'fancy',
-];
-const C = [
-  'red',
-  'yellow',
-  'blue',
-  'green',
-  'pink',
-  'brown',
-  'purple',
-  'brown',
-  'white',
-  'black',
-  'orange',
-];
-const N = [
-  'table',
-  'chair',
-  'house',
-  'bbq',
-  'desk',
-  'car',
-  'pony',
-  'cookie',
-  'sandwich',
-  'burger',
-  'pizza',
-  'mouse',
-  'keyboard',
-];
+import { createLabelGenerator } from '../list-data.ts';
 
 interface RowItem {
   id: number;
@@ -61,8 +7,7 @@ interface RowItem {
 }
 
 let nid = 1;
-const rnd = (m: number) => (Math.random() * m) | 0;
-const mkLabel = () => `${A[rnd(A.length)]} ${C[rnd(C.length)]} ${N[rnd(N.length)]}`;
+const mkLabel = createLabelGenerator();
 function mkData(n: number): RowItem[] {
   const d = new Array<RowItem>(n);
   for (let i = 0; i < n; i++) d[i] = { id: nid++, label: mkLabel() };
@@ -193,6 +138,7 @@ function handleClick(e: MouseEvent) {
     <table class="table table-hover table-striped test-data">
       <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
       <tbody
+        id="tbody"
         onclick={handleClick}
         onkeydown={(e) => {
           if (e.key === 'Enter') handleClick(e as unknown as MouseEvent);
@@ -205,7 +151,7 @@ function handleClick(e: MouseEvent) {
             <td class="col-md-4"><a href="#" class="lbl">{row.label}</a></td>
             <!-- svelte-ignore a11y_invalid_attribute -->
             <td class="col-md-1">
-              <a href="#" class="remove" aria-label="Remove">
+              <a href="#" class="remove" aria-label="Remove row">
                 <span class="remove glyphicon glyphicon-remove" aria-hidden="true"></span>
               </a>
             </td>

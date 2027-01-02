@@ -4,101 +4,16 @@
 import { createMemo, createSignal, For } from 'solid-js';
 import { render } from '@solidjs/web';
 
-// ---------------------------------------------------------------------------
-// Data generation
-// ---------------------------------------------------------------------------
-
-const A = [
-  'pretty',
-  'large',
-  'big',
-  'small',
-  'tall',
-  'short',
-  'long',
-  'handsome',
-  'plain',
-  'quaint',
-  'clean',
-  'elegant',
-  'easy',
-  'angry',
-  'crazy',
-  'helpful',
-  'mushy',
-  'odd',
-  'unsightly',
-  'adorable',
-  'important',
-  'inexpensive',
-  'cheap',
-  'expensive',
-  'fancy',
-];
-const C = [
-  'red',
-  'yellow',
-  'blue',
-  'green',
-  'pink',
-  'brown',
-  'purple',
-  'brown',
-  'white',
-  'black',
-  'orange',
-];
-const N = [
-  'table',
-  'chair',
-  'house',
-  'bbq',
-  'desk',
-  'car',
-  'pony',
-  'cookie',
-  'sandwich',
-  'burger',
-  'pizza',
-  'mouse',
-  'keyboard',
-];
-
-interface Item {
-  id: number;
-  label: string;
-  lowerLabel: string;
-}
-
-let nextId = 1;
-let seed = 1;
-const rnd = (m: number) => {
-  seed = (seed * 1664525 + 1013904223) >>> 0;
-  return seed % m;
-};
-const mkLabel = () => `${A[rnd(A.length)]} ${C[rnd(C.length)]} ${N[rnd(N.length)]}`;
-
-function buildData(count: number): Item[] {
-  const d = new Array<Item>(count);
-  for (let i = 0; i < count; i++) {
-    const label = mkLabel();
-    d[i] = { id: nextId++, label, lowerLabel: label.toLowerCase() };
-  }
-  return d;
-}
+import { buildFilterData, type FilterItem, filterItems } from '../list-data.ts';
 
 // ---------------------------------------------------------------------------
 // Module-level signals
 // ---------------------------------------------------------------------------
 
-const [data, setData] = createSignal<Item[]>([]);
+const [data, setData] = createSignal<FilterItem[]>([]);
 const [query, setQuery] = createSignal('');
 
-const filtered = createMemo(() => {
-  const q = query().toLowerCase();
-  if (!q) return data();
-  return data().filter((item) => item.lowerLabel.includes(q));
-});
+const filtered = createMemo(() => filterItems(data(), query()));
 
 // ---------------------------------------------------------------------------
 // Hidden benchmark button helper
@@ -140,7 +55,7 @@ function App() {
                 type="button"
                 class="btn btn-primary btn-block"
                 id="populate"
-                onClick={() => setData(buildData(10000))}
+                onClick={() => setData(buildFilterData(10000))}
               >
                 Populate 10k
               </button>
@@ -155,13 +70,22 @@ function App() {
                 Clear Search
               </button>
             </div>
-            <HBtn id="populate-10" onClick={() => setData(buildData(10))}>
+            <HBtn
+              id="clear-data"
+              onClick={() => {
+                setData([]);
+                setQuery('');
+              }}
+            >
+              Clear Data
+            </HBtn>
+            <HBtn id="populate-10" onClick={() => setData(buildFilterData(10))}>
               Populate 10
             </HBtn>
-            <HBtn id="populate-100" onClick={() => setData(buildData(100))}>
+            <HBtn id="populate-100" onClick={() => setData(buildFilterData(100))}>
               Populate 100
             </HBtn>
-            <HBtn id="populate-1k" onClick={() => setData(buildData(1000))}>
+            <HBtn id="populate-1k" onClick={() => setData(buildFilterData(1000))}>
               Populate 1k
             </HBtn>
           </div>
@@ -178,13 +102,11 @@ function App() {
 render(
   () => (
     <For each={filtered()}>
-      {(item: Item) => (
+      {(item: FilterItem) => (
         <tr>
           <td class="col-md-1">{item.id}</td>
           <td class="col-md-4">
-            <a href="#" class="lbl" aria-label="Item">
-              {item.label}
-            </a>
+            <span class="lbl">{item.label}</span>
           </td>
         </tr>
       )}

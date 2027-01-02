@@ -132,11 +132,11 @@ function App() {
         <span id="all-selected">{allSelected() ? 'Yes' : 'No'}</span>
       </div>
       <div id="container">
-        <For each={items()}>
-          {(item: SelectItem) => (
+        <For each={items()} keyed={(item) => item.id}>
+          {(item) => (
             <div>
-              <input type="checkbox" checked={item.selected} />
-              {item.label}
+              <input type="checkbox" checked={item().selected} />
+              {item().label}
             </div>
           )}
         </For>

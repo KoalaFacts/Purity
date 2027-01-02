@@ -721,6 +721,9 @@
         "benchmark/tools/bench-solid.ts",
         "benchmark/tools/profile.ts",
         "benchmark/tools/run-evidence.ts",
+        "benchmark/tools/scenarios.ts",
+        "benchmark/tools/workload-contracts.ts",
+        "benchmark/tools/report-data.ts",
         "benchmark/tools/fixture-parity-browser-check.ts",
         "benchmark/tools/binding-browser-check.ts",
         "benchmark/solid-v2/sv2-015-rc18-rows-binding-report.json",
@@ -729,6 +732,13 @@
       "solidSources": ["https://github.com/KoalaFacts/Purity/issues/276"],
       "workload": "W5",
       "evidence": [
+        {
+          "kind": "executed_verification",
+          "artifact": "../benchmark/tools/workload-contracts.test.ts",
+          "reproduction": "../benchmark/tools/README.md",
+          "summary": "The old 10-update timer observed 0 updates on Purity and no Vue button. The original filter teardown retained all 10,000 rows in every framework. Chromium 159.0.8154.6 now checked 400 timing outcomes and 25 heap lifecycles across five frameworks. This single pass establishes correctness only.",
+          "wholeRowAccepted": false
+        },
         {
           "kind": "exploratory_solid_2_0_4_snapshot",
           "artifact": "../benchmark/solid-v2/exploratory/2026-12-03/2026-12-03T02-04-47-708Z-668e62af998b-ac14011c-9519-4b57-936d-8fe750b7d146.json",

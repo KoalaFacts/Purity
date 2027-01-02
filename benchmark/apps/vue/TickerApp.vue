@@ -1,99 +1,15 @@
 <script setup lang="ts">
 import { ref, shallowRef } from 'vue';
 
-interface Stock {
-  id: number;
-  symbol: string;
-  price: number;
-  change: number;
-  volume: number;
-}
-
-const SYMBOLS = [
-  'AAPL',
-  'GOOG',
-  'MSFT',
-  'AMZN',
-  'META',
-  'TSLA',
-  'NVDA',
-  'JPM',
-  'V',
-  'JNJ',
-  'WMT',
-  'PG',
-  'MA',
-  'UNH',
-  'HD',
-  'DIS',
-  'BAC',
-  'XOM',
-  'PFE',
-  'KO',
-  'PEP',
-  'CSCO',
-  'INTC',
-  'NFLX',
-  'CMCSA',
-  'ADBE',
-  'CRM',
-  'ABT',
-  'NKE',
-  'MRK',
-  'T',
-  'VZ',
-  'CVX',
-  'WFC',
-  'LLY',
-  'TMO',
-  'AVGO',
-  'COST',
-  'DHR',
-  'ACN',
-  'TXN',
-  'MDT',
-  'UPS',
-  'NEE',
-  'HON',
-  'PM',
-  'QCOM',
-  'LOW',
-  'UNP',
-  'ORCL',
-];
-
-function makeStocks(): Stock[] {
-  return SYMBOLS.map((symbol, i) => ({
-    id: i,
-    symbol,
-    price: 50 + Math.random() * 450,
-    change: 0,
-    volume: (Math.random() * 10_000_000) | 0,
-  }));
-}
-
-function updateRandom(stocks: Stock[]): Stock[] {
-  const next = stocks.slice();
-  for (let i = 0; i < 10; i++) {
-    const idx = (Math.random() * next.length) | 0;
-    const s = { ...next[idx] };
-    const delta = (Math.random() - 0.5) * 0.06;
-    s.price = Math.max(1, s.price * (1 + delta));
-    s.change = delta * 100;
-    s.volume = s.volume + ((Math.random() * 1000) | 0);
-    next[idx] = s;
-  }
-  return next;
-}
+import { makeStocks, runUpdates, type Stock, updateStocks } from '../ticker-data.ts';
 
 const stocks = shallowRef<Stock[]>(makeStocks());
-const frameCount = ref('Frames: 0');
+const frameCount = ref('Updates: 0');
 let rafId = 0;
 let frames = 0;
 
 function tick() {
-  stocks.value = updateRandom(stocks.value);
-  frames++;
+  stocks.value = updateStocks(stocks.value, frames++);
   frameCount.value = `Frames: ${frames}`;
   rafId = requestAnimationFrame(tick);
 }
@@ -108,32 +24,24 @@ function stop() {
   rafId = 0;
 }
 
-function runFrames(target: number) {
-  cancelAnimationFrame(rafId);
-  rafId = 0;
+function publish(next: Stock[]) {
+  stocks.value = next;
+}
+
+function resetTicker() {
+  stop();
   frames = 0;
-  const t0 = performance.now();
-  let count = 0;
-
-  function step() {
-    stocks.value = updateRandom(stocks.value);
-    count++;
-    if (count < target) {
-      rafId = requestAnimationFrame(step);
-    } else {
-      rafId = 0;
-      const elapsed = performance.now() - t0;
-      frameCount.value = `Frames: ${target} | ${elapsed.toFixed(1)}ms`;
-    }
-  }
-  rafId = requestAnimationFrame(step);
+  publish(makeStocks());
+  frameCount.value = 'Updates: 0';
 }
 
-function run500() {
-  runFrames(500);
+function runBatch(total: number) {
+  stop();
+  frames = 0;
+  runUpdates(total, publish);
+  frameCount.value = `Updates: ${total}`;
 }
 
-defineExpose({ runFrames });
 </script>
 
 <template>
@@ -159,11 +67,24 @@ defineExpose({ runFrames });
                   type="button"
                   class="btn btn-primary btn-block"
                   id="run-500"
-                  @click="run500()"
+                  @click="runBatch(500)"
                 >
-                  Run 500 Frames
+                  Run 500 Updates
                 </button>
               </div>
+              <button type="button" id="reset-ticker" style="display: none" @click="resetTicker()">
+                Reset Ticker
+              </button>
+              <button
+                v-for="count in [10, 100, 1000, 10000]"
+                :key="count"
+                type="button"
+                :id="`run-${count}`"
+                style="display: none"
+                @click="runBatch(count)"
+              >
+                Run {{ count }}
+              </button>
             </div>
           </div>
         </div>
@@ -178,7 +99,7 @@ defineExpose({ runFrames });
             <th>Volume</th>
           </tr>
         </thead>
-        <tbody>
+        <tbody id="tbody">
           <tr
             v-for="stock in stocks"
             :key="stock.id"

@@ -126,6 +126,7 @@ function App() {
                 Read All
               </button>
             </div>
+            ${hBtn('reset-fields', 'Reset Fields', () => createFields(0))}
             ${hBtn('create-10', 'Create 10 Fields', () => createFields(10))}
             ${hBtn('create-10k', 'Create 10,000 Fields', () => createFields(10000))}
           </div>

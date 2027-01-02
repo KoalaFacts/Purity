@@ -1,83 +1,17 @@
 <script lang="ts">
-const A = [
-  'pretty',
-  'large',
-  'big',
-  'small',
-  'tall',
-  'short',
-  'long',
-  'handsome',
-  'plain',
-  'quaint',
-  'clean',
-  'elegant',
-  'easy',
-  'angry',
-  'crazy',
-  'helpful',
-  'mushy',
-  'odd',
-  'unsightly',
-  'adorable',
-  'important',
-  'inexpensive',
-  'cheap',
-  'expensive',
-  'fancy',
-];
-const C = [
-  'red',
-  'yellow',
-  'blue',
-  'green',
-  'pink',
-  'brown',
-  'purple',
-  'brown',
-  'white',
-  'black',
-  'orange',
-];
-const N = [
-  'table',
-  'chair',
-  'house',
-  'bbq',
-  'desk',
-  'car',
-  'pony',
-  'cookie',
-  'sandwich',
-  'burger',
-  'pizza',
-  'mouse',
-  'keyboard',
-];
+import { buildFilterData, type FilterItem, filterItems } from '../list-data.ts';
 
-interface Item {
-  id: number;
-  label: string;
-}
-
-let nid = 1;
-const rnd = (m: number) => (Math.random() * m) | 0;
-const mkLabel = () => `${A[rnd(A.length)]} ${C[rnd(C.length)]} ${N[rnd(N.length)]}`;
-function buildData(n: number): Item[] {
-  const d = new Array<Item>(n);
-  for (let i = 0; i < n; i++) d[i] = { id: nid++, label: mkLabel() };
-  return d;
-}
-
-let data: Item[] = $state.raw([]);
+let data: FilterItem[] = $state.raw([]);
 let query: string = $state('');
 
-const filtered: Item[] = $derived(
-  query ? data.filter((item) => item.label.toLowerCase().includes(query.toLowerCase())) : data,
-);
+const filtered = $derived(filterItems(data, query));
 
 function populate(n: number = 10000) {
-  data = buildData(n);
+  data = buildFilterData(n);
+}
+function clearData() {
+  data = [];
+  query = '';
 }
 function clearSearch() {
   query = '';
@@ -125,6 +59,9 @@ function onInput(e: Event) {
                 Clear Search
               </button>
             </div>
+            <button type="button" id="clear-data" style="display: none" onclick={clearData}>
+              Clear Data
+            </button>
             <button
               type="button"
               id="populate-1k"
@@ -154,7 +91,7 @@ function onInput(e: Event) {
       </div>
     </div>
     <table class="table table-hover table-striped test-data">
-      <tbody>
+      <tbody id="tbody">
         {#each filtered as item (item.id)}
           <tr>
             <td class="col-md-1">{item.id}</td>

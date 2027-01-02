@@ -12,7 +12,8 @@ import { preview } from 'vite';
 import { settings, sizes, type Sizes } from '../bundle-size/production.ts';
 import { checkFixtureParity } from './fixture-parity.ts';
 import { chromium } from './playwright-engines.ts';
-import { collectBenchProvenance } from './run-evidence.ts';
+import { collectBenchProvenance, median, p95 } from './run-evidence.ts';
+import { verifySetup, measureWithContract } from './workload-contracts.ts';
 import { verifySolidBuild } from './solid-target.ts';
 
 const root = resolve(import.meta.dirname, '..');
@@ -103,13 +104,6 @@ async function compareScene(browser: Browser, base: string, workload: Workload) 
 
 function round1(value: number): number {
   return Math.round(value * 10) / 10;
-}
-
-function trimmedMedian(samples: number[], drop = DROP_OUTLIERS): number {
-  const sorted = [...samples].sort((a, b) => a - b);
-  const kept = sorted.length > drop * 2 ? sorted.slice(drop, sorted.length - drop) : sorted;
-  const mid = kept.length >> 1;
-  return kept.length % 2 === 1 ? kept[mid]! : (kept[mid - 1]! + kept[mid]!) / 2;
 }
 
 interface OpSpec {
@@ -220,49 +214,49 @@ const OPS: OpSpec[] = [
   {
     workload: 'binding',
     name: 'Create 100 bound inputs',
-    setup: [],
+    setup: ['#reset-fields'],
     step: '#create-100',
     verify: assertInputCount(100, ''),
   },
   {
     workload: 'binding',
     name: 'Create 1,000 bound inputs',
-    setup: [],
+    setup: ['#reset-fields'],
     step: '#create-1000',
     verify: assertInputCount(1000, ''),
   },
   {
     workload: 'binding',
     name: 'Create 10,000 bound inputs',
-    setup: [],
+    setup: ['#reset-fields'],
     step: '#create-10k',
     verify: assertInputCount(10000, ''),
   },
   {
     workload: 'binding',
     name: 'Update all (1k)',
-    setup: ['#create-1000'],
+    setup: ['#reset-fields', '#create-1000'],
     step: '#update-all',
     verify: assertInputCount(1000, 'updated-1'),
   },
   {
     workload: 'binding',
     name: 'Update all (10k)',
-    setup: ['#create-10k'],
+    setup: ['#reset-fields', '#create-10k'],
     step: '#update-all',
     verify: assertInputCount(10000, 'updated-1'),
   },
   {
     workload: 'binding',
     name: 'Clear all (1k)',
-    setup: ['#create-1000', '#update-all'],
+    setup: ['#reset-fields', '#create-1000', '#update-all'],
     step: '#clear-all',
     verify: assertInputCount(1000, ''),
   },
   {
     workload: 'binding',
     name: 'Clear all (10k)',
-    setup: ['#create-10k', '#update-all'],
+    setup: ['#reset-fields', '#create-10k', '#update-all'],
     step: '#clear-all',
     verify: assertInputCount(10000, ''),
   },
@@ -282,24 +276,13 @@ async function runClick(page: Page, selector: string): Promise<void> {
   }, selector);
 }
 
-async function measureClick(page: Page, selector: string): Promise<number> {
-  return page.evaluate(async (s) => {
-    const t0 = performance.now();
-    const el = document.querySelector(s) as HTMLElement | null;
-    if (!el) throw new Error(`Missing selector: ${s}`);
-    el.click();
-    await new Promise<void>((r) => queueMicrotask(r));
-    document.body.offsetHeight;
-    return performance.now() - t0;
-  }, selector);
-}
-
 async function measureOp(
   browser: Browser,
   url: string,
   op: OpSpec,
 ): Promise<{
   medianMs: number;
+  p95Ms: number;
   minMs: number;
   maxMs: number;
   rawMs: number[];
@@ -310,28 +293,26 @@ async function measureOp(
   try {
     await page.goto(url, { waitUntil: 'networkidle' });
     await settle(page);
-    for (let w = 0; w < WARMUP; w++) {
-      for (const s of op.setup) {
-        await runClick(page, s);
-        await settle(page);
-      }
-      await runClick(page, op.step);
-      await settle(page);
-    }
     const raw: number[] = [];
-    for (let i = 0; i < ITERATIONS; i++) {
+    const scene = op.workload === 'rows' ? 'index' : 'binding';
+    const setup = op.setup.map((action) => ({ action }));
+    const steps = [{ action: op.step }];
+    for (let i = 0; i < WARMUP + ITERATIONS; i++) {
       for (const s of op.setup) {
         await runClick(page, s);
         await settle(page);
       }
-      const ms = await measureClick(page, op.step);
+      await verifySetup(page, scene, setup, steps);
+      const ms = await measureWithContract(page, scene, setup, steps);
       await op.verify(page);
       await settle(page);
       assert.deepEqual(errors, [], op.name);
-      raw.push(round1(ms));
+      assert(Number.isFinite(ms) && ms >= 0, 'Invalid timing');
+      if (i >= WARMUP) raw.push(ms);
     }
     return {
-      medianMs: round1(trimmedMedian(raw)),
+      medianMs: median(raw, DROP_OUTLIERS),
+      p95Ms: p95(raw),
       minMs: Math.min(...raw),
       maxMs: Math.max(...raw),
       rawMs: raw,
@@ -355,7 +336,7 @@ const MEMORY_OPS: MemoryOp[] = [
     workload: 'binding',
     name: 'Create 1k bound inputs',
     create: '#create-1000',
-    destroy: '#create-10',
+    destroy: '#reset-fields',
   },
 ];
 
@@ -396,14 +377,18 @@ async function measureMemory(
         );
       await gc();
       const base = await used();
+      const count = op.workload === 'binding' ? assertInputCount : assertRowCount;
+      await count(0)(page);
       await runClick(page, op.create);
       await settle(page);
       await gc();
       const afterCreate = await used();
+      await count(op.create === '#runlots' ? 10000 : 1000)(page);
       await runClick(page, op.destroy);
       await settle(page);
       await gc();
       const afterDestroy = await used();
+      await count(0)(page);
       assert.deepEqual(errors, [], op.name);
       createSamples.push(Math.round((afterCreate - base) / 1024));
       retainedSamples.push(Math.round((afterDestroy - base) / 1024));
@@ -412,8 +397,8 @@ async function measureMemory(
     }
   }
   return {
-    createKB: Math.round(trimmedMedian(createSamples, 0)),
-    retainedKB: Math.round(trimmedMedian(retainedSamples, 0)),
+    createKB: Math.round(median(createSamples, 0)),
+    retainedKB: Math.round(median(retainedSamples, 0)),
     createSamplesKB: createSamples,
     retainedSamplesKB: retainedSamples,
   };
@@ -455,14 +440,14 @@ try {
   const timings = [];
   for (const [i, op] of OPS.entries()) {
     const { purity, solid } = await compare('timing', op, i, (url) => measureOp(browser!, url, op));
-    const faster =
-      purity.medianMs < solid.medianMs
-        ? 'purity'
-        : solid.medianMs < purity.medianMs
-          ? 'solid'
-          : 'tie';
-    timings.push({ workload: op.workload, op: op.name, purity, solid, faster });
-    console.log(`${op.name}: purity ${purity.medianMs}ms | solid ${solid.medianMs}ms -> ${faster}`);
+    timings.push({ workload: op.workload, op: op.name, purity, solid });
+    console.log(
+      op.name +
+        ' | median (ms) | Purity ' +
+        round1(purity.medianMs) +
+        ' | Solid ' +
+        round1(solid.medianMs),
+    );
   }
 
   const memory = [];
@@ -472,12 +457,12 @@ try {
     );
     memory.push({ workload: op.workload, op: op.name, purity, solid });
     console.log(
-      `[mem] ${op.name}: purity ${purity.createKB}KB (ret ${purity.retainedKB}KB) | solid ${solid.createKB}KB (ret ${solid.retainedKB}KB)`,
+      `[mem] ${op.name}: purity ${purity.createKB} KiB (ret ${purity.retainedKB} KiB) | solid ${solid.createKB} KiB (ret ${solid.retainedKB} KiB)`,
     );
   }
 
   const report = {
-    schemaVersion: 2,
+    schemaVersion: 3,
     scope:
       'SV2-001/SV2-015 workspace rows and binding. Chromium click to forced layout, forced-GC heap deltas, and scripts loaded by the semantic parity checks.',
     generatedAt: new Date().toISOString(),
@@ -512,9 +497,6 @@ try {
     },
     summary: {
       totalOps: timings.length,
-      purityFaster: timings.filter((t) => t.faster === 'purity').length,
-      solidFaster: timings.filter((t) => t.faster === 'solid').length,
-      ties: timings.filter((t) => t.faster === 'tie').length,
     },
     wholeRowAccepted: false,
   };

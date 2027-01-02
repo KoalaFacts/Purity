@@ -4,90 +4,11 @@
 import { compute, each, mount, state } from '@purityjs/core';
 import { html } from '@purityjs/core/jit';
 
-// ---------------------------------------------------------------------------
-// Data generation
-// ---------------------------------------------------------------------------
-
-const A = [
-  'pretty',
-  'large',
-  'big',
-  'small',
-  'tall',
-  'short',
-  'long',
-  'handsome',
-  'plain',
-  'quaint',
-  'clean',
-  'elegant',
-  'easy',
-  'angry',
-  'crazy',
-  'helpful',
-  'mushy',
-  'odd',
-  'unsightly',
-  'adorable',
-  'important',
-  'inexpensive',
-  'cheap',
-  'expensive',
-  'fancy',
-];
-const C = [
-  'red',
-  'yellow',
-  'blue',
-  'green',
-  'pink',
-  'brown',
-  'purple',
-  'brown',
-  'white',
-  'black',
-  'orange',
-];
-const N = [
-  'table',
-  'chair',
-  'house',
-  'bbq',
-  'desk',
-  'car',
-  'pony',
-  'cookie',
-  'sandwich',
-  'burger',
-  'pizza',
-  'mouse',
-  'keyboard',
-];
-
-interface Item {
-  id: number;
-  label: string;
-}
-
-let nextId = 1;
-let seed = 1;
-const rnd = (m: number) => {
-  seed = (seed * 1664525 + 1013904223) >>> 0;
-  return seed % m;
-};
-const mkLabel = () => `${A[rnd(A.length)]} ${C[rnd(C.length)]} ${N[rnd(N.length)]}`;
-
-function buildData(count: number): Item[] {
-  const d = new Array<Item>(count);
-  for (let i = 0; i < count; i++) d[i] = { id: nextId++, label: mkLabel() };
-  return d;
-}
+import { buildSortData, type Item, sortItems, type SortMode } from '../list-data.ts';
 
 // ---------------------------------------------------------------------------
 // State
 // ---------------------------------------------------------------------------
-
-type SortMode = 'none' | 'id-asc' | 'id-desc' | 'label-asc';
 
 const data = state<Item[]>([]);
 const sortMode = state<SortMode>('none');
@@ -96,24 +17,14 @@ const sortMode = state<SortMode>('none');
 // Computed
 // ---------------------------------------------------------------------------
 
-const sorted = compute(() => {
-  const source = data();
-  const mode = sortMode();
-  if (mode === 'none' || mode === 'id-asc') return source;
-
-  const s = source.slice();
-  if (mode === 'id-desc') s.reverse();
-  else if (mode === 'label-asc')
-    s.sort((a, b) => (a.label < b.label ? -1 : a.label > b.label ? 1 : 0));
-  return s;
-});
+const sorted = compute(() => sortItems(data(), sortMode()));
 
 // ---------------------------------------------------------------------------
 // Actions
 // ---------------------------------------------------------------------------
 
 function populate(count: number) {
-  data(buildData(count));
+  data(buildSortData(count));
   sortMode('none');
 }
 
@@ -196,20 +107,13 @@ const fragment = each(
     return html`
       <tr>
         <td class="col-md-1">${String(r.id)}</td>
-        <td class="col-md-4"><a href="#" class="lbl">${r.label}</a></td>
+        <td class="col-md-4"><span class="lbl">${r.label}</span></td>
       </tr>
     ` as unknown as HTMLTableRowElement;
   },
   (item: Item) => item.id,
 );
 tbody.appendChild(fragment);
-
-// Event delegation — prevents default on label clicks
-tbody.addEventListener('click', (e) => {
-  const a = (e.target as HTMLElement).closest('a');
-  if (!a) return;
-  e.preventDefault();
-});
 
 // ---------------------------------------------------------------------------
 // Mount

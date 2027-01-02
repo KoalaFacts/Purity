@@ -6,73 +6,10 @@ import { useState } from 'react';
 import { createPortal } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 
-// ---------------------------------------------------------------------------
-// Data generation
-// ---------------------------------------------------------------------------
-
-const A = [
-  'pretty',
-  'large',
-  'big',
-  'small',
-  'tall',
-  'short',
-  'long',
-  'handsome',
-  'plain',
-  'quaint',
-  'clean',
-  'elegant',
-  'easy',
-  'angry',
-  'crazy',
-  'helpful',
-  'mushy',
-  'odd',
-  'unsightly',
-  'adorable',
-  'important',
-  'inexpensive',
-  'cheap',
-  'expensive',
-  'fancy',
-];
-const C = [
-  'red',
-  'yellow',
-  'blue',
-  'green',
-  'pink',
-  'brown',
-  'purple',
-  'brown',
-  'white',
-  'black',
-  'orange',
-];
-const N = [
-  'table',
-  'chair',
-  'house',
-  'bbq',
-  'desk',
-  'car',
-  'pony',
-  'cookie',
-  'sandwich',
-  'burger',
-  'pizza',
-  'mouse',
-  'keyboard',
-];
+import { createLabelGenerator } from '../list-data.ts';
 
 let nid = 1;
-let seed = 1;
-const rnd = (m: number) => {
-  seed = (seed * 1664525 + 1013904223) >>> 0;
-  return seed % m;
-};
-const mkLabel = () => `${A[rnd(A.length)]} ${C[rnd(C.length)]} ${N[rnd(N.length)]}`;
+const mkLabel = createLabelGenerator();
 
 interface Row {
   id: number;
@@ -249,7 +186,6 @@ function App() {
               <a
                 href="#"
                 className="lbl"
-                aria-label="Select row"
                 onClick={(e) => {
                   e.preventDefault();
                   setSelectedId(row.id);

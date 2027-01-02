@@ -43,10 +43,31 @@ function run(mode = 'valid', settings: Record<string, string | undefined> = {}) 
   files.push(...paths);
   expect(paths, output).toHaveLength(1);
   const report = JSON.parse(readFileSync(paths[0], 'utf8'));
-  return { exit: result.status, report };
+  return { exit: result.status, report, output };
 }
 
 describe('benchmark runner evidence (synthetic browser)', () => {
+  it.each(['pageerror', 'bad-dom'])('rejects %s even if the timer can return a number', (mode) => {
+    const { exit, report } = run(mode, { MEM_ITERATIONS: '0' });
+    expect(exit).toBe(1);
+    expect(report.complete).toBe(false);
+    expect(report.timings[0].verified).toBe(false);
+    expect(report.timings[0].raw).toEqual([]);
+    expect(report.errors[0].message).toContain('SYNTHETIC');
+  });
+  it('keeps negative heap deltas without awarding a win', () => {
+    const { exit, report, output } = run('negative-memory');
+    expect(exit).toBe(0);
+    expect(report.memory[0]).toMatchObject({ verified: true, createKB: -1, retainedKB: -2 });
+    expect(output).not.toMatch(/Winner|Best Cleanup|ERR|→/);
+  });
+  it('excludes unmatched workloads from comparison', () => {
+    const { exit, report, output } = run('valid', { PAGES: 'diamond', MEM_ITERATIONS: '0' });
+    expect(exit).toBe(0);
+    expect(report.timings[0].verified).toBe(false);
+    expect(output).toContain('diagnostic only');
+  });
+
   it('rejects linked stylesheets before recording samples', () => {
     const { exit, report } = run('stylesheet');
     expect(exit).toBe(1);

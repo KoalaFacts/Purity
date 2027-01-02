@@ -437,6 +437,14 @@ Use the verified Solid versions in [SV2-001](#sv2-001) for each matched applicat
 
 Follow the [benchmark setup and parity checks](../benchmark/tools/README.md) before timing. The [December 2026 exploratory snapshot](../benchmark/solid-v2/exploratory/2026-12-03/README.md) used Purity `668e62a` and Solid 2.0.4. The [older matched rows and binding report](../benchmark/solid-v2/sv2-015-rc18-rows-binding-report.json) used rc.18. Both retain their original scope.
 
+The five-framework Chromium check covers 80 operations and five heap
+lifecycles. On the previous fixtures, timing a batch of ten ended before
+Purity updated and Vue had no matching button. The filter teardown left
+10,000 rows in all five apps. With the new fixtures, Chromium 159.0.8154.6
+passed all 400 operation outcomes and 25 heap checks. This one-pass check
+establishes behavior only. The remaining 31 operations are diagnostic.
+See the [measurement protocol](../benchmark/tools/README.md#five-framework-measurements-sv2-001-and-sv2-015).
+
 **Application consequence:** Without current comparable samples, the next performance optimization has no defensible bottleneck or regression baseline.
 
 **Acceptance:**

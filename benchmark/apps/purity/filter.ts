@@ -4,112 +4,27 @@
 import { compute, each, mount, state } from '@purityjs/core';
 import { html } from '@purityjs/core/jit';
 
-// ---------------------------------------------------------------------------
-// Data generation
-// ---------------------------------------------------------------------------
-
-const A = [
-  'pretty',
-  'large',
-  'big',
-  'small',
-  'tall',
-  'short',
-  'long',
-  'handsome',
-  'plain',
-  'quaint',
-  'clean',
-  'elegant',
-  'easy',
-  'angry',
-  'crazy',
-  'helpful',
-  'mushy',
-  'odd',
-  'unsightly',
-  'adorable',
-  'important',
-  'inexpensive',
-  'cheap',
-  'expensive',
-  'fancy',
-];
-const C = [
-  'red',
-  'yellow',
-  'blue',
-  'green',
-  'pink',
-  'brown',
-  'purple',
-  'brown',
-  'white',
-  'black',
-  'orange',
-];
-const N = [
-  'table',
-  'chair',
-  'house',
-  'bbq',
-  'desk',
-  'car',
-  'pony',
-  'cookie',
-  'sandwich',
-  'burger',
-  'pizza',
-  'mouse',
-  'keyboard',
-];
-
-interface Item {
-  id: number;
-  label: string;
-  lowerLabel: string;
-}
-
-let nextId = 1;
-let seed = 1;
-const rnd = (m: number) => {
-  seed = (seed * 1664525 + 1013904223) >>> 0;
-  return seed % m;
-};
-const mkLabel = () => `${A[rnd(A.length)]} ${C[rnd(C.length)]} ${N[rnd(N.length)]}`;
-
-function buildData(count: number): Item[] {
-  const d = new Array<Item>(count);
-  for (let i = 0; i < count; i++) {
-    const label = mkLabel();
-    d[i] = { id: nextId++, label, lowerLabel: label.toLowerCase() };
-  }
-  return d;
-}
+import { buildFilterData, type FilterItem, filterItems } from '../list-data.ts';
 
 // ---------------------------------------------------------------------------
 // State
 // ---------------------------------------------------------------------------
 
-const data = state<Item[]>([]);
+const data = state<FilterItem[]>([]);
 const query = state('');
 
 // ---------------------------------------------------------------------------
 // Computed
 // ---------------------------------------------------------------------------
 
-const filtered = compute(() => {
-  const q = query().toLowerCase();
-  if (!q) return data();
-  return data().filter((item) => item.lowerLabel.includes(q));
-});
+const filtered = compute(() => filterItems(data(), query()));
 
 // ---------------------------------------------------------------------------
 // Actions
 // ---------------------------------------------------------------------------
 
 function populate(count: number) {
-  data(buildData(count));
+  data(buildFilterData(count));
 }
 
 function clearSearch() {
@@ -162,6 +77,10 @@ function ButtonBar() {
                 Clear Search
               </button>
             </div>
+            ${hBtn('clear-data', 'Clear Data', () => {
+              data([]);
+              query('');
+            })}
             ${hBtn('populate-10', 'Populate 10', () => populate(10))}
             ${hBtn('populate-100', 'Populate 100', () => populate(100))}
             ${hBtn('populate-1k', 'Populate 1k', () => populate(1000))}
@@ -180,25 +99,18 @@ const tbody = document.getElementById('tbody')!;
 
 const fragment = each(
   () => filtered(),
-  (item: () => Item) => {
+  (item: () => FilterItem) => {
     const r = item();
     return html`
       <tr>
         <td class="col-md-1">${String(r.id)}</td>
-        <td class="col-md-4"><a href="#" class="lbl">${r.label}</a></td>
+        <td class="col-md-4"><span class="lbl">${r.label}</span></td>
       </tr>
     ` as unknown as HTMLTableRowElement;
   },
-  (item: Item) => item.id,
+  (item: FilterItem) => item.id,
 );
 tbody.appendChild(fragment);
-
-// Event delegation — prevents default on label clicks
-tbody.addEventListener('click', (e) => {
-  const a = (e.target as HTMLElement).closest('a');
-  if (!a) return;
-  e.preventDefault();
-});
 
 // ---------------------------------------------------------------------------
 // Mount

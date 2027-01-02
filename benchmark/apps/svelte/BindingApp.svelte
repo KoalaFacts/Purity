@@ -93,6 +93,14 @@ function readAll() {
             </div>
             <button
               type="button"
+              id="reset-fields"
+              style="display:none"
+              onclick={() => createFields(0)}
+            >
+              Reset Fields
+            </button>
+            <button
+              type="button"
               id="create-10"
               style="display:none"
               onclick={() => createFields(10)}
@@ -115,7 +123,8 @@ function readAll() {
     <div id="container">
       {#each fields as field (field.id)}
         <div>
-          <label>Field {field.id}: <input bind:value={field.value} /></label>
+          <label for={`field-${field.id}`}>Field {field.id}:</label>
+          <input id={`field-${field.id}`} bind:value={field.value} />
         </div>
       {/each}
     </div>

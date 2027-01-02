@@ -1,61 +1,7 @@
 <script setup lang="ts">
 import { ref, shallowRef } from 'vue';
 
-const A = [
-  'pretty',
-  'large',
-  'big',
-  'small',
-  'tall',
-  'short',
-  'long',
-  'handsome',
-  'plain',
-  'quaint',
-  'clean',
-  'elegant',
-  'easy',
-  'angry',
-  'crazy',
-  'helpful',
-  'mushy',
-  'odd',
-  'unsightly',
-  'adorable',
-  'important',
-  'inexpensive',
-  'cheap',
-  'expensive',
-  'fancy',
-];
-const C = [
-  'red',
-  'yellow',
-  'blue',
-  'green',
-  'pink',
-  'brown',
-  'purple',
-  'brown',
-  'white',
-  'black',
-  'orange',
-];
-const N = [
-  'table',
-  'chair',
-  'house',
-  'bbq',
-  'desk',
-  'car',
-  'pony',
-  'cookie',
-  'sandwich',
-  'burger',
-  'pizza',
-  'mouse',
-  'keyboard',
-];
+import { createLabelGenerator } from '../list-data.ts';
 
 interface RowItem {
   id: number;
@@ -63,8 +9,7 @@ interface RowItem {
 }
 
 let nid = 1;
-const rnd = (m: number) => (Math.random() * m) | 0;
-const mkLabel = () => `${A[rnd(A.length)]} ${C[rnd(C.length)]} ${N[rnd(N.length)]}`;
+const mkLabel = createLabelGenerator();
 function mkData(n: number): RowItem[] {
   const d = new Array<RowItem>(n);
   for (let i = 0; i < n; i++) d[i] = { id: nid++, label: mkLabel() };
@@ -181,14 +126,14 @@ function remove(id: number) {
         </div>
       </div>
       <table class="table table-hover table-striped test-data">
-        <tbody>
+        <tbody id="tbody">
           <tr v-for="row in data" :key="row.id" :class="{ danger: row.id === selectedId }">
             <td class="col-md-1">{{ row.id }}</td>
             <td class="col-md-4">
               <a href="#" class="lbl" @click.prevent="select(row.id)">{{ row.label }}</a>
             </td>
             <td class="col-md-1">
-              <a href="#" class="remove" @click.prevent="remove(row.id)"
+              <a href="#" class="remove" aria-label="Remove row" @click.prevent="remove(row.id)"
                 ><span class="remove glyphicon glyphicon-remove" aria-hidden="true"></span
               ></a>
             </td>

@@ -108,6 +108,14 @@ function readAll() {
               >
                 Create 10000 Fields
               </button>
+              <button
+                type="button"
+                id="reset-fields"
+                style="display: none"
+                @click="createFields(0)"
+              >
+                Reset Fields
+              </button>
               <button type="button" id="create-10" style="display: none" @click="createFields(10)">
                 Create 10 Fields
               </button>
@@ -118,8 +126,8 @@ function readAll() {
       <div id="result">{{ result }}</div>
       <div id="container">
         <div v-for="field in fields" :key="field.id">
-          <label>Field {{ field.id }}:</label>
-          <input v-model="field.value" />
+          <label :for="`field-${field.id}`">Field {{ field.id }}:</label>
+          <input :id="`field-${field.id}`" v-model="field.value" />
         </div>
       </div>
     </div>

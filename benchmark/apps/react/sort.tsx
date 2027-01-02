@@ -4,84 +4,7 @@ import { useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 
-// ---------------------------------------------------------------------------
-// Data generation
-// ---------------------------------------------------------------------------
-
-const A = [
-  'pretty',
-  'large',
-  'big',
-  'small',
-  'tall',
-  'short',
-  'long',
-  'handsome',
-  'plain',
-  'quaint',
-  'clean',
-  'elegant',
-  'easy',
-  'angry',
-  'crazy',
-  'helpful',
-  'mushy',
-  'odd',
-  'unsightly',
-  'adorable',
-  'important',
-  'inexpensive',
-  'cheap',
-  'expensive',
-  'fancy',
-];
-const C = [
-  'red',
-  'yellow',
-  'blue',
-  'green',
-  'pink',
-  'brown',
-  'purple',
-  'brown',
-  'white',
-  'black',
-  'orange',
-];
-const N = [
-  'table',
-  'chair',
-  'house',
-  'bbq',
-  'desk',
-  'car',
-  'pony',
-  'cookie',
-  'sandwich',
-  'burger',
-  'pizza',
-  'mouse',
-  'keyboard',
-];
-
-interface Item {
-  id: number;
-  label: string;
-}
-
-let nextId = 1;
-let seed = 1;
-const rnd = (m: number) => {
-  seed = (seed * 1664525 + 1013904223) >>> 0;
-  return seed % m;
-};
-const mkLabel = () => `${A[rnd(A.length)]} ${C[rnd(C.length)]} ${N[rnd(N.length)]}`;
-
-function buildData(count: number): Item[] {
-  const d = new Array<Item>(count);
-  for (let i = 0; i < count; i++) d[i] = { id: nextId++, label: mkLabel() };
-  return d;
-}
+import { buildSortData, type Item, sortItems, type SortMode } from '../list-data.ts';
 
 // ---------------------------------------------------------------------------
 // Hidden benchmark button helper
@@ -99,22 +22,14 @@ function HBtn(props: { id: string; onClick: () => void; children: string }) {
 // App component
 // ---------------------------------------------------------------------------
 
-type SortMode = 'none' | 'id-asc' | 'id-desc' | 'label-asc';
-
 function App() {
   const [data, setData] = useState<Item[]>([]);
   const [sortMode, setSortMode] = useState<SortMode>('none');
 
-  const sorted = useMemo(() => {
-    const s = data.slice();
-    if (sortMode === 'id-asc') s.sort((a, b) => a.id - b.id);
-    else if (sortMode === 'id-desc') s.sort((a, b) => b.id - a.id);
-    else if (sortMode === 'label-asc') s.sort((a, b) => a.label.localeCompare(b.label));
-    return s;
-  }, [data, sortMode]);
+  const sorted = useMemo(() => sortItems(data, sortMode), [data, sortMode]);
 
   function populate(n: number) {
-    setData(buildData(n));
+    setData(buildSortData(n));
     setSortMode('none');
   }
 
@@ -182,9 +97,7 @@ function App() {
           <tr key={item.id}>
             <td className="col-md-1">{item.id}</td>
             <td className="col-md-4">
-              <a href="#" className="lbl" aria-label="Item">
-                {item.label}
-              </a>
+              <span className="lbl">{item.label}</span>
             </td>
           </tr>
         )),

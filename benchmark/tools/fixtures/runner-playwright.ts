@@ -13,12 +13,13 @@ export const chromium = { async launch() {
    if(mode==='new-page') throw new Error('SYNTHETIC newPage');
    let timing=0, heap=0;
    return {
+    on(event,cb){if(event==='pageerror'&&mode==='pageerror')cb(new Error('SYNTHETIC pageerror'));},
     async goto(){}, async fill(){}, async waitForTimeout(){},
     locator() { return { async count() { return mode === 'stylesheet' ? 1 : 0; } }; },
     async close(){if(mode==='page-close')throw new Error('SYNTHETIC page.close');},
     async evaluate(fn,arg){
-     if(Array.isArray(arg)) { timing++; if(mode==='partial-timing'&&timing===2)throw new Error('SYNTHETIC second timing'); return 5; }
-     if(String(fn).includes('performance.memory')||String(fn).includes('usedJSHeapSize')) { heap++; if(mode==='destroy-memory'&&heap===3)throw new Error('SYNTHETIC after destroy'); if(mode==='partial-memory'&&heap===4)throw new Error('SYNTHETIC second memory'); if(mode==='no-memory')return -1; return [100,102,101][(heap-1)%3]; }
+     if(arg?.measure) { if(mode==='bad-dom')throw new Error('SYNTHETIC wrong DOM'); timing++; if(mode==='partial-timing'&&timing===2)throw new Error('SYNTHETIC second timing'); return 5; }
+     if(String(fn).includes('performance.memory')||String(fn).includes('usedJSHeapSize')) { heap++; if(mode==='destroy-memory'&&heap===3)throw new Error('SYNTHETIC after destroy'); if(mode==='partial-memory'&&heap===4)throw new Error('SYNTHETIC second memory'); if(mode==='no-memory')return -1; if(mode==='negative-memory')return [100,99,98][(heap-1)%3]; return [100,102,101][(heap-1)%3]; }
     }
    };
  }

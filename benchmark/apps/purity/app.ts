@@ -5,65 +5,7 @@
 import { each, mount, state, type StateAccessor } from '@purityjs/core';
 import { html } from '@purityjs/core/jit';
 
-// ---------------------------------------------------------------------------
-// Data generation
-// ---------------------------------------------------------------------------
-
-const adjectives = [
-  'pretty',
-  'large',
-  'big',
-  'small',
-  'tall',
-  'short',
-  'long',
-  'handsome',
-  'plain',
-  'quaint',
-  'clean',
-  'elegant',
-  'easy',
-  'angry',
-  'crazy',
-  'helpful',
-  'mushy',
-  'odd',
-  'unsightly',
-  'adorable',
-  'important',
-  'inexpensive',
-  'cheap',
-  'expensive',
-  'fancy',
-];
-const colours = [
-  'red',
-  'yellow',
-  'blue',
-  'green',
-  'pink',
-  'brown',
-  'purple',
-  'brown',
-  'white',
-  'black',
-  'orange',
-];
-const nouns = [
-  'table',
-  'chair',
-  'house',
-  'bbq',
-  'desk',
-  'car',
-  'pony',
-  'cookie',
-  'sandwich',
-  'burger',
-  'pizza',
-  'mouse',
-  'keyboard',
-];
+import { createLabelGenerator } from '../list-data.ts';
 
 interface Row {
   id: number;
@@ -71,14 +13,7 @@ interface Row {
 }
 
 let nextId = 1;
-// Like Solid, seed and IDs persist across actions and reset on page load only.
-let seed = 1;
-const random = (max: number) => {
-  seed = (seed * 1664525 + 1013904223) >>> 0;
-  return seed % max;
-};
-const buildLabel = () =>
-  `${adjectives[random(adjectives.length)]} ${colours[random(colours.length)]} ${nouns[random(nouns.length)]}`;
+const buildLabel = createLabelGenerator();
 
 function buildData(count: number): Row[] {
   const d = new Array<Row>(count);

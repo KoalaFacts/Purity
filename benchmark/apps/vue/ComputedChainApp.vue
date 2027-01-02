@@ -22,11 +22,11 @@ function setup(levels = 1000) {
   source.value = 0;
 }
 function update() {
-  source.value = (Math.random() * 100) | 0;
+  source.value++;
 }
 function update10x() {
   for (let i = 0; i < 10; i++) {
-    source.value = (Math.random() * 100) | 0;
+    source.value++;
   }
 }
 

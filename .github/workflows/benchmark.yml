@@ -1,19 +1,16 @@
-name: Benchmark — Purity vs Solid vs Svelte vs Vue
-
-# Manually triggered from the Actions tab.
-# Runs headless Chromium benchmark comparing Purity against SolidJS, Svelte, and Vue.
-# Results published to GitHub Pages at https://koalafacts.github.io/Purity/
+name: Benchmark — Purity, Solid, Svelte, Vue and React
 
 on:
   workflow_dispatch:
     inputs:
       iterations:
-        description: 'Measured iterations per operation (default: 5)'
-        required: false
-        default: '5'
+        description: 'Measured samples per operation (minimum 20)'
+        type: choice
+        options: ['20', '30', '50']
+        default: '20'
 
 permissions:
-  contents: write
+  contents: read
   pages: write
   id-token: write
 
@@ -26,7 +23,9 @@ jobs:
   benchmark:
     name: Run benchmark in headless Chromium
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    if: github.ref == 'refs/heads/main'
+    environment: github-pages
+    timeout-minutes: 180
 
     steps:
       - name: Checkout repository
@@ -56,19 +55,10 @@ jobs:
         # Also builds the Purity report app for GitHub Pages
         run: npm run build -w benchmark
 
-      - name: Start production preview server
-        run: npm run preview -w benchmark -- --port 4173 &
-
-      - name: Wait for server to be ready
-        run: sleep 3
-
-      - name: Run benchmark (100 scenarios × 4 frameworks)
-        # Playwright drives headless Chromium through each scenario page
-        # Each operation: 3 warmup + N measured iterations, metric: median
-        run: |
-          set -o pipefail
-          cd benchmark
-          ITERATIONS=${{ inputs.iterations || '5' }} MEM_ITERATIONS=2 npx tsx run-bench.ts | tee benchmark-results.md
+      - name: Verify workload outcomes and record production samples
+        env:
+          ITERATIONS: ${{ inputs.iterations }}
+        run: node benchmark/run-bench.ts --publishable
 
       - name: Archive raw benchmark samples and provenance
         # Preserve evidence even if the benchmark itself reports a failure.
@@ -77,13 +67,10 @@ jobs:
         with:
           name: benchmark-raw-${{ github.run_id }}-${{ github.run_attempt }}
           path: benchmark/dist/benchmark-runs/*.json
-          if-no-files-found: warn
+          if-no-files-found: error
 
-      - name: Save results to history (last 3 runs)
-        run: |
-          mkdir -p benchmark/history
-          DATE=$(date +%Y-%m-%d-%H%M%S)
-          cp benchmark/benchmark-results.md "benchmark/history/${DATE}.md"
+      - name: Stage the validated JSON for this deployment
+        run: cp benchmark/dist/benchmark-results.json benchmark/benchmark-results.json
 
       - name: Build dashboard demo
         # Built before page generation so generate-pages.ts can copy
@@ -99,20 +86,15 @@ jobs:
       - name: Generate GitHub Pages site (report, dashboard, docs)
         # Injects benchmark JSON into the Vite-built Purity report app and
         # copies the dashboard demo build into /dashboard/.
-        run: npx tsx benchmark/generate-pages.ts
+        run: node benchmark/generate-pages.ts
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4.0.0
         with:
           path: gh-pages
 
+      - name: Check that main has not advanced during measurement
+        run: test "$(git ls-remote origin refs/heads/main | cut -f1)" = "$GITHUB_SHA"
+
       - name: Deploy to GitHub Pages
         uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
-
-      - name: Commit history to repository
-        run: |
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add benchmark/history/ benchmark/benchmark-results.md
-          git commit -m "bench: record results $(date +%Y-%m-%d)" || true
-          git push || true

@@ -4,11 +4,20 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vite-plus/test';
 
 import {
+  collectBenchProvenance,
+  createBenchReport,
+  validatePublicReport,
+  validateReportSource,
+  median,
+  p95,
   validateBenchRunInput,
   validateBenchSettings,
   writeBenchEvidence,
   type BenchRunInput,
 } from './run-evidence.ts';
+
+import { ALL_FRAMEWORKS, SCENARIOS, MEMORY_SCENARIOS } from './scenarios.ts';
+import { hasContract } from './workload-contracts.ts';
 
 const temporaryDirectories: string[] = [];
 
@@ -49,6 +58,8 @@ const input: BenchRunInput = {
       category: 'Update',
       op: 'update',
       framework: 'purity',
+      verified: true,
+      p95: 5,
       median: 3,
       raw: [5, 3, 2],
     },
@@ -57,6 +68,8 @@ const input: BenchRunInput = {
       category: 'Update',
       op: 'update',
       framework: 'solid',
+      verified: true,
+      p95: 5,
       median: 3,
       raw: [5, 3, 2],
     },
@@ -67,6 +80,7 @@ const input: BenchRunInput = {
       category: 'Memory',
       op: 'create',
       framework: 'purity',
+      verified: true,
       createKB: 2,
       retainedKB: 1,
       createSamplesKB: [2.5, 1.5],
@@ -77,6 +91,7 @@ const input: BenchRunInput = {
       category: 'Memory',
       op: 'create',
       framework: 'solid',
+      verified: true,
       createKB: 2,
       retainedKB: 1,
       createSamplesKB: [2.5, 1.5],
@@ -150,7 +165,7 @@ describe('SV2-015 raw benchmark evidence', () => {
     temporaryDirectories.push(dir);
     const file = writeBenchEvidence(input, provenance, dir);
     const report = JSON.parse(readFileSync(file, 'utf8'));
-    expect(report.schemaVersion).toBe(2);
+    expect(report.schemaVersion).toBe(3);
     expect(report.complete).toBe(true);
     expect(report.solidVersion).toBe(provenance.lockedVersions['solid-js']);
     expect(report.timings[0].raw).toEqual([5, 3, 2]);
@@ -185,4 +200,131 @@ describe('SV2-015 raw benchmark evidence', () => {
     expect(report.errors[0].message).toBe('selector missing');
     expect(report.measurementNotes.memory).toContain('not allocation sampling');
   });
+});
+
+// A complete synthetic inventory exercises publication only. Never write this to Pages.
+function publicationFixture() {
+  const fixtures = SCENARIOS.filter((s) => hasContract(s.page));
+  const frameworks = [...ALL_FRAMEWORKS];
+  const run: BenchRunInput = {
+    browserVersion: '156.0.0.0',
+    frameworks,
+    scenarioPages: fixtures.map((s) => s.page),
+    settings: { warmup: 5, iterations: 20, memoryIterations: 3, dropOutliers: 1, port: 4173 },
+    executionOrder: [],
+    timings: [],
+    memory: [],
+    errors: [],
+  };
+  for (const scene of fixtures)
+    for (const op of scene.ops) {
+      run.executionOrder.push({
+        phase: 'timing',
+        scenario: scene.page,
+        operation: op.name,
+        frameworks,
+      });
+      for (const framework of frameworks)
+        run.timings.push({
+          scenario: scene.page,
+          category: scene.category,
+          op: op.name,
+          framework,
+          verified: true,
+          raw: Array.from({ length: 20 }, (_, i) => i),
+          median: 9.5,
+          p95: 18,
+        });
+    }
+  for (const scene of MEMORY_SCENARIOS)
+    for (const op of scene.ops) {
+      run.executionOrder.push({
+        phase: 'memory',
+        scenario: scene.page,
+        operation: op.name,
+        frameworks,
+      });
+      for (const framework of frameworks)
+        run.memory.push({
+          scenario: scene.page,
+          category: scene.category,
+          op: op.name,
+          framework,
+          verified: true,
+          createSamplesKB: [1, 2, 3],
+          retainedSamplesKB: [-1, -2, -3],
+          createKB: 2,
+          retainedKB: -2,
+        });
+    }
+  return createBenchReport(run, { ...collectBenchProvenance(), sourceDirty: false });
+}
+it('reports the nearest-rank tail before trimming and uses the symmetric median', () => {
+  const raw = [...Array(18).fill(2), 100, 101];
+  expect(p95(raw)).toBe(100);
+  expect(median(raw, 1)).toBe(2);
+  expect(raw.at(-1)).toBe(101);
+});
+it('publishes only the full five-framework inventory with reproducible statistics', () => {
+  const report = publicationFixture();
+  validatePublicReport(report);
+  validateReportSource(report);
+  expect(() =>
+    validateReportSource(report, { ...report.provenance, sourceRevision: '0'.repeat(40) }),
+  ).toThrow(/revision/);
+  expect(() =>
+    validateReportSource(report, {
+      ...report.provenance,
+      lockedVersions: { ...report.provenance.lockedVersions, react: '0.0.1' },
+    }),
+  ).toThrow(/package versions/);
+  const corruptions: ((r: typeof report) => void)[] = [
+    (r) => r.frameworks.pop(),
+    (r) => {
+      r.timings[0].verified = false;
+    },
+    (r) => {
+      r.timings[0].median = 0;
+    },
+    (r) => {
+      r.timings[0].p95 = 0;
+    },
+    (r) => {
+      r.timings[0].raw[0] = -0.1;
+    },
+    (r) => {
+      r.timings[0].raw[0] = Number.NaN;
+    },
+    (r) => {
+      r.memory[0].retainedKB = 2;
+    },
+    (r) => {
+      r.provenance.sourceDirty = true;
+    },
+    (r) => {
+      delete r.provenance.lockedVersions.react;
+    },
+    (r) => {
+      r.settings.warmup = 0;
+    },
+    (r) => {
+      r.executionOrder.shift();
+      r.timings.splice(0, 5);
+    },
+    (r) => {
+      r.executionOrder.pop();
+      r.memory.splice(-5);
+    },
+    (r) => {
+      r.timings[0] = r.timings[1];
+    },
+    (r) => {
+      r.schemaVersion = 2;
+    },
+  ];
+  for (const mutate of corruptions) {
+    const copy = structuredClone(report);
+    mutate(copy);
+    expect(() => validatePublicReport(copy), String(mutate)).toThrow();
+  }
 });

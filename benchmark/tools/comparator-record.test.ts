@@ -41,6 +41,9 @@ test('production evidence rejects profile builds and stale comparator inputs', (
   expect(() => verifySolidBuild({ ...stamp, lockSha256: 'stale' })).toThrow(
     /Rebuild the benchmark/,
   );
+  expect(() => verifySolidBuild({ ...stamp, fixtureSha256: 'stale' })).toThrow(
+    /Rebuild the benchmark/,
+  );
   for (const change of [
     { minify: false },
     { target: 'esnext' },

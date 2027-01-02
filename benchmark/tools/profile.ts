@@ -2,10 +2,10 @@
 //
 // Usage:
 //   node tools/profile.ts <framework> <scenario>
-//     framework: purity | solid | svelte | vue
+//     framework: purity | solid | svelte | vue | react
 //     scenario:  create | replace | append | update | swap | clear-after-create
 //
-// Output: /tmp/profiles/<framework>-<scenario>-<timestamp>/
+// Output: <temporary directory>/purity-profiles/<framework>-<scenario>-<timestamp>/
 //   cpu.cpuprofile     — load into Chrome DevTools Performance tab to view
 //   heap-before.heapsnapshot, heap-after.heapsnapshot
 //   metrics.json       — DOM nodes, layout count, paint count, network bytes
@@ -19,7 +19,8 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { chromium } from 'playwright';
 
-type Framework = 'purity' | 'solid' | 'svelte' | 'vue' | 'react';
+import { ALL_FRAMEWORKS } from './scenarios.ts';
+type Framework = (typeof ALL_FRAMEWORKS)[number];
 type ProfileStep =
   | { click: string; input?: undefined; value?: undefined }
   | { input: string; value: string; click?: undefined };
@@ -30,7 +31,7 @@ type Scenario = {
   capture: ProfileStep[];
 };
 
-const FRAMEWORKS = new Set<Framework>(['purity', 'solid', 'svelte', 'vue', 'react']);
+const FRAMEWORKS = new Set<Framework>(ALL_FRAMEWORKS);
 
 // scenario → (page, warmup steps, setup steps, capture step). Each step is a CSS
 // selector click or input update; the capture step is the operation we time and

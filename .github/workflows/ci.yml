@@ -242,6 +242,9 @@ jobs:
         id: fixture_parity
         run: npm run test:browser:parity -w purity-benchmark
 
+      - name: Check workload outcomes in all five frameworks without publishing timings
+        run: node benchmark/run-bench.ts --check
+
       - name: Check locked Solid workloads and matched production payloads
         run: |
           node --experimental-vm-modules --test benchmark/solid-v2/workloads.test.ts

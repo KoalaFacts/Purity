@@ -1,9 +1,9 @@
-// Run a scenario across all 4 frameworks and emit a side-by-side comparison
+// Run a scenario across all five frameworks and emit a side-by-side comparison
 // across CPU buckets, memory delta, DOM ops, and key counters.
 //
 // Usage: node tools/compare.ts <scenario>
 //
-// Runs profile.ts sequentially for purity, solid, svelte, vue, then prints a
+// Runs profile.ts sequentially for purity, solid, svelte, vue, react, then prints a
 // Markdown table.
 
 import { spawnSync } from 'node:child_process';
@@ -11,8 +11,8 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { ALL_FRAMEWORKS as FRAMEWORKS } from './scenarios.ts';
 const __dirname = dirname(fileURLToPath(import.meta.url));
-const FRAMEWORKS = ['purity', 'solid', 'svelte', 'vue', 'react'] as const;
 type Framework = (typeof FRAMEWORKS)[number];
 
 const scenario = process.argv[2];
@@ -156,8 +156,8 @@ function row(label: string, key: keyof Result, fmt: (v: number) => string = (v) 
   return `${s}|`;
 }
 
-console.log(`|  | purity | solid | svelte | vue | react |`);
-console.log(`|---|---|---|---|---|---|`);
+console.log('|  | ' + FRAMEWORKS.join(' | ') + ' |');
+console.log('|---|' + '---|'.repeat(FRAMEWORKS.length));
 console.log(row('wall (ms)', 'wall', (v) => v.toFixed(0)));
 console.log(row('jsUser self (ms)', 'jsUser'));
 console.log(row('domOps native (ms)', 'domOps'));

@@ -15,7 +15,7 @@ $effect(() => {
 });
 
 export function setup(levels = 1000) {
-  source = 1;
+  source = 0;
   // Update the loop iteration count dynamically
   chainLevels = levels;
 }
@@ -23,10 +23,10 @@ export function setup(levels = 1000) {
 let chainLevels = $state(1000);
 
 function update() {
-  source = (Math.random() * 1000) | 0;
+  source++;
 }
 function update10x() {
-  for (let i = 0; i < 10; i++) source = (Math.random() * 1000) | 0;
+  for (let i = 0; i < 10; i++) source++;
 }
 </script>
 

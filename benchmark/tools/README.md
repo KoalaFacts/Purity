@@ -47,10 +47,10 @@ node tools/analyze.ts <profile-dir>
 
 Run these commands from `benchmark` using Node 24.
 
-Frameworks: `purity | solid | svelte | vue`
+Frameworks: `purity | solid | svelte | vue | react`
 Scenarios: `create | append | replace | update | swap | clear-after-create`
 
-Each run writes artifacts to `/tmp/profiles/<framework>-<scenario>-<timestamp>/`:
+Each run writes artifacts to `<temporary directory>/purity-profiles/<framework>-<scenario>-<timestamp>/`:
 
 - `cpu.cpuprofile` — Chrome CPU profile. Drag into DevTools "Performance" tab
   to view a flame chart.
@@ -99,37 +99,82 @@ For a single scenario from the benchmark directory, run
 node tools/compare.ts <scenario>
 ```
 
-## Raw runner evidence (SV2-015)
+## Five-framework measurements (SV2-001 and SV2-015)
 
-Numeric environment inputs (`PORT`, `WARMUP`, `ITERATIONS`, `MEM_ITERATIONS`)
-must be whole decimal integer tokens; only unset variables select defaults.
-Malformed tokens and invalid selections are retained in `rawSettings` and produce
-an incomplete configuration-error archive before browser launch. Launch and
-cleanup errors also produce failed evidence; already collected timing and heap
-samples remain available, including a create delta when subsequent destroy fails.
-The runner's injected-browser regression tests use explicitly synthetic values;
-they are control-flow tests, not browser execution or performance measurements.
-
-When Solid is selected, the runner checks the production settings and lock
-hash served by the preview port before launching a browser. After a successful
-production benchmark build and preview, run the Playwright orchestrator with Node 24.
+Build once from a clean checkout with the root lock and Node 24. Run these
+commands at repository root after `npm ci` and `npx playwright install chromium`.
 
 ```bash
-cd benchmark
-FRAMEWORKS=purity,solid PAGES=binding MEM_ITERATIONS=3 node run-bench.ts
+npm run build:packages
+npm run build -w benchmark
+node benchmark/run-bench.ts --check
+PAGES=filter,ticker WARMUP=1 ITERATIONS=3 MEM_ITERATIONS=1 node benchmark/run-bench.ts --preview
 ```
 
-The runner now archives **all untrimmed timing samples**, raw per-round
-used-heap deltas, execution order, operation errors, browser/Node/CPU information,
-checkout SHA/dirty flag, root-lockfile and pinned-target hashes, and the
-**actual versions from the installed application's lockfile**. New reports are
-created exclusively under ignored `benchmark/dist/benchmark-runs/`; the prior
-reports cannot be overwritten. Serialization happens **after** timed regions.
-Failed scenario results remain in the report and cause a nonzero exit status.
+`--check` uses the production preview for one correctness pass, including
+teardown. Its numbers are ineligible for publication. `--preview` starts and
+closes a local server for a sampled run. Without either option, start the
+preview yourself and pass its `PORT` (default 4173). `FRAMEWORKS` and `PAGES`
+accept comma-separated subsets for investigation. Invalid names, non-integer
+settings, missing actions, page errors, stale results and missing samples fail
+the run. The preview stamp covers the lock, production settings and fixture
+sources. Rebuild after editing packages or fixtures.
 
-The report records the locked Solid version. Recheck application parity
-before drawing performance conclusions. Used-heap deltas after forced GC
-cannot establish total allocation cost or paired startup time.
+The default [inventory](./scenarios.ts) includes 80 timed operations and five
+heap scenarios across Purity, Solid, Svelte, Vue and React. The
+[checks](./workload-contracts.ts) cover all sizes, including 10,000 items.
+
+| Scenario              | What is checked                                                                                                                                                             |
+| --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Rows and lifecycle    | Counts, ordered IDs and labels, including fresh IDs on replacement, swaps, updates and teardown                                                                             |
+| Filtering and sorting | The same seeded labels, search preparation, query and order. Both ID sorts start from a shuffled list. Clearing a query restores the list. Clearing data removes every row. |
+| Binding and selection | Creation starts empty. Updates and clears check every field. Clearing starts with populated values. Selection checks each checkbox and the summary.                         |
+| Stock ticker          | Identical seeded batches of synchronous state writes, final status and all 50 stocks. Frameworks may batch DOM commits. No frame-rate claim.                                |
+
+The remaining 31 operations run only on explicit request. `computed-chain`
+and `diamond` use different graph models. `cart`, `conditional`, `tree` and
+`master-detail` lack complete outcome checks. These are diagnostic workloads.
+A successful diagnostic trace does not qualify for the public report.
+
+### How to read a run
+
+Each operation and framework gets a fresh page. Order rotates by operation
+within each phase. After checking the setup, the timer includes scripted
+dispatch, one microtask flush and forced layout. The DOM is checked immediately
+after the timer stops in the same task, before deferred work could make an
+incomplete sample look correct. Setup, validation, paint, input delay, cold
+startup and network costs are outside this interval. The report describes
+one Chromium run on one host. Repeat on the same hardware before drawing
+conclusions. It does not establish statistical significance or rank frameworks.
+
+Use the median for typical cost and nearest-rank p95 over **all** samples for
+the observed tail. The median drops one value from each end. Local defaults
+are three warmups and seven measurements, so local p95 is the maximum.
+Heap measurements use three forced-GC rounds by default. Both creation and
+post-teardown used-heap deltas are relative to the empty baseline, in KiB.
+Negative deltas are valid. These observations alone cannot measure allocations
+or prove a leak. Profile separately.
+
+### Publication and reproduction
+
+`node benchmark/run-bench.ts --publishable` requires a clean checkout,
+all five frameworks and every checked operation, at least five warmups,
+20 measurements and three heap rounds. The manual Benchmark workflow runs
+this on main. It stages `benchmark/dist/benchmark-results.json` as
+`benchmark/benchmark-results.json` for `node benchmark/generate-pages.ts`.
+The generator checks the revision, lock, inventory and statistics against raw
+samples. It joins cells by scenario, operation and framework. A bad report
+stops generation. Without a report the page links only historical Markdown.
+An ordinary main deployment does not carry a previous revision's results
+forward. Download a verified run from the report or the workflow artifact.
+
+Raw JSON under `benchmark/dist/benchmark-runs/` includes execution order,
+environment, source revision and dirty flag, lock and target hashes, locked
+package versions, errors and partial samples. Copy it before rebuilding since
+the build replaces `dist`. Reproduce at the named commit using its root lock
+and recorded settings. Use the dedicated comparison above for cross-engine
+DOM parity and standalone or shared JavaScript size. Neither suite measures
+full application startup, hydration, paint or real-user interaction latency.
 
 ## Accessibility fixtures
 

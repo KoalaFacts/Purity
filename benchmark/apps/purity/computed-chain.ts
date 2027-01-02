@@ -10,39 +10,39 @@ import { html } from '@purityjs/core/jit';
 // ---------------------------------------------------------------------------
 
 let source: ReturnType<typeof state<number>> | null = null;
-let chain: ComputedAccessor<number>[] = [];
+let stopWatching: (() => void) | null = null;
+const MOD = 1_000_000_007;
 
 const result = state('—');
-const isSetup = state(false);
 
 // ---------------------------------------------------------------------------
 // Actions
 // ---------------------------------------------------------------------------
 
 function setup(levels = 1000) {
+  stopWatching?.();
   source = state(0);
-  chain = [];
+  const chain: ComputedAccessor<number>[] = [];
   let prev: () => number = source;
   for (let i = 0; i < levels; i++) {
     const p = prev;
-    const c = compute(() => p() * 2 + 1);
+    const c = compute(() => (p() * 2 + 1) % MOD);
     chain.push(c);
     prev = c;
   }
-  watch(() => {
+  stopWatching = watch(() => {
     result(String(chain[chain.length - 1]()));
   });
-  isSetup(true);
 }
 
 function updateSource() {
-  if (source) source((Math.random() * 100) | 0);
+  if (source) source((value) => value + 1);
 }
 
 function updateSource10x() {
   if (source) {
     for (let i = 0; i < 10; i++) {
-      source((Math.random() * 100) | 0);
+      source((value) => value + 1);
     }
   }
 }

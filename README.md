@@ -147,8 +147,8 @@ See each package README for full API documentation.
 ## Benchmarks
 
 Framework comparisons require current versions and equivalent, framework-native
-workloads. The [benchmark source](./benchmark) records the scenarios and run
-method; rerun it before quoting performance results.
+workloads. See the [measurement guide](./benchmark/tools/README.md#five-framework-measurements-sv2-001-and-sv2-015)
+for workload checks, reproduction steps and the limits of the [public report](https://koalafacts.github.io/Purity/).
 
 **Live demo** — a polling dashboard built end-to-end on Purity (state,
 compute, resource with retry+pollInterval, lazyResource, debounced,

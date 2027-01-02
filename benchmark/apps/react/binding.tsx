@@ -118,6 +118,9 @@ function App() {
                   Read All
                 </button>
               </div>
+              <HBtn id="reset-fields" onClick={() => createFields(0)}>
+                Reset Fields
+              </HBtn>
               <HBtn id="create-10" onClick={() => createFields(10)}>
                 Create 10 Fields
               </HBtn>

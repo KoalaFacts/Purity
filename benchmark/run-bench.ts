@@ -17,6 +17,7 @@ import {
 } from './tools/workload-contracts.ts';
 import { verifySolidPreview } from './tools/solid-target.ts';
 import { checkFixtureStyles } from './tools/fixture-parity.ts';
+import { withProductionPreview } from './tools/preview.ts';
 import {
   collectBenchProvenance,
   validateReportSource,
@@ -553,19 +554,7 @@ async function run() {
     return main(PORT, 'localhost');
   if (checkOnly && forPublication)
     throw new Error('Choose either a workload check or a publishable run');
-  const { preview } = await import('vite');
-  const server = await preview({
-    configFile: false,
-    root: import.meta.dirname,
-    base: '/Purity/',
-    preview: { host: '127.0.0.1', port: 0, open: false },
-  });
-  try {
-    const url = new URL(server.resolvedUrls!.local[0]!);
-    await main(Number(url.port), url.hostname);
-  } finally {
-    await server.close();
-  }
+  return withProductionPreview((url) => main(Number(url.port), url.hostname));
 }
 run().catch((err) => {
   console.error('Benchmark failed:', err);

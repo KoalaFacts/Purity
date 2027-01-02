@@ -245,6 +245,9 @@ jobs:
       - name: Check workload outcomes in all five frameworks without publishing timings
         run: node benchmark/run-bench.ts --check
 
+      - name: Verify cold filtering and browser input on desktop and constrained touch
+        run: node benchmark/tools/bench-experience.ts --check
+
       - name: Check locked Solid workloads and matched production payloads
         run: |
           node --experimental-vm-modules --test benchmark/solid-v2/workloads.test.ts

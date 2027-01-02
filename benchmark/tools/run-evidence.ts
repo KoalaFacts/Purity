@@ -276,6 +276,19 @@ export function validateBenchRunInput(input: BenchRunInput): string[] {
   return problems;
 }
 
+export function benchmarkEnvironment(chromiumVersion: string) {
+  return {
+    node: process.version,
+    v8: process.versions.v8,
+    platform: process.platform,
+    arch: process.arch,
+    cpuModel: cpus()[0]?.model ?? 'unavailable',
+    logicalCpus: cpus().length,
+    totalMemoryBytes: totalmem(),
+    chromiumVersion,
+  };
+}
+
 export function createBenchReport(input: BenchRunInput, provenance: EvidenceProvenance) {
   const capturedAtUTC = new Date().toISOString();
   const validationErrors = validateBenchRunInput(input);
@@ -284,16 +297,7 @@ export function createBenchReport(input: BenchRunInput, provenance: EvidenceProv
     capturedAtUTC,
     purpose: 'Workspace benchmark with pinned framework and build inputs',
     provenance,
-    environment: {
-      node: process.version,
-      v8: process.versions.v8,
-      platform: process.platform,
-      arch: process.arch,
-      cpuModel: cpus()[0]?.model ?? 'unavailable',
-      logicalCpus: cpus().length,
-      totalMemoryBytes: totalmem(),
-      chromiumVersion: input.browserVersion,
-    },
+    environment: benchmarkEnvironment(input.browserVersion),
     settings: input.settings,
     rawSettings: input.rawSettings ?? {},
     frameworks: input.frameworks,

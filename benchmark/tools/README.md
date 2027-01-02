@@ -160,8 +160,8 @@ or prove a leak. Profile separately.
 `node benchmark/run-bench.ts --publishable` requires a clean checkout,
 all five frameworks and every checked operation, at least five warmups,
 20 measurements and three heap rounds. The manual Benchmark workflow runs
-this on main. It stages `benchmark/dist/benchmark-results.json` as
-`benchmark/benchmark-results.json` for `node benchmark/generate-pages.ts`.
+this on main. It copies the generated `benchmark/dist/benchmark-results.json`
+to the benchmark workspace root for `node benchmark/generate-pages.ts`.
 The generator checks the revision, lock, inventory and statistics against raw
 samples. It joins cells by scenario, operation and framework. A bad report
 stops generation. Without a report the page links only historical Markdown.

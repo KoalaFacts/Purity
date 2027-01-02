@@ -125,3 +125,12 @@ test('the required JSON placeholder preserves markup and replacement patterns as
   expect(document.querySelector('span')).toBeNull();
   expect(JSON.parse(document.getElementById('bench-data')!.textContent!)).toEqual(data);
 });
+
+test('the source table determines units even when a heap sample also carries timing fields', () => {
+  const mixed = structuredClone(report);
+  Object.assign(
+    mixed.memory.find((row) => row.framework === 'react')!,
+    { median: 111, p95: 222 },
+  );
+  expect(summarizeReport(mixed).memory[0].values.at(-1)).toEqual([14, 1]);
+});

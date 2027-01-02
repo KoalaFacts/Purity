@@ -22,7 +22,11 @@ export interface ReportRow {
 }
 
 // Join by operation and framework identity. Framework order varies between operations.
-function rows(samples: Sample[], frameworks: string[]): ReportRow[] {
+function rows<T extends Sample>(
+  samples: T[],
+  frameworks: string[],
+  project: (sample: T) => [number, number],
+): ReportRow[] {
   const groups = Map.groupBy(samples, (s) => JSON.stringify([s.scenario, s.op]));
   const result: ReportRow[] = [];
   for (const group of groups.values()) {
@@ -35,9 +39,7 @@ function rows(samples: Sample[], frameworks: string[]): ReportRow[] {
       const sample = byFramework.get(framework);
       if (!sample?.verified)
         throw new Error(`Unverified sample for ${scenario}/${op}/${framework}`);
-      return 'median' in sample
-        ? [sample.median, sample.p95]
-        : [sample.createKB, sample.retainedKB];
+      return project(sample);
     });
     result.push({ scenario, operation: op, values });
   }
@@ -58,8 +60,8 @@ export function summarizeReport(report: ReportFields) {
     host: `${environment.platform} ${environment.arch} · ${environment.cpuModel}`,
     settings,
     columns,
-    timings: rows(report.timings, frameworks),
-    memory: rows(report.memory, frameworks),
+    timings: rows(report.timings, frameworks, (row) => [row.median, row.p95]),
+    memory: rows(report.memory, frameworks, (row) => [row.createKB, row.retainedKB]),
   };
 }
 

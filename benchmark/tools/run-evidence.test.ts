@@ -280,6 +280,16 @@ it('publishes only the full five-framework inventory with reproducible statistic
   ).toThrow(/package versions/);
   const corruptions: ((r: typeof report) => void)[] = [
     (r) => r.frameworks.pop(),
+    (r) =>
+      Object.assign(
+        r.memory.find((row) => row.framework === 'react')!,
+        { median: 111, p95: 222 },
+      ),
+    (r) => Object.assign(r.memory[0], { median: 111 }),
+    (r) => Object.assign(r.timings[0], { retainedKB: 55, createKB: 88 }),
+    (r) => {
+      r.timings[0].category = 'Memory';
+    },
     (r) => {
       r.timings[0].verified = false;
     },

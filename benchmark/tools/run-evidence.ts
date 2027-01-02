@@ -378,8 +378,25 @@ export function validatePublicReport(value: unknown): asserts value is BenchRepo
     expected,
     'Incomplete operation inventory',
   );
-  for (const row of [...report.timings, ...report.memory])
-    assert.equal(row.verified, true, 'Unverified sample');
+  const common = ['scenario', 'category', 'op', 'framework', 'verified'];
+  const timingFields = [...common, 'raw', 'median', 'p95'].sort();
+  const memoryFields = [
+    ...common,
+    'createKB',
+    'retainedKB',
+    'createSamplesKB',
+    'retainedSamplesKB',
+  ].sort();
+  for (const row of report.timings) {
+    assert.equal(row.verified, true, 'Unverified timing');
+    assert.deepEqual(Object.keys(row).sort(), timingFields, 'Invalid timing fields');
+    assert.equal(row.category, scenarios.find((s) => s.page === row.scenario)?.category);
+  }
+  for (const row of report.memory) {
+    assert.equal(row.verified, true, 'Unverified heap sample');
+    assert.deepEqual(Object.keys(row).sort(), memoryFields, 'Invalid heap fields');
+    assert.equal(row.category, 'Memory');
+  }
   assert.deepEqual(
     validateBenchRunInput({ ...report, browserVersion: environment.chromiumVersion }),
     [],
